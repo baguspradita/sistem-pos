@@ -1,0 +1,770 @@
+"use client";
+
+import {
+  AlertCircle,
+  CheckCircle2,
+  Loader2,
+  Receipt,
+  Save,
+  Sliders,
+  Store,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { isSafeTenantLogoUrl } from "@/components/pos/pos-types";
+import type {
+  BusinessType,
+  ReceiptWidth,
+  TenantTimezone,
+} from "@/db/schema.mysql";
+import {
+  BUSINESS_TYPE_LABELS,
+  TIMEZONE_SHORT_LABELS,
+} from "@/lib/constants/business";
+
+const MAX_LOGO_BYTES = 512 * 1024;
+const ALLOWED_LOGO_MIME_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+]);
+
+export interface SerializedTenantSettings {
+  id: string;
+  name: string;
+  businessType: BusinessType;
+  timezone: TenantTimezone;
+  currency: string;
+  phone: string | null;
+  address: string | null;
+  logoUrl: string | null;
+  receiptWidth: ReceiptWidth;
+  receiptHeader: string | null;
+  receiptFooter: string | null;
+  moduleStock: boolean;
+  moduleShift: boolean;
+  moduleCustomer: boolean;
+  moduleTax: boolean;
+  onboardingCompleted: boolean;
+}
+
+interface TenantSettingsFormProps {
+  initialSettings: SerializedTenantSettings;
+}
+
+interface ModuleSwitchProps {
+  id: string;
+  label: string;
+  description: string;
+  checked: boolean;
+  onToggle: () => void;
+}
+
+function ModuleSwitch({
+  id,
+  label,
+  description,
+  checked,
+  onToggle,
+}: ModuleSwitchProps) {
+  return (
+    <div className="flex min-h-[56px] items-center justify-between gap-4 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3">
+      <div className="min-w-0">
+        <label
+          htmlFor={id}
+          className="block cursor-pointer text-sm font-semibold text-slate-900"
+        >
+          {label}
+        </label>
+        <p className="text-xs text-slate-600">{description}</p>
+      </div>
+      <button
+        id={id}
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        onClick={onToggle}
+        className={`relative inline-flex h-8 w-14 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 ${
+          checked ? "bg-emerald-600" : "bg-slate-300"
+        }`}
+      >
+        <span
+          className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow transition ${
+            checked ? "translate-x-6" : "translate-x-0.5"
+          }`}
+        />
+      </button>
+    </div>
+  );
+}
+
+export function TenantSettingsForm({
+  initialSettings,
+}: TenantSettingsFormProps) {
+  const router = useRouter();
+
+  const [name, setName] = useState(initialSettings.name);
+  const [phone, setPhone] = useState(initialSettings.phone ?? "");
+  const [address, setAddress] = useState(initialSettings.address ?? "");
+  const [logoUrl, setLogoUrl] = useState<string | null>(initialSettings.logoUrl);
+  const [logoUrlInput, setLogoUrlInput] = useState(
+    initialSettings.logoUrl ?? "",
+  );
+  const [brokenLogoUrl, setBrokenLogoUrl] = useState<string | null>(null);
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+  const [isDeletingLogo, setIsDeletingLogo] = useState(false);
+  const [receiptWidth, setReceiptWidth] = useState<ReceiptWidth>(
+    initialSettings.receiptWidth,
+  );
+  const [receiptHeader, setReceiptHeader] = useState(
+    initialSettings.receiptHeader ?? "",
+  );
+  const [receiptFooter, setReceiptFooter] = useState(
+    initialSettings.receiptFooter ?? "",
+  );
+  const [moduleStock, setModuleStock] = useState(initialSettings.moduleStock);
+  const [moduleShift, setModuleShift] = useState(initialSettings.moduleShift);
+  const [moduleCustomer, setModuleCustomer] = useState(
+    initialSettings.moduleCustomer,
+  );
+  const [moduleTax, setModuleTax] = useState(initialSettings.moduleTax);
+
+  const [isSaving, setIsSaving] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
+  const logoFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const trimmedLogoInput = logoUrlInput.trim();
+  const previewLogoUrl =
+    trimmedLogoInput.length > 0 && isSafeTenantLogoUrl(trimmedLogoInput)
+      ? trimmedLogoInput
+      : null;
+  const activePreviewLogo =
+    previewLogoUrl && brokenLogoUrl !== previewLogoUrl ? previewLogoUrl : null;
+  const isLogoBusy = isUploadingLogo || isDeletingLogo;
+
+  async function handleLogoFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const selectedFile = event.target.files?.[0];
+    if (!selectedFile) {
+      return;
+    }
+
+    setFeedback(null);
+    setFieldErrors((prev) => {
+      if (!prev.logoUrl) return prev;
+      const next = { ...prev };
+      delete next.logoUrl;
+      return next;
+    });
+
+    if (
+      selectedFile.type &&
+      !ALLOWED_LOGO_MIME_TYPES.has(selectedFile.type.toLowerCase())
+    ) {
+      setFeedback({
+        type: "error",
+        message: "Format logo harus berupa PNG, JPEG, atau WebP.",
+      });
+      event.target.value = "";
+      return;
+    }
+
+    if (selectedFile.size === 0) {
+      setFeedback({
+        type: "error",
+        message: "File logo tidak boleh kosong.",
+      });
+      event.target.value = "";
+      return;
+    }
+
+    if (selectedFile.size > MAX_LOGO_BYTES) {
+      setFeedback({
+        type: "error",
+        message: "Ukuran file logo maksimal 512 KB.",
+      });
+      event.target.value = "";
+      return;
+    }
+
+    setIsUploadingLogo(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", selectedFile);
+
+      const response = await fetch("/api/tenant/logo", {
+        method: "POST",
+        body: formData,
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as {
+        logoUrl?: string | null;
+        error?: string;
+      };
+
+      if (!response.ok || !payload.logoUrl) {
+        setFeedback({
+          type: "error",
+          message: payload.error ?? "Gagal mengunggah logo usaha.",
+        });
+        return;
+      }
+
+      setLogoUrl(payload.logoUrl);
+      setLogoUrlInput(payload.logoUrl);
+      setBrokenLogoUrl(null);
+      setFeedback({
+        type: "success",
+        message: "Logo usaha berhasil diunggah.",
+      });
+      router.refresh();
+    } catch {
+      setFeedback({
+        type: "error",
+        message: "Tidak dapat terhubung ke server.",
+      });
+    } finally {
+      setIsUploadingLogo(false);
+      event.target.value = "";
+    }
+  }
+
+  async function handleDeleteLogo() {
+    if (isLogoBusy) {
+      return;
+    }
+
+    setFeedback(null);
+    setIsDeletingLogo(true);
+
+    try {
+      const response = await fetch("/api/tenant/logo", {
+        method: "DELETE",
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as {
+        error?: string;
+      };
+
+      if (!response.ok) {
+        setFeedback({
+          type: "error",
+          message: payload.error ?? "Gagal menghapus logo usaha.",
+        });
+        return;
+      }
+
+      setLogoUrl(null);
+      setLogoUrlInput("");
+      setBrokenLogoUrl(null);
+      setFeedback({
+        type: "success",
+        message: "Logo usaha berhasil dihapus.",
+      });
+      router.refresh();
+    } catch {
+      setFeedback({
+        type: "error",
+        message: "Tidak dapat terhubung ke server.",
+      });
+    } finally {
+      setIsDeletingLogo(false);
+    }
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setFeedback(null);
+    setFieldErrors({});
+    setIsSaving(true);
+
+    try {
+      const normalizedLogoUrl =
+        trimmedLogoInput === "" ? null : trimmedLogoInput;
+      const response = await fetch("/api/tenant/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          phone: phone.trim() === "" ? null : phone.trim(),
+          address: address.trim() === "" ? null : address.trim(),
+          logoUrl: normalizedLogoUrl,
+          receiptWidth,
+          receiptHeader:
+            receiptHeader.trim() === "" ? null : receiptHeader.trim(),
+          receiptFooter:
+            receiptFooter.trim() === "" ? null : receiptFooter.trim(),
+          moduleStock,
+          moduleShift,
+          moduleCustomer,
+          moduleTax,
+        }),
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as {
+        settings?: { logoUrl?: string | null };
+        error?: string;
+        details?: Record<string, string[]>;
+      };
+
+      if (!response.ok) {
+        setFeedback({
+          type: "error",
+          message: payload.error ?? "Gagal menyimpan pengaturan usaha.",
+        });
+        if (payload.details) {
+          setFieldErrors(payload.details);
+        }
+        return;
+      }
+
+      const savedLogoUrl = payload.settings?.logoUrl ?? normalizedLogoUrl;
+      setLogoUrl(savedLogoUrl);
+      setLogoUrlInput(savedLogoUrl ?? "");
+      setBrokenLogoUrl(null);
+      setFeedback({
+        type: "success",
+        message: "Pengaturan usaha dan struk berhasil disimpan.",
+      });
+      router.refresh();
+    } catch {
+      setFeedback({
+        type: "error",
+        message: "Tidak dapat terhubung ke server.",
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-6" noValidate>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            Pengaturan Usaha
+          </h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Atur profil toko, tampilan struk kasir, serta modul operasional yang
+            aktif.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2 text-xs font-semibold">
+          <span className="rounded-full bg-slate-200/70 px-3 py-1 text-slate-700">
+            {BUSINESS_TYPE_LABELS[initialSettings.businessType]}
+          </span>
+          <span className="rounded-full bg-emerald-50 px-3 py-1 text-emerald-700">
+            Zona {TIMEZONE_SHORT_LABELS[initialSettings.timezone]}
+          </span>
+        </div>
+      </div>
+
+      {feedback ? (
+        <div
+          role="alert"
+          className={`flex items-start gap-3 rounded-xl border p-4 text-sm ${
+            feedback.type === "success"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : "border-rose-200 bg-rose-50 text-rose-800"
+          }`}
+        >
+          {feedback.type === "success" ? (
+            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+          ) : (
+            <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
+          )}
+          <p className="font-medium">{feedback.message}</p>
+        </div>
+      ) : null}
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="space-y-6 lg:col-span-7">
+          {/* Profil Usaha */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+            <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
+              <Store className="h-5 w-5 text-emerald-600" />
+              <h2 className="text-base font-bold text-slate-900">
+                Profil Usaha
+              </h2>
+            </div>
+
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+              <div>
+                <p className="text-sm font-semibold text-slate-900">
+                  Logo Usaha
+                </p>
+                <p className="text-xs text-slate-600">
+                  Tampil di layar kasir dan bagian atas struk thermal (PNG,
+                  JPEG, atau WebP, maks. 512 KB).
+                </p>
+              </div>
+
+              <div className="flex min-w-0 flex-wrap items-center gap-4">
+                {activePreviewLogo ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={activePreviewLogo}
+                    alt={`Logo ${name || "Usaha"}`}
+                    onError={() => setBrokenLogoUrl(activePreviewLogo)}
+                    className="max-h-16 max-w-40 rounded-lg border border-slate-200 bg-white object-contain"
+                  />
+                ) : (
+                  <div className="flex h-16 min-w-24 items-center justify-center rounded-lg border border-slate-200 bg-white px-3">
+                    <div className="flex flex-col items-center justify-center gap-1 text-slate-400">
+                      <Store className="h-6 w-6" />
+                      <span className="text-[10px] font-medium">
+                        Belum ada logo
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                  <input
+                    ref={logoFileInputRef}
+                    id="settings-logo-file"
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(event) => void handleLogoFileChange(event)}
+                    disabled={isLogoBusy}
+                    aria-label="Pilih file logo usaha"
+                    className="sr-only"
+                  />
+                  <button
+                    type="button"
+                    disabled={isLogoBusy}
+                    onClick={() => logoFileInputRef.current?.click()}
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 transition hover:bg-slate-100 disabled:opacity-60"
+                  >
+                    {isUploadingLogo ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Mengunggah...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Upload className="h-4 w-4" />
+                        <span>Unggah Logo</span>
+                      </>
+                    )}
+                  </button>
+
+                  {logoUrl ? (
+                    <button
+                      type="button"
+                      disabled={isLogoBusy}
+                      onClick={() => void handleDeleteLogo()}
+                      className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-rose-200 bg-white px-4 py-2 text-sm font-semibold text-rose-700 transition hover:bg-rose-50 disabled:opacity-60"
+                    >
+                      {isDeletingLogo ? (
+                        <>
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          <span>Menghapus...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Trash2 className="h-4 w-4" />
+                          <span>Hapus Logo</span>
+                        </>
+                      )}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="settings-logo-url"
+                  className="block text-sm font-medium text-slate-700"
+                >
+                  URL Logo (HTTPS)
+                </label>
+                <input
+                  id="settings-logo-url"
+                  type="text"
+                  value={logoUrlInput}
+                  onChange={(event) => {
+                    setLogoUrlInput(event.target.value);
+                    setBrokenLogoUrl(null);
+                  }}
+                  placeholder="https://contoh.com/logo.png"
+                  className="block w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 text-base text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+                />
+                <p className="text-xs text-slate-500">
+                  Opsional. Terisi otomatis saat mengunggah file logo. Kosongkan
+                  lalu simpan untuk melepas logo.
+                </p>
+                {fieldErrors.logoUrl?.[0] ? (
+                  <p className="text-xs text-rose-600">
+                    {fieldErrors.logoUrl[0]}
+                  </p>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="settings-name"
+                className="block text-sm font-medium text-slate-700"
+              >
+                Nama Usaha
+              </label>
+              <input
+                id="settings-name"
+                type="text"
+                required
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                className="block w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 text-base text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+              />
+              {fieldErrors.name?.[0] ? (
+                <p className="text-xs text-rose-600">{fieldErrors.name[0]}</p>
+              ) : null}
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="settings-phone"
+                className="block text-sm font-medium text-slate-700"
+              >
+                Nomor Telepon / WhatsApp
+              </label>
+              <input
+                id="settings-phone"
+                type="tel"
+                value={phone}
+                onChange={(event) => setPhone(event.target.value)}
+                placeholder="0812-3456-7890"
+                className="block w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 text-base text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+              />
+              {fieldErrors.phone?.[0] ? (
+                <p className="text-xs text-rose-600">{fieldErrors.phone[0]}</p>
+              ) : null}
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="settings-address"
+                className="block text-sm font-medium text-slate-700"
+              >
+                Alamat Usaha
+              </label>
+              <textarea
+                id="settings-address"
+                rows={3}
+                value={address}
+                onChange={(event) => setAddress(event.target.value)}
+                placeholder="Jl. Merdeka No. 10, Jakarta"
+                className="block w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-base text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+              />
+              {fieldErrors.address?.[0] ? (
+                <p className="text-xs text-rose-600">
+                  {fieldErrors.address[0]}
+                </p>
+              ) : null}
+            </div>
+          </section>
+
+          {/* Pengaturan Struk */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+            <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
+              <Receipt className="h-5 w-5 text-emerald-600" />
+              <h2 className="text-base font-bold text-slate-900">
+                Pengaturan Struk Kasir
+              </h2>
+            </div>
+
+            <div className="space-y-2">
+              <span className="block text-sm font-medium text-slate-700">
+                Lebar Kertas Thermal
+              </span>
+              <div className="grid grid-cols-2 gap-3">
+                {([58, 80] as const).map((widthOption) => {
+                  const selected = receiptWidth === widthOption;
+                  return (
+                    <button
+                      key={widthOption}
+                      type="button"
+                      onClick={() => setReceiptWidth(widthOption)}
+                      className={`flex min-h-[52px] flex-col items-center justify-center rounded-xl border px-4 py-2.5 text-center transition ${
+                        selected
+                          ? "border-emerald-600 bg-emerald-50 text-emerald-800 ring-1 ring-emerald-600"
+                          : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                      }`}
+                    >
+                      <span className="text-sm font-bold">
+                        {widthOption} mm
+                      </span>
+                      <span className="text-xs text-slate-500">
+                        {widthOption === 58
+                          ? "Printer Bluetooth mini"
+                          : "Printer kasir meja"}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="settings-receipt-header"
+                className="block text-sm font-medium text-slate-700"
+              >
+                Header Struk (Opsional)
+              </label>
+              <textarea
+                id="settings-receipt-header"
+                rows={2}
+                value={receiptHeader}
+                onChange={(event) => setReceiptHeader(event.target.value)}
+                placeholder="Contoh: Buka Setiap Hari 08.00 - 21.00"
+                className="block w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-base text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+              />
+              {fieldErrors.receiptHeader?.[0] ? (
+                <p className="text-xs text-rose-600">
+                  {fieldErrors.receiptHeader[0]}
+                </p>
+              ) : null}
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="settings-receipt-footer"
+                className="block text-sm font-medium text-slate-700"
+              >
+                Footer Struk (Opsional)
+              </label>
+              <textarea
+                id="settings-receipt-footer"
+                rows={2}
+                value={receiptFooter}
+                onChange={(event) => setReceiptFooter(event.target.value)}
+                placeholder="Contoh: Terima kasih sudah berbelanja!"
+                className="block w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-base text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+              />
+              {fieldErrors.receiptFooter?.[0] ? (
+                <p className="text-xs text-rose-600">
+                  {fieldErrors.receiptFooter[0]}
+                </p>
+              ) : null}
+            </div>
+          </section>
+        </div>
+
+        <div className="space-y-6 lg:col-span-5">
+          {/* Modul Fitur */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
+            <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
+              <Sliders className="h-5 w-5 text-emerald-600" />
+              <h2 className="text-base font-bold text-slate-900">
+                Modul Operasional
+              </h2>
+            </div>
+
+            <ModuleSwitch
+              id="module-stock"
+              label="Modul Stok"
+              description="Pantau saldo stok barang dan mutasi stok keluar-masuk."
+              checked={moduleStock}
+              onToggle={() => setModuleStock((prev) => !prev)}
+            />
+            <ModuleSwitch
+              id="module-shift"
+              label="Modul Shift Kasir"
+              description="Wajibkan buka/tutup shift dan hitung selisih kas laci."
+              checked={moduleShift}
+              onToggle={() => setModuleShift((prev) => !prev)}
+            />
+            <ModuleSwitch
+              id="module-customer"
+              label="Modul Pelanggan"
+              description="Simpan profil dan riwayat transaksi pelanggan setia."
+              checked={moduleCustomer}
+              onToggle={() => setModuleCustomer((prev) => !prev)}
+            />
+            <ModuleSwitch
+              id="module-tax"
+              label="Modul Pajak"
+              description="Terapkan perhitungan pajak/PPN pada transaksi."
+              checked={moduleTax}
+              onToggle={() => setModuleTax((prev) => !prev)}
+            />
+          </section>
+
+          {/* Pratinjau Struk */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <h2 className="text-sm font-bold uppercase tracking-wide text-slate-500">
+              Pratinjau Struk ({receiptWidth} mm)
+            </h2>
+            <div className="mt-4 flex justify-center rounded-xl bg-slate-100 p-4">
+              <div
+                className={`rounded-lg border border-dashed border-slate-300 bg-white p-4 font-mono text-xs text-slate-800 shadow-xs transition-all ${
+                  receiptWidth === 58 ? "w-56" : "w-72"
+                }`}
+              >
+                <div className="text-center space-y-1 border-b border-dashed border-slate-300 pb-2">
+                  {activePreviewLogo ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={activePreviewLogo}
+                      alt={`Logo ${name || "Usaha"}`}
+                      onError={() => setBrokenLogoUrl(activePreviewLogo)}
+                      className="mx-auto mb-1.5 max-h-12 max-w-[140px] object-contain grayscale"
+                    />
+                  ) : null}
+                  <p className="text-sm font-bold">{name || "Nama Usaha"}</p>
+                  {address ? <p className="text-[11px]">{address}</p> : null}
+                  {phone ? <p className="text-[11px]">Telp: {phone}</p> : null}
+                  {receiptHeader ? (
+                    <p className="pt-1 text-[11px] text-slate-600">
+                      {receiptHeader}
+                    </p>
+                  ) : null}
+                </div>
+                <div className="my-2 space-y-1 border-b border-dashed border-slate-300 pb-2 text-[11px]">
+                  <div className="flex justify-between">
+                    <span>Contoh Produk x1</span>
+                    <span>Rp15.000</span>
+                  </div>
+                  <div className="flex justify-between font-bold">
+                    <span>TOTAL</span>
+                    <span>Rp15.000</span>
+                  </div>
+                </div>
+                <p className="text-center text-[11px] text-slate-600">
+                  {receiptFooter || "Terima kasih atas kunjungan Anda"}
+                </p>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <div className="flex justify-end">
+        <button
+          type="submit"
+          disabled={isSaving}
+          className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-6 py-3 text-base font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-60 sm:w-auto"
+        >
+          {isSaving ? (
+            <>
+              <Loader2 className="h-5 w-5 animate-spin" />
+              <span>Menyimpan Pengaturan...</span>
+            </>
+          ) : (
+            <>
+              <Save className="h-5 w-5" />
+              <span>Simpan Pengaturan</span>
+            </>
+          )}
+        </button>
+      </div>
+    </form>
+  );
+}
