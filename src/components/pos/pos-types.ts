@@ -17,7 +17,10 @@ import { MAX_SALE_LINES } from "@/lib/validators/sale";
 
 export const LOW_STOCK_THRESHOLD_MILLIS = 5 * QUANTITY_SCALE;
 export const POS_CART_STORAGE_PREFIX = "pos_cart_v1:";
+export const POS_VIEW_MODE_STORAGE_PREFIX = "pos_view_mode_v1:";
 const INTERNAL_LOGO_URL_PATTERN = /^\/api\/tenant\/logo(\?v=\d+)?$/;
+
+export type PosViewMode = "compact" | "photo";
 
 export interface PosOutletOption {
   id: string;
@@ -41,6 +44,7 @@ export interface PosCatalogItem {
   name: string;
   sku: string | null;
   barcode: string | null;
+  imageUrl: string | null;
   price: number;
   trackStock: boolean;
   isFavorite: boolean;
@@ -273,6 +277,36 @@ export function isSafeTenantLogoUrl(
 
 export function getPosCartStorageKey(tenantId: string, outletId: string): string {
   return `${POS_CART_STORAGE_PREFIX}${tenantId}:${outletId}`;
+}
+
+export function getPosViewModeStorageKey(tenantId: string): string {
+  return `${POS_VIEW_MODE_STORAGE_PREFIX}${tenantId}`;
+}
+
+export function readPosViewModeFromStorage(tenantId: string): PosViewMode {
+  if (typeof window === "undefined") {
+    return "compact";
+  }
+  try {
+    const raw = window.localStorage.getItem(getPosViewModeStorageKey(tenantId));
+    return raw === "photo" ? "photo" : "compact";
+  } catch {
+    return "compact";
+  }
+}
+
+export function writePosViewModeToStorage(
+  tenantId: string,
+  mode: PosViewMode,
+): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    window.localStorage.setItem(getPosViewModeStorageKey(tenantId), mode);
+  } catch {
+    // Ignore storage quota or private-mode access errors so POS remains usable.
+  }
 }
 
 export function parsePersistedPosCart(rawValue: string | null): PersistedPosCartItem[] {

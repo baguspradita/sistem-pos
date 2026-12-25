@@ -12,7 +12,13 @@ import {
   Upload,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from "react";
 import { isSafeTenantLogoUrl } from "@/components/pos/pos-types";
 import type {
   BusinessType,
@@ -70,15 +76,15 @@ function ModuleSwitch({
   onToggle,
 }: ModuleSwitchProps) {
   return (
-    <div className="flex min-h-[56px] items-center justify-between gap-4 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3">
+    <div className="flex min-h-[56px] items-center justify-between gap-4 rounded-xl border border-border bg-secondary/70 px-4 py-3">
       <div className="min-w-0">
         <label
           htmlFor={id}
-          className="block cursor-pointer text-sm font-semibold text-slate-900"
+          className="block cursor-pointer text-sm font-semibold text-foreground"
         >
           {label}
         </label>
-        <p className="text-xs text-slate-600">{description}</p>
+        <p className="text-xs text-ink-secondary">{description}</p>
       </div>
       <button
         id={id}
@@ -86,8 +92,8 @@ function ModuleSwitch({
         role="switch"
         aria-checked={checked}
         onClick={onToggle}
-        className={`relative inline-flex h-8 w-14 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 ${
-          checked ? "bg-emerald-600" : "bg-slate-300"
+        className={`relative inline-flex h-8 w-14 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 ${
+          checked ? "bg-primary" : "bg-control-border"
         }`}
       >
         <span
@@ -100,11 +106,46 @@ function ModuleSwitch({
   );
 }
 
+interface SettingsFormSnapshot {
+  name: string;
+  phone: string;
+  address: string;
+  logoUrlInput: string;
+  receiptWidth: ReceiptWidth;
+  receiptHeader: string;
+  receiptFooter: string;
+  moduleStock: boolean;
+  moduleShift: boolean;
+  moduleCustomer: boolean;
+  moduleTax: boolean;
+}
+
+function createSettingsSnapshot(
+  settings: SerializedTenantSettings,
+): SettingsFormSnapshot {
+  return {
+    name: settings.name,
+    phone: settings.phone ?? "",
+    address: settings.address ?? "",
+    logoUrlInput: settings.logoUrl ?? "",
+    receiptWidth: settings.receiptWidth,
+    receiptHeader: settings.receiptHeader ?? "",
+    receiptFooter: settings.receiptFooter ?? "",
+    moduleStock: settings.moduleStock,
+    moduleShift: settings.moduleShift,
+    moduleCustomer: settings.moduleCustomer,
+    moduleTax: settings.moduleTax,
+  };
+}
+
 export function TenantSettingsForm({
   initialSettings,
 }: TenantSettingsFormProps) {
   const router = useRouter();
 
+  const [savedValues, setSavedValues] = useState<SettingsFormSnapshot>(() =>
+    createSettingsSnapshot(initialSettings),
+  );
   const [name, setName] = useState(initialSettings.name);
   const [phone, setPhone] = useState(initialSettings.phone ?? "");
   const [address, setAddress] = useState(initialSettings.address ?? "");
@@ -138,6 +179,35 @@ export function TenantSettingsForm({
   } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
   const logoFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isDirty =
+    name !== savedValues.name ||
+    phone !== savedValues.phone ||
+    address !== savedValues.address ||
+    logoUrlInput !== savedValues.logoUrlInput ||
+    receiptWidth !== savedValues.receiptWidth ||
+    receiptHeader !== savedValues.receiptHeader ||
+    receiptFooter !== savedValues.receiptFooter ||
+    moduleStock !== savedValues.moduleStock ||
+    moduleShift !== savedValues.moduleShift ||
+    moduleCustomer !== savedValues.moduleCustomer ||
+    moduleTax !== savedValues.moduleTax;
+
+  useEffect(() => {
+    if (!isDirty) {
+      return;
+    }
+
+    function handleBeforeUnload(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
+  }, [isDirty]);
 
   const trimmedLogoInput = logoUrlInput.trim();
   const previewLogoUrl =
@@ -215,8 +285,10 @@ export function TenantSettingsForm({
         return;
       }
 
-      setLogoUrl(payload.logoUrl);
-      setLogoUrlInput(payload.logoUrl);
+      const uploadedLogoUrl = payload.logoUrl;
+      setLogoUrl(uploadedLogoUrl);
+      setLogoUrlInput(uploadedLogoUrl);
+      setSavedValues((prev) => ({ ...prev, logoUrlInput: uploadedLogoUrl }));
       setBrokenLogoUrl(null);
       setFeedback({
         type: "success",
@@ -261,6 +333,7 @@ export function TenantSettingsForm({
 
       setLogoUrl(null);
       setLogoUrlInput("");
+      setSavedValues((prev) => ({ ...prev, logoUrlInput: "" }));
       setBrokenLogoUrl(null);
       setFeedback({
         type: "success",
@@ -324,8 +397,22 @@ export function TenantSettingsForm({
       }
 
       const savedLogoUrl = payload.settings?.logoUrl ?? normalizedLogoUrl;
+      const nextLogoUrlInput = savedLogoUrl ?? "";
       setLogoUrl(savedLogoUrl);
-      setLogoUrlInput(savedLogoUrl ?? "");
+      setLogoUrlInput(nextLogoUrlInput);
+      setSavedValues({
+        name,
+        phone,
+        address,
+        logoUrlInput: nextLogoUrlInput,
+        receiptWidth,
+        receiptHeader,
+        receiptFooter,
+        moduleStock,
+        moduleShift,
+        moduleCustomer,
+        moduleTax,
+      });
       setBrokenLogoUrl(null);
       setFeedback({
         type: "success",
@@ -346,19 +433,19 @@ export function TenantSettingsForm({
     <form onSubmit={handleSubmit} className="space-y-6" noValidate>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">
             Pengaturan Usaha
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1 text-sm text-ink-secondary">
             Atur profil toko, tampilan struk kasir, serta modul operasional yang
             aktif.
           </p>
         </div>
         <div className="flex flex-wrap gap-2 text-xs font-semibold">
-          <span className="rounded-full bg-slate-200/70 px-3 py-1 text-slate-700">
+          <span className="rounded-full bg-secondary px-3 py-1 text-ink-secondary">
             {BUSINESS_TYPE_LABELS[initialSettings.businessType]}
           </span>
-          <span className="rounded-full bg-emerald-50 px-3 py-1 text-emerald-700">
+          <span className="rounded-full bg-primary-soft px-3 py-1 text-primary">
             Zona {TIMEZONE_SHORT_LABELS[initialSettings.timezone]}
           </span>
         </div>
@@ -385,20 +472,20 @@ export function TenantSettingsForm({
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <div className="space-y-6 lg:col-span-7">
           {/* Profil Usaha */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
-            <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
-              <Store className="h-5 w-5 text-emerald-600" />
-              <h2 className="text-base font-bold text-slate-900">
+          <section className="rounded-2xl border border-border bg-card p-6 shadow-sm space-y-4">
+            <div className="flex items-center gap-2.5 border-b border-border pb-3">
+              <Store className="h-5 w-5 text-primary" />
+              <h2 className="text-base font-bold text-foreground">
                 Profil Usaha
               </h2>
             </div>
 
-            <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+            <div className="space-y-3 rounded-xl border border-border bg-secondary/70 p-4">
               <div>
-                <p className="text-sm font-semibold text-slate-900">
+                <p className="text-sm font-semibold text-foreground">
                   Logo Usaha
                 </p>
-                <p className="text-xs text-slate-600">
+                <p className="text-xs text-ink-secondary">
                   Tampil di layar kasir dan bagian atas struk thermal (PNG,
                   JPEG, atau WebP, maks. 512 KB).
                 </p>
@@ -411,11 +498,11 @@ export function TenantSettingsForm({
                     src={activePreviewLogo}
                     alt={`Logo ${name || "Usaha"}`}
                     onError={() => setBrokenLogoUrl(activePreviewLogo)}
-                    className="max-h-16 max-w-40 rounded-lg border border-slate-200 bg-white object-contain"
+                    className="max-h-16 max-w-40 rounded-lg border border-border bg-card object-contain"
                   />
                 ) : (
-                  <div className="flex h-16 min-w-24 items-center justify-center rounded-lg border border-slate-200 bg-white px-3">
-                    <div className="flex flex-col items-center justify-center gap-1 text-slate-400">
+                  <div className="flex h-16 min-w-24 items-center justify-center rounded-lg border border-border bg-card px-3">
+                    <div className="flex flex-col items-center justify-center gap-1 text-muted-foreground">
                       <Store className="h-6 w-6" />
                       <span className="text-[10px] font-medium">
                         Belum ada logo
@@ -439,7 +526,7 @@ export function TenantSettingsForm({
                     type="button"
                     disabled={isLogoBusy}
                     onClick={() => logoFileInputRef.current?.click()}
-                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 transition hover:bg-slate-100 disabled:opacity-60"
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-control-border bg-card px-4 py-2 text-sm font-semibold text-foreground transition hover:bg-secondary disabled:opacity-60"
                   >
                     {isUploadingLogo ? (
                       <>
@@ -459,7 +546,7 @@ export function TenantSettingsForm({
                       type="button"
                       disabled={isLogoBusy}
                       onClick={() => void handleDeleteLogo()}
-                      className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-rose-200 bg-white px-4 py-2 text-sm font-semibold text-rose-700 transition hover:bg-rose-50 disabled:opacity-60"
+                      className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-rose-200 bg-card px-4 py-2 text-sm font-semibold text-rose-700 transition hover:bg-rose-50 disabled:opacity-60"
                     >
                       {isDeletingLogo ? (
                         <>
@@ -480,7 +567,7 @@ export function TenantSettingsForm({
               <div className="space-y-1.5">
                 <label
                   htmlFor="settings-logo-url"
-                  className="block text-sm font-medium text-slate-700"
+                  className="block text-sm font-medium text-ink-secondary"
                 >
                   URL Logo (HTTPS)
                 </label>
@@ -493,9 +580,9 @@ export function TenantSettingsForm({
                     setBrokenLogoUrl(null);
                   }}
                   placeholder="https://contoh.com/logo.png"
-                  className="block w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 text-base text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+                  className="block w-full min-h-[48px] rounded-xl border border-control-border bg-card px-4 text-base text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
                 />
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-muted-foreground">
                   Opsional. Terisi otomatis saat mengunggah file logo. Kosongkan
                   lalu simpan untuk melepas logo.
                 </p>
@@ -510,7 +597,7 @@ export function TenantSettingsForm({
             <div className="space-y-1.5">
               <label
                 htmlFor="settings-name"
-                className="block text-sm font-medium text-slate-700"
+                className="block text-sm font-medium text-ink-secondary"
               >
                 Nama Usaha
               </label>
@@ -520,7 +607,7 @@ export function TenantSettingsForm({
                 required
                 value={name}
                 onChange={(event) => setName(event.target.value)}
-                className="block w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 text-base text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+                className="block w-full min-h-[48px] rounded-xl border border-control-border bg-card px-4 text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
               />
               {fieldErrors.name?.[0] ? (
                 <p className="text-xs text-rose-600">{fieldErrors.name[0]}</p>
@@ -530,7 +617,7 @@ export function TenantSettingsForm({
             <div className="space-y-1.5">
               <label
                 htmlFor="settings-phone"
-                className="block text-sm font-medium text-slate-700"
+                className="block text-sm font-medium text-ink-secondary"
               >
                 Nomor Telepon / WhatsApp
               </label>
@@ -540,7 +627,7 @@ export function TenantSettingsForm({
                 value={phone}
                 onChange={(event) => setPhone(event.target.value)}
                 placeholder="0812-3456-7890"
-                className="block w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 text-base text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+                className="block w-full min-h-[48px] rounded-xl border border-control-border bg-card px-4 text-base text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
               />
               {fieldErrors.phone?.[0] ? (
                 <p className="text-xs text-rose-600">{fieldErrors.phone[0]}</p>
@@ -550,7 +637,7 @@ export function TenantSettingsForm({
             <div className="space-y-1.5">
               <label
                 htmlFor="settings-address"
-                className="block text-sm font-medium text-slate-700"
+                className="block text-sm font-medium text-ink-secondary"
               >
                 Alamat Usaha
               </label>
@@ -560,7 +647,7 @@ export function TenantSettingsForm({
                 value={address}
                 onChange={(event) => setAddress(event.target.value)}
                 placeholder="Jl. Merdeka No. 10, Jakarta"
-                className="block w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-base text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+                className="block w-full rounded-xl border border-control-border bg-card px-4 py-3 text-base text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
               />
               {fieldErrors.address?.[0] ? (
                 <p className="text-xs text-rose-600">
@@ -571,16 +658,16 @@ export function TenantSettingsForm({
           </section>
 
           {/* Pengaturan Struk */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
-            <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
-              <Receipt className="h-5 w-5 text-emerald-600" />
-              <h2 className="text-base font-bold text-slate-900">
+          <section className="rounded-2xl border border-border bg-card p-6 shadow-sm space-y-4">
+            <div className="flex items-center gap-2.5 border-b border-border pb-3">
+              <Receipt className="h-5 w-5 text-primary" />
+              <h2 className="text-base font-bold text-foreground">
                 Pengaturan Struk Kasir
               </h2>
             </div>
 
             <div className="space-y-2">
-              <span className="block text-sm font-medium text-slate-700">
+              <span className="block text-sm font-medium text-ink-secondary">
                 Lebar Kertas Thermal
               </span>
               <div className="grid grid-cols-2 gap-3">
@@ -593,14 +680,14 @@ export function TenantSettingsForm({
                       onClick={() => setReceiptWidth(widthOption)}
                       className={`flex min-h-[52px] flex-col items-center justify-center rounded-xl border px-4 py-2.5 text-center transition ${
                         selected
-                          ? "border-emerald-600 bg-emerald-50 text-emerald-800 ring-1 ring-emerald-600"
-                          : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                          ? "border-primary bg-primary-soft text-primary ring-1 ring-primary"
+                          : "border-border bg-card text-ink-secondary hover:bg-secondary"
                       }`}
                     >
                       <span className="text-sm font-bold">
                         {widthOption} mm
                       </span>
-                      <span className="text-xs text-slate-500">
+                      <span className="text-xs text-muted-foreground">
                         {widthOption === 58
                           ? "Printer Bluetooth mini"
                           : "Printer kasir meja"}
@@ -614,7 +701,7 @@ export function TenantSettingsForm({
             <div className="space-y-1.5">
               <label
                 htmlFor="settings-receipt-header"
-                className="block text-sm font-medium text-slate-700"
+                className="block text-sm font-medium text-ink-secondary"
               >
                 Header Struk (Opsional)
               </label>
@@ -624,7 +711,7 @@ export function TenantSettingsForm({
                 value={receiptHeader}
                 onChange={(event) => setReceiptHeader(event.target.value)}
                 placeholder="Contoh: Buka Setiap Hari 08.00 - 21.00"
-                className="block w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-base text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+                className="block w-full rounded-xl border border-control-border bg-card px-4 py-2.5 text-base text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
               />
               {fieldErrors.receiptHeader?.[0] ? (
                 <p className="text-xs text-rose-600">
@@ -636,7 +723,7 @@ export function TenantSettingsForm({
             <div className="space-y-1.5">
               <label
                 htmlFor="settings-receipt-footer"
-                className="block text-sm font-medium text-slate-700"
+                className="block text-sm font-medium text-ink-secondary"
               >
                 Footer Struk (Opsional)
               </label>
@@ -646,7 +733,7 @@ export function TenantSettingsForm({
                 value={receiptFooter}
                 onChange={(event) => setReceiptFooter(event.target.value)}
                 placeholder="Contoh: Terima kasih sudah berbelanja!"
-                className="block w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-base text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+                className="block w-full rounded-xl border border-control-border bg-card px-4 py-2.5 text-base text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
               />
               {fieldErrors.receiptFooter?.[0] ? (
                 <p className="text-xs text-rose-600">
@@ -659,10 +746,10 @@ export function TenantSettingsForm({
 
         <div className="space-y-6 lg:col-span-5">
           {/* Modul Fitur */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
-            <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
-              <Sliders className="h-5 w-5 text-emerald-600" />
-              <h2 className="text-base font-bold text-slate-900">
+          <section className="rounded-2xl border border-border bg-card p-6 shadow-sm space-y-3">
+            <div className="flex items-center gap-2.5 border-b border-border pb-3">
+              <Sliders className="h-5 w-5 text-primary" />
+              <h2 className="text-base font-bold text-foreground">
                 Modul Operasional
               </h2>
             </div>
@@ -698,11 +785,11 @@ export function TenantSettingsForm({
           </section>
 
           {/* Pratinjau Struk */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <h2 className="text-sm font-bold uppercase tracking-wide text-slate-500">
+          <section className="rounded-2xl border border-border bg-card p-6 shadow-sm">
+            <h2 className="text-sm font-bold uppercase tracking-wide text-muted-foreground">
               Pratinjau Struk ({receiptWidth} mm)
             </h2>
-            <div className="mt-4 flex justify-center rounded-xl bg-slate-100 p-4">
+            <div className="mt-4 flex justify-center rounded-xl bg-secondary p-4">
               <div
                 className={`rounded-lg border border-dashed border-slate-300 bg-white p-4 font-mono text-xs text-slate-800 shadow-xs transition-all ${
                   receiptWidth === 58 ? "w-56" : "w-72"
@@ -750,7 +837,7 @@ export function TenantSettingsForm({
         <button
           type="submit"
           disabled={isSaving}
-          className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-6 py-3 text-base font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-60 sm:w-auto"
+          className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-primary px-6 py-3 text-base font-semibold text-primary-foreground shadow-sm transition hover:bg-primary-hover disabled:opacity-60 sm:w-auto"
         >
           {isSaving ? (
             <>

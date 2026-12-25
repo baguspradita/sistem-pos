@@ -57,6 +57,7 @@ interface PosCartPanelProps {
   onStepLine: (itemId: string, deltaWhole: number) => void;
   onSetLineQuantity: (itemId: string, nextQuantity: string) => void;
   onRemoveLine: (itemId: string) => void;
+  onQuickRemoveLine?: (line: PosCartLine) => void;
   onClearCart: () => void;
   onCheckout: () => void;
   onOpenShift: () => void;
@@ -65,14 +66,42 @@ interface PosCartPanelProps {
   onMobileSheetOpenChange: (open: boolean) => void;
 }
 
+const ZERO_QUANTITY_PATTERN = /^0+([.,]0+)?$/;
+const DECIMAL_NUMBER_PATTERN = /^\d+\.\d+$/;
+const EXCESS_DECIMAL_PATTERN = /^\d+\.\d{4,}$/;
+const NEGATIVE_NUMBER_PATTERN = /^-\d/;
+
+function getQuantityValidationError(
+  trimmedValue: string,
+  allowDecimal: boolean,
+): string {
+  const normalized = trimmedValue.replace(",", ".");
+  if (NEGATIVE_NUMBER_PATTERN.test(normalized)) {
+    return "Angka harus positif";
+  }
+  if (!allowDecimal && DECIMAL_NUMBER_PATTERN.test(normalized)) {
+    return "Gunakan angka bulat";
+  }
+  if (allowDecimal && EXCESS_DECIMAL_PATTERN.test(normalized)) {
+    return "Maks. 3 desimal";
+  }
+  return allowDecimal ? "Masukkan angka valid" : "Gunakan angka bulat";
+}
+
 interface CartQuantityInputProps {
   line: PosCartLine;
+  errorId: string;
+  hasError: boolean;
+  onErrorChange: (message: string | null) => void;
   onCommitQuantity: (itemId: string, nextQuantity: string) => void;
   onRequestRemove: () => void;
 }
 
 function CartQuantityInput({
   line,
+  errorId,
+  hasError,
+  onErrorChange,
   onCommitQuantity,
   onRequestRemove,
 }: CartQuantityInputProps) {
@@ -87,13 +116,19 @@ function CartQuantityInput({
     setDraftValue(
       formatInputQuantityString(line.quantity, line.unitAllowDecimal),
     );
+    onErrorChange(null);
     setIsEditing(true);
   }
 
   function commitValue(rawValue: string) {
     setIsEditing(false);
     const trimmed = rawValue.trim();
-    if (trimmed === "0" || trimmed === "0.000" || trimmed === "0,000") {
+    if (!trimmed) {
+      onErrorChange(null);
+      return;
+    }
+    if (ZERO_QUANTITY_PATTERN.test(trimmed)) {
+      onErrorChange(null);
       onRequestRemove();
       return;
     }
@@ -103,8 +138,10 @@ function CartQuantityInput({
       line.unitAllowDecimal,
     );
     if (!parsed) {
+      onErrorChange(getQuantityValidationError(trimmed, line.unitAllowDecimal));
       return;
     }
+    onErrorChange(null);
     onCommitQuantity(line.itemId, parsed);
   }
 
@@ -114,6 +151,7 @@ function CartQuantityInput({
       event.currentTarget.blur();
     } else if (event.key === "Escape") {
       event.preventDefault();
+      onErrorChange(null);
       setIsEditing(false);
       event.currentTarget.blur();
     }
@@ -125,12 +163,142 @@ function CartQuantityInput({
       inputMode={line.unitAllowDecimal ? "decimal" : "numeric"}
       value={displayValue}
       onFocus={handleFocus}
-      onChange={(event) => setDraftValue(event.target.value)}
+      onChange={(event) => {
+        setDraftValue(event.target.value);
+        onErrorChange(null);
+      }}
       onBlur={(event) => commitValue(event.target.value)}
       onKeyDown={handleKeyDown}
       aria-label={`Jumlah ${line.name}`}
+      aria-invalid={hasError}
+      aria-describedby={hasError ? errorId : undefined}
       className="h-11 min-h-11 w-16 px-2 text-center text-base font-medium tabular-nums"
     />
+  );
+}
+
+interface CartLineRowProps {
+  line: PosCartLine;
+  moduleStock: boolean;
+  onStepLine: (itemId: string, deltaWhole: number) => void;
+  onSetLineQuantity: (itemId: string, nextQuantity: string) => void;
+  onDecrementLine: (line: PosCartLine) => void;
+  onQuickRemove: (line: PosCartLine) => void;
+  onRequestConfirmRemove: (line: PosCartLine) => void;
+}
+
+function CartLineRow({
+  line,
+  moduleStock,
+  onStepLine,
+  onSetLineQuantity,
+  onDecrementLine,
+  onQuickRemove,
+  onRequestConfirmRemove,
+}: CartLineRowProps) {
+  const [quantityError, setQuantityError] = useState<string | null>(null);
+  const errorId = `cart-qty-error-${line.itemId}`;
+  const lineSubtotal = multiplyMoney(line.unitPrice, line.quantity);
+  const stockRemainingNote =
+    moduleStock && line.trackStock && line.outletStockMillis !== null
+      ? `Stok: ${formatQuantityDisplay(
+          millisToQuantityDecimal(line.outletStockMillis),
+          line.unitAllowDecimal,
+        )}`
+      : null;
+
+  return (
+    <div className="flex min-h-[88px] flex-col justify-between gap-2 px-4 py-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium text-foreground">
+            {line.name}
+          </p>
+          <p className="text-[13px] text-muted-foreground tabular-nums">
+            {formatRupiah(line.unitPrice)} / {line.unitSymbol}
+            {stockRemainingNote ? ` • ${stockRemainingNote}` : ""}
+          </p>
+        </div>
+        <p className="shrink-0 text-[15px] font-semibold tabular-nums text-foreground">
+          {formatRupiah(lineSubtotal)}
+        </p>
+      </div>
+
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                onClick={() => onDecrementLine(line)}
+                aria-label={`Kurangi jumlah ${line.name}`}
+              >
+                <Minus className="size-4" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Kurangi</TooltipContent>
+          </Tooltip>
+
+          <CartQuantityInput
+            line={line}
+            errorId={errorId}
+            hasError={quantityError !== null}
+            onErrorChange={setQuantityError}
+            onCommitQuantity={onSetLineQuantity}
+            onRequestRemove={() => onQuickRemove(line)}
+          />
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                onClick={() => onStepLine(line.itemId, 1)}
+                aria-label={`Tambah jumlah ${line.name}`}
+              >
+                <Plus className="size-4" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Tambah</TooltipContent>
+          </Tooltip>
+
+          {line.unitAllowDecimal ? (
+            <span className="pl-1 text-xs text-muted-foreground">
+              {line.unitSymbol}
+            </span>
+          ) : null}
+        </div>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={() => onRequestConfirmRemove(line)}
+              aria-label={`Hapus ${line.name}`}
+              className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+            >
+              <Trash2 className="size-4" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Hapus baris</TooltipContent>
+        </Tooltip>
+      </div>
+
+      {quantityError ? (
+        <p
+          id={errorId}
+          role="alert"
+          className="text-xs font-medium text-destructive"
+        >
+          {quantityError}
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -159,6 +327,7 @@ export function PosCartPanel({
   onStepLine,
   onSetLineQuantity,
   onRemoveLine,
+  onQuickRemoveLine,
   onClearCart,
   onCheckout,
   onOpenShift,
@@ -182,11 +351,23 @@ export function PosCartPanel({
       : { subtotal: 0, total: 0 };
 
   const countLabel = getTotalItemUnitsLabel(lines);
+  const cartStatusAnnouncement =
+    lines.length === 0
+      ? "Keranjang kosong"
+      : `Keranjang: ${countLabel}, total ${formatRupiah(totals.total)}`;
+
+  function handleQuickRemove(line: PosCartLine) {
+    if (onQuickRemoveLine) {
+      onQuickRemoveLine(line);
+      return;
+    }
+    onRemoveLine(line.itemId);
+  }
 
   function handleDecrement(line: PosCartLine) {
     const currentMillis = quantityToMillis(line.quantity);
     if (currentMillis <= QUANTITY_SCALE) {
-      setPendingRemoveLine(line);
+      handleQuickRemove(line);
       return;
     }
     onStepLine(line.itemId, -1);
@@ -216,8 +397,8 @@ export function PosCartPanel({
 
       {shiftBlocked ? (
         <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
-          <div className="flex size-12 items-center justify-center rounded-xl bg-amber-50 text-amber-800">
-            <Lock className="size-6" />
+          <div className="flex size-10 items-center justify-center rounded-[10px] bg-amber-50 text-amber-800">
+            <Lock aria-hidden="true" className="size-5" strokeWidth={1.75} />
           </div>
           <p className="mt-4 text-base font-semibold text-foreground">
             Buka kasir dulu
@@ -238,8 +419,14 @@ export function PosCartPanel({
         </div>
       ) : lines.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
-          <ShoppingBag className="size-10 text-muted-foreground" />
-          <p className="mt-3 text-base font-semibold text-foreground">
+          <div className="flex size-10 items-center justify-center rounded-[10px] bg-secondary text-ink-secondary">
+            <ShoppingBag
+              aria-hidden="true"
+              className="size-5"
+              strokeWidth={1.75}
+            />
+          </div>
+          <p className="mt-4 text-base font-semibold text-foreground">
             Keranjang kosong
           </p>
           <p className="mt-1 text-sm text-muted-foreground">
@@ -261,100 +448,18 @@ export function PosCartPanel({
       ) : (
         <ScrollArea className="min-h-0 flex-1">
           <div className="divide-y divide-border">
-            {lines.map((line) => {
-              const lineSubtotal = multiplyMoney(line.unitPrice, line.quantity);
-              const stockRemainingNote =
-                moduleStock && line.trackStock && line.outletStockMillis !== null
-                  ? `Stok: ${formatQuantityDisplay(
-                      millisToQuantityDecimal(line.outletStockMillis),
-                      line.unitAllowDecimal,
-                    )}`
-                  : null;
-
-              return (
-                <div
-                  key={line.itemId}
-                  className="flex min-h-[88px] flex-col justify-between gap-2 px-4 py-3"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium text-foreground">
-                        {line.name}
-                      </p>
-                      <p className="text-[13px] text-muted-foreground tabular-nums">
-                        {formatRupiah(line.unitPrice)} / {line.unitSymbol}
-                        {stockRemainingNote ? ` • ${stockRemainingNote}` : ""}
-                      </p>
-                    </div>
-                    <p className="shrink-0 text-[15px] font-semibold tabular-nums text-foreground">
-                      {formatRupiah(lineSubtotal)}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="icon"
-                            onClick={() => handleDecrement(line)}
-                            aria-label={`Kurangi jumlah ${line.name}`}
-                          >
-                            <Minus className="size-4" />
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>Kurangi</TooltipContent>
-                      </Tooltip>
-
-                      <CartQuantityInput
-                        line={line}
-                        onCommitQuantity={onSetLineQuantity}
-                        onRequestRemove={() => setPendingRemoveLine(line)}
-                      />
-
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="icon"
-                            onClick={() => onStepLine(line.itemId, 1)}
-                            aria-label={`Tambah jumlah ${line.name}`}
-                          >
-                            <Plus className="size-4" />
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>Tambah</TooltipContent>
-                      </Tooltip>
-
-                      {line.unitAllowDecimal ? (
-                        <span className="pl-1 text-xs text-muted-foreground">
-                          {line.unitSymbol}
-                        </span>
-                      ) : null}
-                    </div>
-
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => setPendingRemoveLine(line)}
-                          aria-label={`Hapus ${line.name}`}
-                          className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                        >
-                          <Trash2 className="size-4" />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent>Hapus baris</TooltipContent>
-                    </Tooltip>
-                  </div>
-                </div>
-              );
-            })}
+            {lines.map((line) => (
+              <CartLineRow
+                key={line.itemId}
+                line={line}
+                moduleStock={moduleStock}
+                onStepLine={onStepLine}
+                onSetLineQuantity={onSetLineQuantity}
+                onDecrementLine={handleDecrement}
+                onQuickRemove={handleQuickRemove}
+                onRequestConfirmRemove={setPendingRemoveLine}
+              />
+            ))}
           </div>
         </ScrollArea>
       )}
@@ -380,9 +485,9 @@ export function PosCartPanel({
             onMobileSheetOpenChange(false);
             onCheckout();
           }}
-          className="h-16 min-h-16 w-full text-lg font-semibold"
+          className="h-14 min-h-14 w-full text-lg font-semibold"
         >
-          {lines.length === 0 || shiftBlocked ? "Bayar" : "BAYAR (F4)"}
+          {lines.length === 0 || shiftBlocked ? "Bayar" : "BAYAR · F4"}
         </Button>
       </div>
     </div>
@@ -390,6 +495,10 @@ export function PosCartPanel({
 
   return (
     <>
+      <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {cartStatusAnnouncement}
+      </div>
+
       <aside
         aria-label="Panel keranjang"
         className="hidden lg:flex lg:w-[420px] lg:shrink-0 lg:flex-col lg:border-l lg:border-border lg:bg-card"
@@ -427,7 +536,7 @@ export function PosCartPanel({
               <span className="text-xs font-medium text-muted-foreground">
                 {countLabel} • Ketuk lihat keranjang
               </span>
-              <span className="truncate text-base font-semibold tabular-nums text-foreground">
+              <span className="truncate text-[22px] leading-tight font-semibold tabular-nums text-foreground">
                 {formatRupiah(totals.total)}
               </span>
             </button>

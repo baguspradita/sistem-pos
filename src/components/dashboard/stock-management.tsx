@@ -15,6 +15,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  ShoppingBag,
   SlidersHorizontal,
   X,
 } from "lucide-react";
@@ -27,6 +28,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type ReactNode,
 } from "react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -204,28 +206,33 @@ function getStockStatusInfo(quantity: string): {
 
 function getLedgerTypeMeta(type: StockLedgerType): {
   label: string;
-  badgeClass: string;
+  variant: "success" | "info" | "warning" | "neutral";
+  icon: ReactNode;
 } {
   switch (type) {
     case "purchase_in":
       return {
         label: "Barang Masuk",
-        badgeClass: "border border-emerald-200 bg-emerald-50 text-emerald-800",
+        variant: "success",
+        icon: <ArrowDownLeft className="size-3" strokeWidth={1.75} />,
       };
     case "adjustment":
       return {
         label: "Penyesuaian",
-        badgeClass: "border border-sky-200 bg-sky-50 text-sky-800",
+        variant: "info",
+        icon: <SlidersHorizontal className="size-3" strokeWidth={1.75} />,
       };
     case "void_return":
       return {
-        label: "Retur Void",
-        badgeClass: "border border-amber-200 bg-amber-50 text-amber-800",
+        label: "Retur Batal",
+        variant: "warning",
+        icon: <RotateCcw className="size-3" strokeWidth={1.75} />,
       };
     case "sale":
       return {
         label: "Penjualan",
-        badgeClass: "border border-slate-200 bg-slate-100 text-slate-700",
+        variant: "neutral",
+        icon: <ShoppingBag className="size-3" strokeWidth={1.75} />,
       };
   }
 }
@@ -987,8 +994,8 @@ export function StockManagement({
           <Card className="py-0">
             {items.length === 0 ? (
               <CardContent className="flex flex-col items-center justify-center gap-3 py-12 text-center">
-                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-muted text-muted-foreground">
-                  <Boxes className="h-6 w-6" />
+                <div className="inline-flex size-10 items-center justify-center rounded-[10px] bg-secondary text-ink-secondary">
+                  <Boxes className="size-5" strokeWidth={1.75} />
                 </div>
                 <div className="space-y-1">
                   <p className="text-base font-semibold text-foreground">
@@ -1128,8 +1135,8 @@ export function StockManagement({
           <Card className="py-0">
             {ledger.length === 0 ? (
               <CardContent className="flex flex-col items-center justify-center gap-3 py-12 text-center">
-                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-muted text-muted-foreground">
-                  <History className="h-6 w-6" />
+                <div className="inline-flex size-10 items-center justify-center rounded-[10px] bg-secondary text-ink-secondary">
+                  <History className="size-5" strokeWidth={1.75} />
                 </div>
                 <div className="space-y-1">
                   <p className="text-base font-semibold text-foreground">
@@ -1171,11 +1178,9 @@ export function StockManagement({
                           {entry.itemName}
                         </TableCell>
                         <TableCell>
-                          <Badge
-                            variant="secondary"
-                            className={typeMeta.badgeClass}
-                          >
-                            {typeMeta.label}
+                          <Badge variant={typeMeta.variant}>
+                            {typeMeta.icon}
+                            <span>{typeMeta.label}</span>
                           </Badge>
                         </TableCell>
                         <TableCell className="text-right font-semibold tabular-nums">

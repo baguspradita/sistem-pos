@@ -2,14 +2,25 @@
 
 import {
   AlertCircle,
+  AlertTriangle,
   Ban,
+  Banknote,
   BarChart3,
+  Check,
+  Clock,
+  CreditCard,
+  Info,
   Loader2,
+  MinusCircle,
+  Package,
   Receipt,
   RefreshCw,
+  Tag,
   TrendingUp,
   Wallet,
+  XCircle,
 } from "lucide-react";
+import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import {
   formatQuantityDisplay,
@@ -150,6 +161,56 @@ const DATE_ONLY_DISPLAY_FORMATTER = new Intl.DateTimeFormat("id-ID", {
   year: "numeric",
 });
 
+const SHORT_DATE_DISPLAY_FORMATTER = new Intl.DateTimeFormat("id-ID", {
+  timeZone: "UTC",
+  day: "numeric",
+  month: "short",
+});
+
+const MILLION = 1_000_000;
+const BILLION = 1_000_000_000;
+const THOUSAND = 1_000;
+
+function formatCompactDecimal(value: number): string {
+  const fixed = value >= 100 ? value.toFixed(0) : value.toFixed(1);
+  return fixed.replace(/\.0$/, "").replace(".", ",");
+}
+
+function formatCompactRupiah(amount: number): string {
+  if (amount <= 0) {
+    return "Rp 0";
+  }
+  if (amount >= BILLION) {
+    return `Rp ${formatCompactDecimal(amount / BILLION)} M`;
+  }
+  if (amount >= MILLION) {
+    const millions = amount / MILLION;
+    if (millions >= 999.95) {
+      return `Rp ${formatCompactDecimal(amount / BILLION)} M`;
+    }
+    return `Rp ${formatCompactDecimal(millions)} jt`;
+  }
+  if (amount >= THOUSAND) {
+    const thousands = amount / THOUSAND;
+    if (thousands >= 999.95) {
+      return `Rp ${formatCompactDecimal(amount / MILLION)} jt`;
+    }
+    return `Rp ${formatCompactDecimal(thousands)} rb`;
+  }
+  return formatMoneySafe(amount);
+}
+
+function formatShortDateId(dateStr: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
+  if (!match) {
+    return dateStr;
+  }
+  const utcDate = new Date(
+    Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])),
+  );
+  return SHORT_DATE_DISPLAY_FORMATTER.format(utcDate);
+}
+
 function formatMoneySafe(amount: number): string {
   return formatRupiah(Number.isSafeInteger(amount) ? amount : Math.round(amount));
 }
@@ -207,22 +268,46 @@ function resolvePresetRange(
   }
 }
 
+function ReportEmptyRow({
+  colSpan,
+  icon,
+  message,
+}: {
+  colSpan: number;
+  icon: ReactNode;
+  message: string;
+}) {
+  return (
+    <TableRow>
+      <TableCell colSpan={colSpan} className="py-10 text-center">
+        <div className="flex flex-col items-center justify-center gap-2.5">
+          <div
+            aria-hidden="true"
+            className="inline-flex size-10 items-center justify-center rounded-[10px] bg-secondary text-ink-secondary"
+          >
+            {icon}
+          </div>
+          <p className="text-sm text-ink-secondary">{message}</p>
+        </div>
+      </TableCell>
+    </TableRow>
+  );
+}
+
 function renderCashDifference(diff: number | null) {
   if (diff === null) {
-    return <span className="text-slate-500">-</span>;
+    return <span className="text-muted-foreground">-</span>;
   }
 
   if (diff === 0) {
     return (
       <div className="flex flex-col items-end gap-1">
-        <span className="font-semibold text-slate-900 tabular-nums">
+        <span className="font-semibold text-foreground tabular-nums">
           {formatMoneySafe(0)}
         </span>
-        <Badge
-          variant="outline"
-          className="border-emerald-200 bg-emerald-50 text-emerald-800"
-        >
-          cocok
+        <Badge variant="success">
+          <Check className="size-3" strokeWidth={1.75} />
+          <span>Pas</span>
         </Badge>
       </div>
     );
@@ -234,11 +319,9 @@ function renderCashDifference(diff: number | null) {
         <span className="font-semibold text-rose-700 tabular-nums">
           {formatMoneySafe(diff)}
         </span>
-        <Badge
-          variant="outline"
-          className="border-rose-200 bg-rose-50 text-rose-800"
-        >
-          kurang
+        <Badge variant="danger">
+          <XCircle className="size-3" strokeWidth={1.75} />
+          <span>Kurang</span>
         </Badge>
       </div>
     );
@@ -249,11 +332,9 @@ function renderCashDifference(diff: number | null) {
       <span className="font-semibold text-amber-800 tabular-nums">
         +{formatMoneySafe(diff)}
       </span>
-      <Badge
-        variant="outline"
-        className="border-amber-200 bg-amber-50 text-amber-900"
-      >
-        lebih
+      <Badge variant="warning">
+        <AlertTriangle className="size-3" strokeWidth={1.75} />
+        <span>Lebih</span>
       </Badge>
     </div>
   );
@@ -394,24 +475,34 @@ export function ReportsView({
     (max, row) => Math.max(max, row.revenue),
     0,
   );
+  const midpointDailyRevenue = Math.round(maxDailyRevenue / 2);
+  const totalTrendRevenue = report.dailyTrend.reduce(
+    (sum, row) => sum + row.revenue,
+    0,
+  );
+  const totalTrendTransactions = report.dailyTrend.reduce(
+    (sum, row) => sum + row.transactionCount,
+    0,
+  );
+  const showAllBarValues = report.dailyTrend.length <= 7;
   const timezoneLabel = TIMEZONE_SHORT_LABELS[report.timezone];
 
   return (
     <div className="min-w-0 space-y-6">
       <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">
             Laporan Penjualan
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1 text-sm text-ink-secondary">
             Ringkasan omzet, metode bayar, penjualan item, kategori, dan shift{" "}
-            <span className="font-semibold text-slate-800">{tenantName}</span>{" "}
+            <span className="font-semibold text-foreground">{tenantName}</span>{" "}
             (zona {timezoneLabel}).
           </p>
         </div>
         <Badge
           variant="outline"
-          className="h-7 w-fit border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 tabular-nums"
+          className="h-7 w-fit border-primary-border bg-primary-soft px-3 text-xs font-semibold text-primary tabular-nums"
         >
           {formatDateOnlyId(report.range.dateFrom)} -{" "}
           {formatDateOnlyId(report.range.dateTo)}
@@ -419,7 +510,7 @@ export function ReportsView({
       </div>
 
       {/* Filter Bar */}
-      <Card className="border border-slate-200 shadow-sm">
+      <Card className="border border-border shadow-sm">
         <CardContent className="space-y-4">
           <div
             className="flex flex-wrap items-center gap-2"
@@ -437,8 +528,8 @@ export function ReportsView({
                   disabled={isLoading}
                   className={
                     isSelected
-                      ? "min-h-11 bg-emerald-700 text-white hover:bg-emerald-800"
-                      : "min-h-11 border-slate-300 text-slate-800 hover:bg-slate-50"
+                      ? "min-h-11 bg-primary text-primary-foreground hover:bg-primary-hover"
+                      : "min-h-11 border-control-border text-foreground hover:bg-secondary"
                   }
                 >
                   {preset.label}
@@ -458,7 +549,7 @@ export function ReportsView({
                   setDateFrom(event.target.value);
                   setActivePreset(null);
                 }}
-                className="min-h-11 border-slate-300 bg-white"
+                className="min-h-11 border-control-border bg-card"
               />
             </div>
 
@@ -472,7 +563,7 @@ export function ReportsView({
                   setDateTo(event.target.value);
                   setActivePreset(null);
                 }}
-                className="min-h-11 border-slate-300 bg-white"
+                className="min-h-11 border-control-border bg-card"
               />
             </div>
 
@@ -485,7 +576,7 @@ export function ReportsView({
                 >
                   <SelectTrigger
                     id="report-outlet"
-                    className="min-h-11 w-full border-slate-300 bg-white"
+                    className="min-h-11 w-full border-control-border bg-card"
                   >
                     <SelectValue placeholder="Pilih outlet" />
                   </SelectTrigger>
@@ -508,7 +599,7 @@ export function ReportsView({
                 type="button"
                 onClick={handleApplyFilter}
                 disabled={isLoading}
-                className="min-h-11 w-full bg-emerald-700 text-white hover:bg-emerald-800 sm:w-auto"
+                className="min-h-11 w-full bg-primary text-primary-foreground hover:bg-primary-hover sm:w-auto"
               >
                 {isLoading ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -530,68 +621,78 @@ export function ReportsView({
         </CardContent>
       </Card>
 
-      {/* 4 KPI Summary Cards */}
+      {/* Asymmetric Hero KPI Grid */}
       <section aria-label="Ringkasan KPI laporan">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Card className="border border-slate-200 shadow-sm">
-            <CardContent className="space-y-1.5">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-600">
-                <TrendingUp className="h-4 w-4 shrink-0 text-emerald-700" />
-                <span>Total Penjualan</span>
-              </div>
-              <p className="text-2xl font-bold text-slate-900 tabular-nums">
-                {formatMoneySafe(report.summary.completedRevenue)}
-              </p>
-              <p className="text-xs text-slate-600">
-                Hanya transaksi berstatus selesai
-              </p>
-            </CardContent>
-          </Card>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <div className="flex min-w-0 flex-col justify-between gap-2 rounded-xl border-2 border-primary bg-primary-soft/50 p-5 lg:col-span-5">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-primary">
+              <TrendingUp
+                aria-hidden="true"
+                className="h-4 w-4 shrink-0 text-primary"
+                strokeWidth={1.75}
+              />
+              <span>Total Penjualan</span>
+            </div>
+            <p className="font-mono text-3xl font-bold tracking-tight text-foreground tabular-nums">
+              {formatMoneySafe(report.summary.completedRevenue)}
+            </p>
+            <p className="text-xs text-ink-secondary">
+              Hanya transaksi berstatus selesai
+            </p>
+          </div>
 
-          <Card className="border border-slate-200 shadow-sm">
-            <CardContent className="space-y-1.5">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-600">
-                <Receipt className="h-4 w-4 shrink-0 text-emerald-700" />
+          <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-3 lg:col-span-7">
+            <div className="flex min-w-0 flex-col justify-between gap-2 rounded-xl border border-border bg-card p-5">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-ink-secondary">
+                <Receipt
+                  aria-hidden="true"
+                  className="h-4 w-4 shrink-0 text-primary"
+                  strokeWidth={1.75}
+                />
                 <span>Transaksi Selesai</span>
               </div>
-              <p className="text-2xl font-bold text-slate-900 tabular-nums">
+              <p className="text-xl font-bold text-foreground tabular-nums xl:text-2xl">
                 {report.summary.completedCount}
               </p>
-              <p className="text-xs text-slate-600">
+              <p className="text-xs text-ink-secondary">
                 Dalam rentang tanggal terpilih
               </p>
-            </CardContent>
-          </Card>
+            </div>
 
-          <Card className="border border-slate-200 shadow-sm">
-            <CardContent className="space-y-1.5">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-600">
-                <Wallet className="h-4 w-4 shrink-0 text-emerald-700" />
-                <span>Rata-rata Transaksi</span>
+            <div className="flex min-w-0 flex-col justify-between gap-2 rounded-xl border border-border bg-card p-5">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-ink-secondary">
+                <Wallet
+                  aria-hidden="true"
+                  className="h-4 w-4 shrink-0 text-primary"
+                  strokeWidth={1.75}
+                />
+                <span>Rata-Rata Transaksi</span>
               </div>
-              <p className="text-2xl font-bold text-slate-900 tabular-nums">
+              <p className="text-xl font-bold text-foreground tabular-nums xl:text-2xl">
                 {formatMoneySafe(report.summary.averageTicket)}
               </p>
-              <p className="text-xs text-slate-600">
+              <p className="text-xs text-ink-secondary">
                 Total penjualan dibagi transaksi selesai
               </p>
-            </CardContent>
-          </Card>
+            </div>
 
-          <Card className="border border-slate-200 shadow-sm">
-            <CardContent className="space-y-1.5">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-600">
-                <Ban className="h-4 w-4 shrink-0 text-rose-700" />
+            <div className="flex min-w-0 flex-col justify-between gap-2 rounded-xl border border-border bg-card p-5">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-rose-700">
+                <Ban
+                  aria-hidden="true"
+                  className="h-4 w-4 shrink-0 text-rose-700"
+                  strokeWidth={1.75}
+                />
                 <span>Transaksi Dibatalkan</span>
               </div>
-              <p className="text-2xl font-bold text-slate-900 tabular-nums">
+              <p className="text-xl font-bold text-rose-700 tabular-nums xl:text-2xl">
                 {report.summary.voidedCount}
               </p>
               <p className="text-xs text-rose-700 tabular-nums">
                 Nominal: {formatMoneySafe(report.summary.voidedTotal)}
               </p>
-            </CardContent>
-          </Card>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -623,10 +724,10 @@ export function ReportsView({
 
         {/* Tab 1: Summary & Payment Methods + Daily Trend */}
         <TabsContent value="summary" className="min-w-0 space-y-4">
-          <Card className="border border-slate-200 shadow-sm">
+          <Card className="border border-border shadow-sm">
             <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base font-bold text-slate-900">
-                <BarChart3 className="h-4 w-4 text-emerald-700" />
+              <CardTitle className="flex items-center gap-2 text-base font-bold text-foreground">
+                <BarChart3 className="h-4 w-4 text-primary" />
                 <span>Rincian Metode Bayar</span>
               </CardTitle>
               <CardDescription>
@@ -646,39 +747,37 @@ export function ReportsView({
                 </TableHeader>
                 <TableBody>
                   {report.byPaymentMethod.length === 0 ? (
-                    <TableRow>
-                      <TableCell
-                        colSpan={5}
-                        className="py-8 text-center text-slate-600"
-                      >
-                        Belum ada data pembayaran pada rentang tanggal ini.
-                      </TableCell>
-                    </TableRow>
+                    <ReportEmptyRow
+                      colSpan={5}
+                      icon={<CreditCard className="size-5" strokeWidth={1.75} />}
+                      message="Belum ada data pembayaran pada rentang tanggal ini."
+                    />
                   ) : (
                     report.byPaymentMethod.map((row) => (
                       <TableRow key={`${row.methodName}-${row.methodType}`}>
-                        <TableCell className="font-semibold text-slate-900">
+                        <TableCell className="font-semibold text-foreground">
                           {row.methodName}
                         </TableCell>
                         <TableCell>
-                          <Badge
-                            variant="outline"
-                            className={
-                              row.methodType === "cash"
-                                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                                : "border-sky-200 bg-sky-50 text-sky-800"
-                            }
-                          >
-                            {PAYMENT_TYPE_LABELS[row.methodType]}
-                          </Badge>
+                          {row.methodType === "cash" ? (
+                            <Badge variant="success">
+                              <Banknote className="size-3" strokeWidth={1.75} />
+                              <span>{PAYMENT_TYPE_LABELS[row.methodType]}</span>
+                            </Badge>
+                          ) : (
+                            <Badge variant="info">
+                              <CreditCard className="size-3" strokeWidth={1.75} />
+                              <span>{PAYMENT_TYPE_LABELS[row.methodType]}</span>
+                            </Badge>
+                          )}
                         </TableCell>
                         <TableCell className="text-right tabular-nums">
                           {row.transactionCount}
                         </TableCell>
-                        <TableCell className="text-right font-semibold text-slate-900 tabular-nums">
+                        <TableCell className="text-right font-semibold text-foreground tabular-nums">
                           {formatMoneySafe(row.totalAmount)}
                         </TableCell>
-                        <TableCell className="text-right tabular-nums text-slate-700">
+                        <TableCell className="text-right tabular-nums text-ink-secondary">
                           {formatSharePercent(
                             row.totalAmount,
                             totalPaymentAmount,
@@ -692,95 +791,239 @@ export function ReportsView({
             </CardContent>
           </Card>
 
-          <Card className="border border-slate-200 shadow-sm">
+          <Card className="min-w-0 border border-border shadow-sm">
             <CardHeader>
-              <CardTitle className="text-base font-bold text-slate-900">
-                Tren Harian
+              <CardTitle className="text-base font-bold text-foreground">
+                Bagaimana tren penjualan harian pada periode ini?
               </CardTitle>
               <CardDescription>
-                Perkembangan omzet harian mengikuti zona waktu {timezoneLabel}.
+                Satuan Rupiah · Batang gelap menandai hari puncak (zona{" "}
+                {timezoneLabel}).
               </CardDescription>
             </CardHeader>
-            <CardContent>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Tanggal</TableHead>
-                    <TableHead className="text-right">Transaksi</TableHead>
-                    <TableHead className="text-right">Omzet</TableHead>
-                    <TableHead className="w-[220px]">Proporsi</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {report.dailyTrend.length === 0 ? (
-                    <TableRow>
-                      <TableCell
-                        colSpan={4}
-                        className="py-8 text-center text-slate-600"
-                      >
-                        Belum ada data tren harian.
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    report.dailyTrend.map((point) => {
-                      const barPct =
-                        maxDailyRevenue > 0
-                          ? Math.round((point.revenue / maxDailyRevenue) * 100)
-                          : 0;
-                      return (
-                        <TableRow key={point.date}>
-                          <TableCell className="font-medium text-slate-900">
-                            {formatDateOnlyId(point.date)}
-                          </TableCell>
-                          <TableCell className="text-right tabular-nums">
-                            {point.transactionCount}
-                          </TableCell>
-                          <TableCell className="text-right font-semibold text-slate-900 tabular-nums">
-                            {formatMoneySafe(point.revenue)}
-                          </TableCell>
-                          <TableCell>
-                            <div className="flex items-center gap-2">
+            <CardContent className="min-w-0 space-y-4">
+              {report.dailyTrend.length === 0 ? (
+                <div className="flex flex-col items-center justify-center gap-2.5 py-10 text-center">
+                  <div
+                    aria-hidden="true"
+                    className="inline-flex size-10 items-center justify-center rounded-[10px] bg-secondary text-ink-secondary"
+                  >
+                    <BarChart3 className="size-5" strokeWidth={1.75} />
+                  </div>
+                  <p className="text-sm text-ink-secondary">
+                    Belum ada data tren harian.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div
+                    className="flex min-w-0 items-start gap-3"
+                    role="region"
+                    aria-label="Grafik batang tren penjualan harian"
+                  >
+                    {/* Left Y-axis ticks aligned to the 192px (h-48) bar plot */}
+                    <div
+                      aria-hidden="true"
+                      className="mt-7 flex h-48 shrink-0 flex-col justify-between text-right font-mono text-xs leading-none text-ink-secondary tabular-nums"
+                    >
+                      <span>{formatCompactRupiah(maxDailyRevenue)}</span>
+                      <span>{formatCompactRupiah(midpointDailyRevenue)}</span>
+                      <span>Rp 0</span>
+                    </div>
+
+                    <div className="min-w-0 flex-1 overflow-x-auto pb-2">
+                      <div className="relative w-max min-w-full px-6 pt-7">
+                        {/* Horizontal reference lines at 100%, 50%, and 0% */}
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-0 top-7 flex h-48 flex-col justify-between"
+                        >
+                          <div className="border-t border-dashed border-border" />
+                          <div className="border-t border-dashed border-border" />
+                          <div className="border-b border-border" />
+                        </div>
+
+                        <div className="relative flex items-end justify-between gap-3">
+                          {report.dailyTrend.map((point) => {
+                            const isPeak =
+                              maxDailyRevenue > 0 &&
+                              point.revenue === maxDailyRevenue;
+                            const hasRevenue =
+                              maxDailyRevenue > 0 && point.revenue > 0;
+                            const barHeightPct = hasRevenue
+                              ? Math.max(
+                                  (point.revenue / maxDailyRevenue) * 100,
+                                  2,
+                                )
+                              : 0;
+                            const fullLabel = `${formatDateOnlyId(point.date)}: ${formatMoneySafe(point.revenue)} (${point.transactionCount} transaksi)`;
+
+                            return (
                               <div
-                                aria-hidden="true"
-                                className="h-2.5 flex-1 overflow-hidden rounded-full bg-slate-100"
+                                key={point.date}
+                                className="flex min-w-[32px] flex-1 flex-col items-center"
                               >
                                 <div
-                                  className="h-full rounded-full bg-emerald-700"
-                                  style={{ width: `${barPct}%` }}
-                                />
+                                  role="img"
+                                  aria-label={fullLabel}
+                                  title={fullLabel}
+                                  className="relative flex h-48 w-full max-w-14 items-end justify-center"
+                                >
+                                  {hasRevenue ? (
+                                    <div
+                                      className={
+                                        isPeak
+                                          ? "relative w-full max-w-12 rounded-t-sm bg-primary"
+                                          : "relative w-full max-w-12 rounded-t-sm bg-[#4A6D8C]"
+                                      }
+                                      style={{ height: `${barHeightPct}%` }}
+                                    >
+                                      {isPeak ? (
+                                        <span
+                                          aria-hidden="true"
+                                          className="absolute -top-6 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap font-mono text-xs font-bold text-primary tabular-nums"
+                                        >
+                                          {formatCompactRupiah(point.revenue)}
+                                        </span>
+                                      ) : showAllBarValues ? (
+                                        <span
+                                          aria-hidden="true"
+                                          className="absolute -top-6 left-1/2 hidden -translate-x-1/2 whitespace-nowrap font-mono text-xs font-medium text-ink-secondary tabular-nums sm:block"
+                                        >
+                                          {formatCompactRupiah(point.revenue)}
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                  ) : (
+                                    <div className="h-0.5 w-full max-w-12 rounded-full bg-border" />
+                                  )}
+                                </div>
+                                <span className="mt-2 whitespace-nowrap text-center text-xs text-ink-secondary tabular-nums">
+                                  {formatShortDateId(point.date)}
+                                </span>
                               </div>
-                              <span className="w-11 text-right text-xs text-slate-600 tabular-nums">
-                                {barPct}%
-                              </span>
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })
-                  )}
-                </TableBody>
-              </Table>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3 text-xs text-ink-secondary">
+                    <div className="flex flex-wrap items-center gap-4">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span
+                          aria-hidden="true"
+                          className="inline-block size-2.5 rounded-xs bg-primary"
+                        />
+                        <span>Hari puncak</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span
+                          aria-hidden="true"
+                          className="inline-block size-2.5 rounded-xs bg-[#4A6D8C]"
+                        />
+                        <span>Hari reguler</span>
+                      </span>
+                    </div>
+                    <p className="font-mono text-foreground tabular-nums">
+                      Total periode:{" "}
+                      <span className="font-bold">
+                        {formatMoneySafe(totalTrendRevenue)}
+                      </span>{" "}
+                      ({totalTrendTransactions} transaksi)
+                    </p>
+                  </div>
+
+                  <details className="rounded-lg border border-border bg-secondary/40">
+                    <summary className="flex min-h-11 items-center justify-between px-4 py-2 text-sm font-semibold text-foreground">
+                      <span>Lihat rincian tabel tren harian</span>
+                      <span className="text-xs font-normal text-ink-secondary tabular-nums">
+                        {report.dailyTrend.length} hari
+                      </span>
+                    </summary>
+                    <div className="border-t border-border bg-card p-3">
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>Tanggal</TableHead>
+                            <TableHead className="text-right">
+                              Transaksi
+                            </TableHead>
+                            <TableHead className="text-right">Omzet</TableHead>
+                            <TableHead className="w-[220px]">
+                              Proporsi
+                            </TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {report.dailyTrend.map((point) => {
+                            const barPct =
+                              maxDailyRevenue > 0
+                                ? Math.round(
+                                    (point.revenue / maxDailyRevenue) * 100,
+                                  )
+                                : 0;
+                            return (
+                              <TableRow key={point.date}>
+                                <TableCell className="font-medium text-foreground">
+                                  {formatDateOnlyId(point.date)}
+                                </TableCell>
+                                <TableCell className="text-right tabular-nums">
+                                  {point.transactionCount}
+                                </TableCell>
+                                <TableCell className="text-right font-semibold text-foreground tabular-nums">
+                                  {formatMoneySafe(point.revenue)}
+                                </TableCell>
+                                <TableCell>
+                                  <div className="flex items-center gap-2">
+                                    <div
+                                      aria-hidden="true"
+                                      className="h-2.5 flex-1 overflow-hidden rounded-full bg-secondary"
+                                    >
+                                      <div
+                                        className={
+                                          maxDailyRevenue > 0 &&
+                                          point.revenue === maxDailyRevenue
+                                            ? "h-full rounded-full bg-primary"
+                                            : "h-full rounded-full bg-[#4A6D8C]"
+                                        }
+                                        style={{ width: `${barPct}%` }}
+                                      />
+                                    </div>
+                                    <span className="w-11 text-right text-xs text-ink-secondary tabular-nums">
+                                      {barPct}%
+                                    </span>
+                                  </div>
+                                </TableCell>
+                              </TableRow>
+                            );
+                          })}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  </details>
+                </>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
 
         {/* Tab 2: Per Item */}
         <TabsContent value="items" className="min-w-0 space-y-4">
-          <Alert className="border-slate-200 bg-slate-50 text-slate-800">
-            <AlertCircle className="h-4 w-4 text-emerald-700" />
-            <AlertTitle className="font-semibold text-slate-900">
-              Data historis mengikuti snapshot transaksi
-            </AlertTitle>
-            <AlertDescription className="text-slate-600">
+          <Alert variant="info">
+            <Info className="size-4" strokeWidth={1.75} />
+            <AlertTitle>Data historis mengikuti snapshot transaksi</AlertTitle>
+            <AlertDescription>
               Nama item, satuan, dan harga satuan pada tabel ini mengikuti data
-              saat transaksi terjadi (US-11), sehingga perubahan harga atau nama
-              di katalog tidak mengubah histori penjualan.
+              saat transaksi terjadi, sehingga perubahan harga atau nama di
+              katalog tidak mengubah histori penjualan.
             </AlertDescription>
           </Alert>
 
-          <Card className="border border-slate-200 shadow-sm">
+          <Card className="border border-border shadow-sm">
             <CardHeader>
-              <CardTitle className="text-base font-bold text-slate-900">
+              <CardTitle className="text-base font-bold text-foreground">
                 Penjualan Per Item
               </CardTitle>
               <CardDescription>
@@ -801,35 +1044,32 @@ export function ReportsView({
                 </TableHeader>
                 <TableBody>
                   {report.byItem.length === 0 ? (
-                    <TableRow>
-                      <TableCell
-                        colSpan={6}
-                        className="py-8 text-center text-slate-600"
-                      >
-                        Belum ada penjualan item pada rentang tanggal ini.
-                      </TableCell>
-                    </TableRow>
+                    <ReportEmptyRow
+                      colSpan={6}
+                      icon={<Package className="size-5" strokeWidth={1.75} />}
+                      message="Belum ada penjualan item pada rentang tanggal ini."
+                    />
                   ) : (
                     report.byItem.map((row) => (
                       <TableRow
                         key={`${row.itemName}-${row.unitName}-${row.unitPrice}`}
                       >
-                        <TableCell className="font-semibold text-slate-900">
+                        <TableCell className="font-semibold text-foreground">
                           {row.itemName}
                         </TableCell>
-                        <TableCell className="text-slate-700">
+                        <TableCell className="text-ink-secondary">
                           {row.unitName}
                         </TableCell>
-                        <TableCell className="text-right tabular-nums text-slate-700">
+                        <TableCell className="text-right tabular-nums text-ink-secondary">
                           {formatMoneySafe(row.unitPrice)}
                         </TableCell>
                         <TableCell className="text-right tabular-nums">
                           {formatQuantityDisplay(row.totalQuantity, true)}
                         </TableCell>
-                        <TableCell className="text-right tabular-nums text-slate-700">
+                        <TableCell className="text-right tabular-nums text-ink-secondary">
                           {row.lineCount}
                         </TableCell>
-                        <TableCell className="text-right font-semibold text-slate-900 tabular-nums">
+                        <TableCell className="text-right font-semibold text-foreground tabular-nums">
                           {formatMoneySafe(row.totalRevenue)}
                         </TableCell>
                       </TableRow>
@@ -843,9 +1083,9 @@ export function ReportsView({
 
         {/* Tab 3: Per Category */}
         <TabsContent value="categories" className="min-w-0 space-y-4">
-          <Card className="border border-slate-200 shadow-sm">
+          <Card className="border border-border shadow-sm">
             <CardHeader>
-              <CardTitle className="text-base font-bold text-slate-900">
+              <CardTitle className="text-base font-bold text-foreground">
                 Penjualan Per Kategori
               </CardTitle>
               <CardDescription>
@@ -865,28 +1105,24 @@ export function ReportsView({
                 </TableHeader>
                 <TableBody>
                   {report.byCategory.length === 0 ? (
-                    <TableRow>
-                      <TableCell
-                        colSpan={4}
-                        className="py-8 text-center text-slate-600"
-                      >
-                        Belum ada penjualan per kategori pada rentang tanggal
-                        ini.
-                      </TableCell>
-                    </TableRow>
+                    <ReportEmptyRow
+                      colSpan={4}
+                      icon={<Tag className="size-5" strokeWidth={1.75} />}
+                      message="Belum ada penjualan per kategori pada rentang tanggal ini."
+                    />
                   ) : (
                     report.byCategory.map((row) => (
                       <TableRow key={row.categoryId ?? `none-${row.categoryName}`}>
-                        <TableCell className="font-semibold text-slate-900">
+                        <TableCell className="font-semibold text-foreground">
                           {row.categoryName}
                         </TableCell>
                         <TableCell className="text-right tabular-nums">
                           {formatQuantityDisplay(row.totalQuantity, true)}
                         </TableCell>
-                        <TableCell className="text-right tabular-nums text-slate-700">
+                        <TableCell className="text-right tabular-nums text-ink-secondary">
                           {row.lineCount}
                         </TableCell>
-                        <TableCell className="text-right font-semibold text-slate-900 tabular-nums">
+                        <TableCell className="text-right font-semibold text-foreground tabular-nums">
                           {formatMoneySafe(row.totalRevenue)}
                         </TableCell>
                       </TableRow>
@@ -898,16 +1134,16 @@ export function ReportsView({
           </Card>
         </TabsContent>
 
-        {/* Tab 4: Shift Report (FR-SHF-03) */}
+        {/* Tab 4: Shift Report */}
         <TabsContent value="shifts" className="min-w-0 space-y-4">
-          <Card className="border border-slate-200 shadow-sm">
+          <Card className="border border-border shadow-sm">
             <CardHeader>
-              <CardTitle className="text-base font-bold text-slate-900">
+              <CardTitle className="text-base font-bold text-foreground">
                 Laporan Shift Kasir
               </CardTitle>
               <CardDescription>
                 Rekonsiliasi modal awal, kas diharapkan, kas fisik, selisih, dan
-                metode bayar tiap shift (FR-SHF-03).
+                metode bayar tiap shift.
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -928,24 +1164,21 @@ export function ReportsView({
                 </TableHeader>
                 <TableBody>
                   {report.shifts.length === 0 ? (
-                    <TableRow>
-                      <TableCell
-                        colSpan={10}
-                        className="py-8 text-center text-slate-600"
-                      >
-                        Belum ada data shift pada rentang tanggal ini.
-                      </TableCell>
-                    </TableRow>
+                    <ReportEmptyRow
+                      colSpan={10}
+                      icon={<Clock className="size-5" strokeWidth={1.75} />}
+                      message="Belum ada data shift pada rentang tanggal ini."
+                    />
                   ) : (
                     report.shifts.map((shift) => (
                       <TableRow key={shift.id}>
-                        <TableCell className="font-semibold text-slate-900">
+                        <TableCell className="font-semibold text-foreground">
                           {shift.outletName}
                         </TableCell>
-                        <TableCell className="text-slate-800">
+                        <TableCell className="text-foreground">
                           {shift.cashierName}
                         </TableCell>
-                        <TableCell className="text-xs text-slate-700">
+                        <TableCell className="text-xs text-ink-secondary">
                           <div className="space-y-0.5">
                             <p>
                               Buka:{" "}
@@ -954,7 +1187,7 @@ export function ReportsView({
                                 report.timezone,
                               )}
                             </p>
-                            <p className="text-slate-600">
+                            <p className="text-muted-foreground">
                               Tutup:{" "}
                               {shift.closedAt
                                 ? formatReceiptDateTime(
@@ -966,16 +1199,20 @@ export function ReportsView({
                           </div>
                         </TableCell>
                         <TableCell>
-                          <Badge
-                            variant="outline"
-                            className={
-                              shift.status === "open"
-                                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                                : "border-slate-300 bg-slate-100 text-slate-800"
-                            }
-                          >
-                            {shift.status === "open" ? "Terbuka" : "Ditutup"}
-                          </Badge>
+                          {shift.status === "open" ? (
+                            <Badge variant="success">
+                              <Check className="size-3" strokeWidth={1.75} />
+                              <span>Terbuka</span>
+                            </Badge>
+                          ) : (
+                            <Badge variant="neutral">
+                              <MinusCircle
+                                className="size-3"
+                                strokeWidth={1.75}
+                              />
+                              <span>Ditutup</span>
+                            </Badge>
+                          )}
                         </TableCell>
                         <TableCell className="text-right tabular-nums">
                           {formatMoneySafe(shift.openingCash)}
@@ -995,14 +1232,14 @@ export function ReportsView({
                         </TableCell>
                         <TableCell>
                           {shift.paymentBreakdown.length === 0 ? (
-                            <span className="text-slate-500">-</span>
+                            <span className="text-muted-foreground">-</span>
                           ) : (
                             <div className="flex max-w-[240px] flex-wrap gap-1 whitespace-normal">
                               {shift.paymentBreakdown.map((pm) => (
                                 <Badge
                                   key={`${shift.id}-${pm.methodName}-${pm.methodType}`}
                                   variant="outline"
-                                  className="border-slate-200 bg-slate-50 text-slate-800 tabular-nums"
+                                  className="border-border bg-secondary text-foreground tabular-nums"
                                 >
                                   {pm.methodName}:{" "}
                                   {formatMoneySafe(pm.totalAmount)} (
@@ -1012,7 +1249,7 @@ export function ReportsView({
                             </div>
                           )}
                         </TableCell>
-                        <TableCell className="max-w-[200px] whitespace-normal text-xs text-slate-700">
+                        <TableCell className="max-w-[200px] whitespace-normal text-xs text-ink-secondary">
                           {shift.closingNote?.trim() ? shift.closingNote : "-"}
                         </TableCell>
                       </TableRow>

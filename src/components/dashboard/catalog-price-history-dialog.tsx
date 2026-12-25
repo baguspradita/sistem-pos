@@ -1,6 +1,14 @@
 "use client";
 
-import { AlertCircle, History, Loader2, RefreshCw } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowDownRight,
+  ArrowUpRight,
+  History,
+  Loader2,
+  Minus,
+  RefreshCw,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -170,15 +178,35 @@ function PriceHistoryBody({
                       <div className="flex flex-col items-end gap-1">
                         <span>{formatRupiah(entry.newPrice)}</span>
                         {isInitial ? (
-                          <Badge variant="secondary">Harga awal</Badge>
+                          <Badge variant="neutral">
+                            <Minus className="size-3" strokeWidth={1.75} />
+                            <span>Harga awal</span>
+                          </Badge>
+                        ) : priceIncreased ? (
+                          <Badge variant="warning">
+                            <ArrowUpRight
+                              className="size-3"
+                              strokeWidth={1.75}
+                            />
+                            <span>
+                              Naik{" "}
+                              {formatRupiah(
+                                Math.abs(entry.newPrice - entry.oldPrice),
+                              )}
+                            </span>
+                          </Badge>
                         ) : (
-                          <Badge
-                            variant={priceIncreased ? "default" : "outline"}
-                          >
-                            {priceIncreased ? "Naik" : "Turun"}{" "}
-                            {formatRupiah(
-                              Math.abs(entry.newPrice - entry.oldPrice),
-                            )}
+                          <Badge variant="success">
+                            <ArrowDownRight
+                              className="size-3"
+                              strokeWidth={1.75}
+                            />
+                            <span>
+                              Turun{" "}
+                              {formatRupiah(
+                                Math.abs(entry.newPrice - entry.oldPrice),
+                              )}
+                            </span>
                           </Badge>
                         )}
                       </div>

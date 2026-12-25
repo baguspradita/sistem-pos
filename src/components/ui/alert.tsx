@@ -7,9 +7,15 @@ const alertVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-card text-card-foreground",
+        default:
+          "border-border bg-secondary text-foreground [&>svg]:text-primary",
+        info: "border-border bg-secondary text-foreground [&>svg]:text-primary",
+        warning:
+          "border-amber-700/60 bg-amber-50 text-amber-950 [&>svg]:text-amber-800 *:data-[slot=alert-description]:text-amber-950",
         destructive:
-          "border-destructive/30 bg-destructive/5 text-destructive *:data-[slot=alert-description]:text-destructive/90 *:[svg]:text-current",
+          "border-rose-700/60 bg-rose-50 text-rose-950 [&>svg]:text-rose-700 *:data-[slot=alert-description]:text-rose-950",
+        success:
+          "border-emerald-800/50 bg-emerald-50 text-emerald-950 [&>svg]:text-emerald-800 *:data-[slot=alert-description]:text-emerald-950",
       },
     },
     defaultVariants: {
@@ -54,7 +60,7 @@ function AlertDescription({
     <div
       data-slot="alert-description"
       className={cn(
-        "text-sm text-balance text-muted-foreground md:text-pretty [&_a]:underline [&_a]:underline-offset-3 [&_a]:hover:text-foreground [&_p:not(:last-child)]:mb-4",
+        "text-sm text-balance text-ink-secondary md:text-pretty [&_a]:underline [&_a]:underline-offset-3 [&_a]:hover:text-foreground [&_p:not(:last-child)]:mb-4",
         className
       )}
       {...props}

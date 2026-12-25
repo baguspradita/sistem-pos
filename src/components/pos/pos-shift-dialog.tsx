@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertCircle, Loader2 } from "lucide-react";
+import { AlertCircle, AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -186,23 +186,27 @@ interface CloseShiftBodyProps {
 
 function formatCashDifferenceLabel(difference: number): {
   text: string;
-  className: string;
+  title: string;
+  variant: "destructive" | "warning" | "success";
 } {
   if (difference < 0) {
     return {
       text: `${formatRupiah(difference)} (kurang)`,
-      className: "text-destructive font-semibold",
+      title: "Selisih kas kurang",
+      variant: "destructive",
     };
   }
   if (difference > 0) {
     return {
       text: `+${formatRupiah(difference)} (lebih)`,
-      className: "text-emerald-700 font-semibold",
+      title: "Selisih kas lebih",
+      variant: "warning",
     };
   }
   return {
     text: "Rp 0 (cocok)",
-    className: "text-foreground font-semibold",
+    title: "Selisih kas cocok",
+    variant: "success",
   };
 }
 
@@ -377,14 +381,37 @@ function CloseShiftBody({
           ) : null}
         </div>
 
-        <div className="flex items-center justify-between rounded-xl border border-border bg-card px-4 py-3 text-sm tabular-nums">
-          <span className="font-medium text-muted-foreground">Selisih</span>
-          {diffMeta ? (
-            <span className={diffMeta.className}>{diffMeta.text}</span>
-          ) : (
+        {diffMeta ? (
+          <Alert
+            variant={diffMeta.variant}
+            role="status"
+            aria-live="polite"
+            className="py-2.5"
+          >
+            {diffMeta.variant === "success" ? (
+              <CheckCircle2
+                aria-hidden="true"
+                className="size-4"
+                strokeWidth={1.75}
+              />
+            ) : (
+              <AlertTriangle
+                aria-hidden="true"
+                className="size-4"
+                strokeWidth={1.75}
+              />
+            )}
+            <AlertTitle className="font-semibold">{diffMeta.title}</AlertTitle>
+            <AlertDescription className="font-semibold tabular-nums">
+              {diffMeta.text}
+            </AlertDescription>
+          </Alert>
+        ) : (
+          <div className="flex items-center justify-between rounded-xl border border-border bg-card px-4 py-3 text-sm tabular-nums">
+            <span className="font-medium text-muted-foreground">Selisih</span>
             <span className="text-muted-foreground">Masukkan kas fisik</span>
-          )}
-        </div>
+          </div>
+        )}
 
         <div className="space-y-1.5">
           <Label htmlFor="pos-closing-note">

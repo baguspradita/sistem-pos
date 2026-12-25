@@ -28,17 +28,17 @@ export const TIMEZONE_OPTIONS: ReadonlyArray<{
 }> = [
   {
     value: "Asia/Jakarta",
-    label: "WIB — Waktu Indonesia Barat (Jakarta)",
+    label: "WIB: Waktu Indonesia Barat (Jakarta)",
     shortLabel: "WIB",
   },
   {
     value: "Asia/Makassar",
-    label: "WITA — Waktu Indonesia Tengah (Makassar)",
+    label: "WITA: Waktu Indonesia Tengah (Makassar)",
     shortLabel: "WITA",
   },
   {
     value: "Asia/Jayapura",
-    label: "WIT — Waktu Indonesia Timur (Jayapura)",
+    label: "WIT: Waktu Indonesia Timur (Jayapura)",
     shortLabel: "WIT",
   },
 ];

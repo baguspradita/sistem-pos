@@ -1,8 +1,20 @@
 "use client";
 
-import { AlertCircle, Package, RefreshCw, Search, Star, X } from "lucide-react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  ImageIcon,
+  LayoutGrid,
+  Package,
+  RefreshCw,
+  Search,
+  Star,
+  Wrench,
+  X,
+  XCircle,
+} from "lucide-react";
 import Link from "next/link";
-import type { KeyboardEvent, RefObject } from "react";
+import { useState, type KeyboardEvent, type RefObject } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,6 +28,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
+import { StateCard } from "@/components/ui/state-card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Tooltip,
@@ -23,12 +36,14 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { formatRupiah } from "@/lib/money";
+import { isSafeItemImageUrl } from "@/lib/validators/catalog";
 import {
   formatQuantityDisplay,
   LOW_STOCK_THRESHOLD_MILLIS,
   millisToQuantityDecimal,
   type PosCatalogItem,
   type PosCategoryOption,
+  type PosViewMode,
 } from "./pos-types";
 
 export const ALL_CATEGORIES_TAB = "all";
@@ -44,6 +59,8 @@ interface PosCatalogGridProps {
   searchInputRef: RefObject<HTMLInputElement | null>;
   onSearchEnter: () => void;
   onAddItem: (item: PosCatalogItem) => void;
+  viewMode: PosViewMode;
+  onViewModeChange: (mode: PosViewMode) => void;
   moduleStock: boolean;
   isLoading: boolean;
   loadError: string | null;
@@ -68,11 +85,9 @@ function renderStockBadge(item: PosCatalogItem, moduleStock: boolean) {
   const stockMillis = item.outletStockMillis ?? 0;
   if (stockMillis <= 0) {
     return (
-      <Badge
-        variant="outline"
-        className="h-5 border-rose-200 bg-rose-50 px-2 text-xs font-semibold text-rose-800"
-      >
-        Habis
+      <Badge variant="danger" className="h-5 px-2 font-semibold">
+        <XCircle aria-hidden="true" className="size-3" strokeWidth={1.75} />
+        <span>Habis</span>
       </Badge>
     );
   }
@@ -83,11 +98,13 @@ function renderStockBadge(item: PosCatalogItem, moduleStock: boolean) {
       item.unitAllowDecimal,
     );
     return (
-      <Badge
-        variant="outline"
-        className="h-5 border-amber-300 bg-amber-50 px-2 text-xs font-semibold text-amber-900"
-      >
-        Sisa {qtyLabel}
+      <Badge variant="warning" className="h-5 px-2 font-semibold">
+        <AlertTriangle
+          aria-hidden="true"
+          className="size-3"
+          strokeWidth={1.75}
+        />
+        <span>Sisa {qtyLabel}</span>
       </Badge>
     );
   }
@@ -105,6 +122,8 @@ export function PosCatalogGrid({
   searchInputRef,
   onSearchEnter,
   onAddItem,
+  viewMode,
+  onViewModeChange,
   moduleStock,
   isLoading,
   loadError,
@@ -113,11 +132,33 @@ export function PosCatalogGrid({
   onCommandOpenChange,
   canViewCatalog,
 }: PosCatalogGridProps) {
+  const [brokenImageUrls, setBrokenImageUrls] = useState<Set<string>>(
+    () => new Set(),
+  );
+
+  function markImageBroken(url: string) {
+    setBrokenImageUrls((prev) => {
+      if (prev.has(url)) {
+        return prev;
+      }
+      const next = new Set(prev);
+      next.add(url);
+      return next;
+    });
+  }
   const normalizedSearch = searchQuery.trim().toLowerCase();
+  const trimmedSearch = searchQuery.trim();
   const favoriteCount = items.reduce(
     (count, item) => count + (item.isFavorite ? 1 : 0),
     0,
   );
+  const selectedCategoryName =
+    selectedCategoryId === FAVORITES_TAB
+      ? "Favorit"
+      : selectedCategoryId === ALL_CATEGORIES_TAB
+        ? null
+        : (categories.find((category) => category.id === selectedCategoryId)
+            ?.name ?? null);
 
   const filteredItems = items.filter((item) => {
     if (selectedCategoryId === FAVORITES_TAB) {
@@ -142,6 +183,27 @@ export function PosCatalogGrid({
     return matchesName || matchesSku || matchesBarcode;
   });
 
+  const isFiltered =
+    trimmedSearch.length > 0 || selectedCategoryId !== ALL_CATEGORIES_TAB;
+  let filterStatusAnnouncement = "";
+  if (!isLoading && !loadError && items.length > 0 && isFiltered) {
+    if (filteredItems.length === 0) {
+      filterStatusAnnouncement =
+        trimmedSearch.length > 0
+          ? `Tidak ada produk yang cocok untuk pencarian ${trimmedSearch}`
+          : "Tidak ada produk yang cocok";
+    } else {
+      const parts = [`Menampilkan ${filteredItems.length} produk`];
+      if (selectedCategoryName) {
+        parts.push(`di kategori ${selectedCategoryName}`);
+      }
+      if (trimmedSearch.length > 0) {
+        parts.push(`untuk pencarian ${trimmedSearch}`);
+      }
+      filterStatusAnnouncement = parts.join(" ");
+    }
+  }
+
   function handleSearchKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key === "Enter") {
       event.preventDefault();
@@ -157,6 +219,14 @@ export function PosCatalogGrid({
       aria-label="Katalog produk"
       className="flex min-h-0 min-w-0 flex-1 flex-col bg-background p-4 sm:p-5 lg:p-6"
     >
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className="sr-only"
+      >
+        {filterStatusAnnouncement}
+      </div>
       <div className="shrink-0 space-y-3">
         <Tabs value={selectedCategoryId} onValueChange={onSelectCategory}>
           <div className="overflow-x-auto pb-1">
@@ -243,63 +313,147 @@ export function PosCatalogGrid({
               </Tooltip>
             ) : null}
           </div>
+
+          <div
+            role="group"
+            aria-label="Mode tampilan menu"
+            className="inline-flex min-h-11 shrink-0 items-stretch rounded-lg border border-border bg-muted"
+          >
+            <button
+              type="button"
+              aria-pressed={viewMode === "compact"}
+              onClick={() => onViewModeChange("compact")}
+              className={`inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-[7px] border px-2.5 text-xs transition-colors duration-150 outline-none focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring sm:gap-1.5 sm:px-3 sm:text-sm ${
+                viewMode === "compact"
+                  ? "border-primary bg-card font-semibold text-primary"
+                  : "border-transparent font-medium text-ink-secondary hover:text-foreground"
+              }`}
+            >
+              <LayoutGrid aria-hidden="true" className="size-4 shrink-0" />
+              <span>Padat</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === "photo"}
+              onClick={() => onViewModeChange("photo")}
+              className={`inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-[7px] border px-2.5 text-xs transition-colors duration-150 outline-none focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring sm:gap-1.5 sm:px-3 sm:text-sm ${
+                viewMode === "photo"
+                  ? "border-primary bg-card font-semibold text-primary"
+                  : "border-transparent font-medium text-ink-secondary hover:text-foreground"
+              }`}
+            >
+              <ImageIcon aria-hidden="true" className="size-4 shrink-0" />
+              <span>Foto</span>
+            </button>
+          </div>
         </div>
       </div>
 
       <ScrollArea className="mt-3 min-h-0 flex-1">
         {isLoading ? (
           <div className="grid grid-cols-2 gap-3 pb-4 lg:grid-cols-3 xl:grid-cols-4 xl:gap-4">
-            {Array.from({ length: 6 }).map((_, index) => (
-              <Skeleton
-                key={index}
-                className="min-h-28 rounded-xl border border-border/60"
-              />
-            ))}
+            {Array.from({ length: 6 }).map((_, index) =>
+              viewMode === "photo" ? (
+                <div
+                  key={index}
+                  className="flex flex-col rounded-xl border border-border/60 bg-card p-2.5"
+                >
+                  <Skeleton className="aspect-[4/3] w-full rounded-lg" />
+                  <Skeleton className="mt-2.5 h-4 w-3/4" />
+                  <Skeleton className="mt-2.5 h-6 w-1/2" />
+                </div>
+              ) : (
+                <Skeleton
+                  key={index}
+                  className="min-h-28 rounded-xl border border-border/60"
+                />
+              ),
+            )}
           </div>
         ) : loadError ? (
-          <div className="flex min-h-64 flex-col items-center justify-center rounded-xl border border-border bg-card p-6 text-center">
-            <AlertCircle className="size-10 text-destructive" />
-            <p className="mt-3 text-base font-semibold text-foreground">
-              {loadError}
-            </p>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={onRetryLoad}
-              className="mt-4 min-h-11"
-            >
-              <RefreshCw className="size-4" />
-              <span>Coba lagi</span>
-            </Button>
-          </div>
-        ) : items.length === 0 ? (
-          <div className="flex min-h-64 flex-col items-center justify-center rounded-xl border border-dashed border-border bg-card p-6 text-center">
-            <Package className="size-10 text-muted-foreground" />
-            <p className="mt-3 text-base font-semibold text-foreground">
-              Belum ada produk
-            </p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Tambahkan produk aktif terlebih dahulu sebelum bertransaksi.
-            </p>
-            {canViewCatalog ? (
-              <Button asChild className="mt-4 min-h-11">
-                <Link href="/dashboard/catalog">Buka Katalog</Link>
+          <StateCard
+            compact
+            tone="danger"
+            className="min-h-64"
+            icon={<AlertCircle className="size-5" strokeWidth={1.75} />}
+            title={loadError}
+            description="Periksa koneksi jaringan lalu coba muat ulang katalog."
+            actions={
+              <Button
+                type="button"
+                variant="outline"
+                onClick={onRetryLoad}
+                className="min-h-11"
+              >
+                <RefreshCw className="size-4" strokeWidth={1.75} />
+                <span>Coba lagi</span>
               </Button>
-            ) : null}
-          </div>
+            }
+          />
+        ) : items.length === 0 ? (
+          <StateCard
+            compact
+            tone="neutral"
+            className="min-h-64 border-dashed"
+            icon={<Package className="size-5" strokeWidth={1.75} />}
+            title="Belum ada produk"
+            description="Tambahkan produk aktif terlebih dahulu sebelum bertransaksi."
+            actions={
+              canViewCatalog ? (
+                <Button asChild className="min-h-11">
+                  <Link href="/dashboard/catalog">Buka Katalog</Link>
+                </Button>
+              ) : undefined
+            }
+          />
         ) : filteredItems.length === 0 ? (
           selectedCategoryId === FAVORITES_TAB && favoriteCount === 0 ? (
-            <div className="flex min-h-64 flex-col items-center justify-center rounded-xl border border-dashed border-border bg-card p-6 text-center">
-              <Star className="size-9 text-muted-foreground" />
-              <p className="mt-3 text-base font-semibold text-foreground">
-                Belum ada item favorit. Tandai bintang pada menu Katalog.
-              </p>
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                {canViewCatalog ? (
-                  <Button asChild className="min-h-11">
-                    <Link href="/dashboard/catalog">Buka Katalog</Link>
+            <StateCard
+              compact
+              tone="neutral"
+              className="min-h-64 border-dashed"
+              icon={<Star className="size-5" strokeWidth={1.75} />}
+              title="Belum ada item favorit"
+              description="Tandai bintang pada menu Katalog untuk menampilkan produk andalan di sini."
+              actions={
+                <>
+                  {canViewCatalog ? (
+                    <Button asChild className="min-h-11">
+                      <Link href="/dashboard/catalog">Buka Katalog</Link>
+                    </Button>
+                  ) : null}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      onSearchChange("");
+                      onSelectCategory(ALL_CATEGORIES_TAB);
+                      searchInputRef.current?.focus();
+                    }}
+                    className="min-h-11"
+                  >
+                    Lihat semua produk
                   </Button>
-                ) : null}
+                </>
+              }
+            />
+          ) : (
+            <StateCard
+              compact
+              tone="neutral"
+              className="min-h-64"
+              icon={<Search className="size-5" strokeWidth={1.75} />}
+              title={
+                normalizedSearch
+                  ? `Tidak ada produk untuk '${searchQuery.trim()}'`
+                  : "Tidak ada produk di kategori ini"
+              }
+              description={
+                normalizedSearch
+                  ? "Coba kata kunci lain atau bersihkan pencarian untuk melihat semua produk."
+                  : "Pilih kategori lain atau tampilkan semua produk."
+              }
+              actions={
                 <Button
                   type="button"
                   variant="outline"
@@ -310,37 +464,94 @@ export function PosCatalogGrid({
                   }}
                   className="min-h-11"
                 >
-                  Lihat semua produk
+                  Hapus pencarian
                 </Button>
-              </div>
-            </div>
-          ) : (
-            <div className="flex min-h-64 flex-col items-center justify-center rounded-xl border border-border bg-card p-6 text-center">
-              <Search className="size-9 text-muted-foreground" />
-              <p className="mt-3 text-base font-semibold text-foreground">
-                {normalizedSearch
-                  ? `Tidak ada produk untuk '${searchQuery.trim()}'`
-                  : "Tidak ada produk di kategori ini"}
-              </p>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  onSearchChange("");
-                  onSelectCategory(ALL_CATEGORIES_TAB);
-                  searchInputRef.current?.focus();
-                }}
-                className="mt-4 min-h-11"
-              >
-                Hapus pencarian
-              </Button>
-            </div>
+              }
+            />
           )
         ) : (
           <div className="grid grid-cols-2 gap-3 pb-4 lg:grid-cols-3 xl:grid-cols-4 xl:gap-4">
             {filteredItems.map((item) => {
               const outOfStock = isItemOutOfStock(item, moduleStock);
               const stockBadge = renderStockBadge(item, moduleStock);
+
+              if (viewMode === "photo") {
+                const safeImageUrl =
+                  isSafeItemImageUrl(item.imageUrl) &&
+                  !brokenImageUrls.has(item.imageUrl)
+                    ? item.imageUrl
+                    : null;
+
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled={outOfStock}
+                    onClick={() => onAddItem(item)}
+                    className={`flex h-full flex-col overflow-hidden rounded-xl border p-2.5 text-left transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                      outOfStock
+                        ? "cursor-not-allowed border-border bg-muted/60"
+                        : "cursor-pointer border-border bg-card hover:border-primary-border hover:bg-primary-soft/60 active:bg-primary-soft"
+                    }`}
+                  >
+                    <div className="aspect-[4/3] w-full shrink-0 overflow-hidden rounded-lg bg-muted">
+                      {safeImageUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element -- Menu item photos support dynamic local and external HTTPS URLs
+                        <img
+                          src={safeImageUrl}
+                          alt={item.name}
+                          width={480}
+                          height={360}
+                          loading="lazy"
+                          decoding="async"
+                          onError={() => markImageBroken(safeImageUrl)}
+                          className={`h-full w-full object-cover ${
+                            outOfStock ? "opacity-45" : ""
+                          }`}
+                        />
+                      ) : (
+                        <div
+                          className={`flex h-full w-full items-center justify-center text-muted-foreground ${
+                            outOfStock ? "opacity-45" : ""
+                          }`}
+                        >
+                          {item.type === "jasa" ? (
+                            <Wrench
+                              aria-hidden="true"
+                              className="size-8 stroke-[1.5]"
+                            />
+                          ) : (
+                            <Package
+                              aria-hidden="true"
+                              className="size-8 stroke-[1.5]"
+                            />
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="mt-2.5 flex min-w-0 flex-1 flex-col justify-between">
+                      <div className="min-w-0 space-y-1">
+                        <p className="line-clamp-2 text-sm leading-[18px] font-medium text-foreground">
+                          {item.name}
+                        </p>
+                        {item.unitAllowDecimal ? (
+                          <p className="text-xs text-muted-foreground">
+                            Satuan {item.unitSymbol}
+                          </p>
+                        ) : null}
+                      </div>
+
+                      <div className="mt-2.5 flex flex-wrap items-end justify-between gap-1.5">
+                        <span className="text-base font-semibold tabular-nums text-foreground sm:text-lg">
+                          {formatRupiah(item.price)}
+                        </span>
+                        {stockBadge}
+                      </div>
+                    </div>
+                  </button>
+                );
+              }
 
               return (
                 <button
@@ -351,7 +562,7 @@ export function PosCatalogGrid({
                   className={`flex min-h-28 flex-col justify-between rounded-xl border p-3 text-left transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     outOfStock
                       ? "cursor-not-allowed border-border bg-muted/60 opacity-60"
-                      : "cursor-pointer border-border bg-card hover:border-primary/50 hover:bg-emerald-50/40 active:bg-emerald-50"
+                      : "cursor-pointer border-border bg-card hover:border-primary-border hover:bg-primary-soft/60 active:bg-primary-soft"
                   }`}
                 >
                   <div className="min-w-0 space-y-1">
@@ -425,11 +636,13 @@ export function PosCatalogGrid({
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     {outOfStock ? (
-                      <Badge
-                        variant="outline"
-                        className="border-rose-200 bg-rose-50 text-rose-800"
-                      >
-                        Habis
+                      <Badge variant="danger" className="h-5 px-2 font-semibold">
+                        <XCircle
+                          aria-hidden="true"
+                          className="size-3"
+                          strokeWidth={1.75}
+                        />
+                        <span>Habis</span>
                       </Badge>
                     ) : null}
                     <span className="font-semibold tabular-nums text-foreground">

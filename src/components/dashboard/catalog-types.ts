@@ -31,6 +31,7 @@ export interface SerializedItemSummary {
   name: string;
   sku: string | null;
   barcode: string | null;
+  imageUrl: string | null;
   price: number;
   trackStock: boolean;
   isFavorite: boolean;

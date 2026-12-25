@@ -1,9 +1,10 @@
 "use client";
 
 import {
+  AlertTriangle,
   BarChart3,
+  Check,
   ChevronDown,
-  Clock,
   Home,
   LogOut,
   Package,
@@ -11,7 +12,6 @@ import {
   Search,
   Settings,
   ShieldCheck,
-  Store,
   UserCircle2,
   Warehouse,
 } from "lucide-react";
@@ -19,6 +19,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
+import { BrandLogoMark } from "@/components/ui/brand-logo-mark";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -112,9 +113,7 @@ export function PosTopBar({
             className="size-7 shrink-0 rounded-lg border border-border bg-white object-contain"
           />
         ) : (
-          <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-            <Store className="size-4" />
-          </div>
+          <BrandLogoMark size="sm" />
         )}
         <span className="truncate text-[15px] font-semibold text-foreground">
           {tenantName}
@@ -186,14 +185,18 @@ export function PosTopBar({
         {moduleShift ? (
           <div className="flex items-center gap-1.5 sm:gap-2">
             <Badge
-              variant="outline"
-              className={
-                currentShift
-                  ? "hidden h-7 border-emerald-200 bg-emerald-50 px-2.5 text-xs font-medium text-emerald-800 sm:inline-flex"
-                  : "hidden h-7 border-amber-200 bg-amber-50 px-2.5 text-xs font-medium text-amber-900 sm:inline-flex"
-              }
+              variant={currentShift ? "success" : "warning"}
+              className="hidden h-7 px-2.5 text-xs font-medium sm:inline-flex"
             >
-              <Clock className="size-3.5" />
+              {currentShift ? (
+                <Check aria-hidden="true" className="size-3" strokeWidth={2} />
+              ) : (
+                <AlertTriangle
+                  aria-hidden="true"
+                  className="size-3"
+                  strokeWidth={1.75}
+                />
+              )}
               <span>
                 {currentShift
                   ? `Shift buka (${formatReceiptDateTime(currentShift.openedAt, timezone).split(" ").slice(-2).join(" ")})`

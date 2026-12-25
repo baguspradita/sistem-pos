@@ -2,7 +2,7 @@
 
 import { AlertCircle, Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -23,7 +23,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { formatRupiah } from "@/lib/money";
+import { formatRupiah, MAX_MONEY_AMOUNT } from "@/lib/money";
 import {
   parseRupiahIntegerInput,
   type ApiErrorPayload,
@@ -44,7 +44,110 @@ interface PosPaymentDialogProps {
   onSaleCreated: (sale: SerializedCheckoutSale) => void;
 }
 
-const QUICK_CASH_AMOUNTS = [20_000, 50_000, 100_000] as const;
+const SUGGESTION_LIMIT = 3;
+const SMALL_TOTAL_THRESHOLD = 10_000;
+const MEDIUM_TOTAL_THRESHOLD = 200_000;
+const STEP_FIVE_THOUSAND = 5_000;
+const STEP_TEN_THOUSAND = 10_000;
+const BILL_TWENTY_THOUSAND = 20_000;
+const STEP_FIFTY_THOUSAND = 50_000;
+const STEP_ONE_HUNDRED_THOUSAND = 100_000;
+const STEP_FIVE_HUNDRED_THOUSAND = 500_000;
+const STEP_ONE_MILLION = 1_000_000;
+
+const CASH_INTEGER_FORMATTER = new Intl.NumberFormat("id-ID", {
+  maximumFractionDigits: 0,
+});
+
+function nextStrictMultiple(value: number, step: number): number {
+  return Math.floor(value / step) * step + step;
+}
+
+export function getSmartCashSuggestions(totalAmount: number): number[] {
+  if (!Number.isFinite(totalAmount) || totalAmount < 0) {
+    return [];
+  }
+
+  const safeTotal = Math.floor(totalAmount);
+  const next50k = nextStrictMultiple(safeTotal, STEP_FIFTY_THOUSAND);
+  const next100k = nextStrictMultiple(safeTotal, STEP_ONE_HUNDRED_THOUSAND);
+
+  const candidates =
+    safeTotal < SMALL_TOTAL_THRESHOLD
+      ? [
+          nextStrictMultiple(safeTotal, STEP_FIVE_THOUSAND),
+          STEP_TEN_THOUSAND,
+          BILL_TWENTY_THOUSAND,
+          STEP_FIFTY_THOUSAND,
+        ]
+      : safeTotal < MEDIUM_TOTAL_THRESHOLD
+        ? [
+            nextStrictMultiple(safeTotal, STEP_TEN_THOUSAND),
+            next50k,
+            next100k,
+            next50k + STEP_FIFTY_THOUSAND,
+            next100k + STEP_ONE_HUNDRED_THOUSAND,
+          ]
+        : [
+            next50k,
+            next100k,
+            next50k + STEP_FIFTY_THOUSAND,
+            nextStrictMultiple(safeTotal, STEP_FIVE_HUNDRED_THOUSAND),
+            nextStrictMultiple(safeTotal, STEP_ONE_MILLION),
+          ];
+
+  const seen = new Set<number>();
+  const suggestions: number[] = [];
+
+  for (const amount of candidates) {
+    if (
+      amount > safeTotal &&
+      amount <= MAX_MONEY_AMOUNT &&
+      Number.isSafeInteger(amount) &&
+      !seen.has(amount)
+    ) {
+      seen.add(amount);
+      suggestions.push(amount);
+      if (suggestions.length >= SUGGESTION_LIMIT) {
+        break;
+      }
+    }
+  }
+
+  return suggestions.sort((left, right) => left - right);
+}
+
+function formatCashInputValue(rawValue: string): string {
+  const digitsOnly = rawValue.replace(/[^\d]/g, "");
+  if (!digitsOnly) {
+    return "";
+  }
+  const parsed = Number(digitsOnly);
+  if (!Number.isSafeInteger(parsed)) {
+    return digitsOnly;
+  }
+  return CASH_INTEGER_FORMATTER.format(parsed);
+}
+
+function findCursorIndexAfterDigits(
+  formattedValue: string,
+  targetDigitCount: number,
+): number {
+  if (targetDigitCount <= 0) {
+    return 0;
+  }
+  let seenDigits = 0;
+  for (let index = 0; index < formattedValue.length; index += 1) {
+    const char = formattedValue[index];
+    if (char >= "0" && char <= "9") {
+      seenDigits += 1;
+      if (seenDigits === targetDigitCount) {
+        return index + 1;
+      }
+    }
+  }
+  return formattedValue.length;
+}
 
 interface PaymentFormBodyProps {
   outletId: string;
@@ -53,6 +156,7 @@ interface PaymentFormBodyProps {
   totalAmount: number;
   paymentMethods: PosPaymentMethod[];
   onSaleCreated: (sale: SerializedCheckoutSale) => void;
+  onSessionExpired: () => void;
 }
 
 function PaymentFormBody({
@@ -62,8 +166,8 @@ function PaymentFormBody({
   totalAmount,
   paymentMethods,
   onSaleCreated,
+  onSessionExpired,
 }: PaymentFormBodyProps) {
-  const router = useRouter();
   const defaultMethod =
     paymentMethods.find((method) => method.type === "cash") ??
     paymentMethods[0] ??
@@ -76,6 +180,24 @@ function PaymentFormBody({
   const [referenceInput, setReferenceInput] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const cashInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingCursorDigitsRef = useRef<number | null>(null);
+
+  useLayoutEffect(() => {
+    const targetDigits = pendingCursorDigitsRef.current;
+    if (targetDigits === null) {
+      return;
+    }
+    pendingCursorDigitsRef.current = null;
+    const inputElement = cashInputRef.current;
+    if (!inputElement) {
+      return;
+    }
+    const nextCursor = findCursorIndexAfterDigits(cashInput, targetDigits);
+    inputElement.setSelectionRange(nextCursor, nextCursor);
+  }, [cashInput]);
+
+  const cashSuggestions = getSmartCashSuggestions(totalAmount);
 
   const selectedMethod =
     paymentMethods.find((method) => method.id === selectedMethodId) ??
@@ -147,8 +269,7 @@ function PaymentFormBody({
       });
 
       if (response.status === 401) {
-        toast.error("Sesi berakhir. Masuk kembali untuk melanjutkan.");
-        router.push("/login");
+        onSessionExpired();
         return;
       }
 
@@ -224,13 +345,23 @@ function PaymentFormBody({
                 Rp
               </span>
               <Input
+                ref={cashInputRef}
                 id="pos-cash-received"
                 type="text"
                 inputMode="numeric"
                 autoFocus
                 value={cashInput}
                 onChange={(event) => {
-                  setCashInput(event.target.value.replace(/[^\d]/g, ""));
+                  const rawValue = event.target.value;
+                  const selectionStart = event.target.selectionStart;
+                  if (selectionStart !== null && selectionStart < rawValue.length) {
+                    pendingCursorDigitsRef.current = rawValue
+                      .slice(0, selectionStart)
+                      .replace(/[^\d]/g, "").length;
+                  } else {
+                    pendingCursorDigitsRef.current = null;
+                  }
+                  setCashInput(formatCashInputValue(rawValue));
                   setSubmitError(null);
                 }}
                 placeholder="Masukkan uang diterima"
@@ -249,30 +380,36 @@ function PaymentFormBody({
               type="button"
               variant="outline"
               onClick={() => {
-                setCashInput(String(totalAmount));
+                pendingCursorDigitsRef.current = null;
+                setCashInput(formatCashInputValue(String(totalAmount)));
                 setSubmitError(null);
               }}
-              className="min-h-11 font-semibold"
+              className="min-h-11 px-2 font-semibold"
             >
               Uang Pas
             </Button>
-            {QUICK_CASH_AMOUNTS.map((amount) => (
+            {cashSuggestions.map((amount) => (
               <Button
                 key={amount}
                 type="button"
                 variant="outline"
                 onClick={() => {
-                  setCashInput(String(amount));
+                  pendingCursorDigitsRef.current = null;
+                  setCashInput(formatCashInputValue(String(amount)));
                   setSubmitError(null);
                 }}
-                className="min-h-11 tabular-nums"
+                className="min-h-11 px-2 tabular-nums"
               >
                 {formatRupiah(amount)}
               </Button>
             ))}
           </div>
 
-          <div className="rounded-xl border border-border bg-card px-4 py-3">
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-xl border border-border bg-card px-4 py-3"
+          >
             <p className="text-xs font-medium text-muted-foreground">
               {cashDifference !== null && cashDifference < 0
                 ? "Kekurangan"
@@ -322,7 +459,7 @@ function PaymentFormBody({
       )}
 
       {submitError ? (
-        <Alert variant="destructive">
+        <Alert variant="destructive" role="alert" aria-live="assertive">
           <AlertCircle className="size-4" />
           <AlertTitle>Gagal menyimpan pembayaran</AlertTitle>
           <AlertDescription>{submitError}</AlertDescription>
@@ -359,7 +496,25 @@ export function PosPaymentDialog({
   paymentMethods,
   onSaleCreated,
 }: PosPaymentDialogProps) {
+  const router = useRouter();
   const isDesktop = useIsDesktopModal();
+
+  function handleSessionExpired() {
+    onOpenChange(false);
+    toast.error(
+      "Sesi berakhir. Keranjang tersimpan aman di perangkat ini, masuk kembali untuk melanjutkan.",
+      {
+        id: "pos-session-expired",
+        duration: Infinity,
+        action: {
+          label: "Masuk Kembali",
+          onClick: () => {
+            router.push("/login");
+          },
+        },
+      },
+    );
+  }
 
   if (isDesktop) {
     return (
@@ -382,6 +537,7 @@ export function PosPaymentDialog({
               totalAmount={totalAmount}
               paymentMethods={paymentMethods}
               onSaleCreated={onSaleCreated}
+              onSessionExpired={handleSessionExpired}
             />
           ) : null}
         </DialogContent>
@@ -410,6 +566,7 @@ export function PosPaymentDialog({
             totalAmount={totalAmount}
             paymentMethods={paymentMethods}
             onSaleCreated={onSaleCreated}
+            onSessionExpired={handleSessionExpired}
           />
         ) : null}
       </SheetContent>

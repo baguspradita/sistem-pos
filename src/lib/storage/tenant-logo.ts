@@ -181,7 +181,7 @@ export async function saveTenantLogo(
     throw error;
   }
 
-  const realTarget = await fs.realpath(targetPath);
+  const realTarget = await fs.realpath(/*turbopackIgnore: true*/ targetPath);
   assertWithinBaseDir(baseRealDir, realTarget);
 
   for (const other of LOGO_FORMATS) {
@@ -223,7 +223,7 @@ export async function readTenantLogo(
 
     let realTarget: string;
     try {
-      realTarget = await fs.realpath(candidatePath);
+      realTarget = await fs.realpath(/*turbopackIgnore: true*/ candidatePath);
     } catch (error) {
       if (isNotFoundError(error)) {
         continue;

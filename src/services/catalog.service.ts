@@ -21,6 +21,7 @@ import { canAccess } from "@/lib/auth/permissions";
 import { parseCsvRows } from "@/lib/csv/catalog-csv";
 import { isMysqlDuplicateEntryError } from "@/lib/db/errors";
 import {
+  isSafeItemImageUrl,
   MAX_ITEM_PRICE,
   type CreateCategoryInput,
   type CreateItemInput,
@@ -74,6 +75,7 @@ export interface ItemSummaryDto {
   name: string;
   sku: string | null;
   barcode: string | null;
+  imageUrl: string | null;
   price: number;
   trackStock: boolean;
   isFavorite: boolean;
@@ -223,6 +225,29 @@ function normalizeOptionalCode(
   return trimmed.length > 0 ? trimmed : null;
 }
 
+function normalizeOptionalImageUrl(
+  value: string | null | undefined,
+): string | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  if (!isSafeItemImageUrl(trimmed)) {
+    throw new ValidationError(
+      "URL foto harus berupa path /images/menu/<nama>.(jpg|jpeg|png|webp) atau tautan https:// yang valid.",
+      {
+        imageUrl: [
+          "URL foto harus berupa path /images/menu/<nama>.(jpg|jpeg|png|webp) atau tautan https:// yang valid.",
+        ],
+      },
+    );
+  }
+  return trimmed;
+}
+
 function escapeLikePattern(raw: string): string {
   return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
@@ -240,6 +265,7 @@ function mapItemRow(row: {
   name: string;
   sku: string | null;
   barcode: string | null;
+  imageUrl: string | null;
   price: number;
   trackStock: boolean;
   isFavorite: boolean;
@@ -261,6 +287,7 @@ function mapItemRow(row: {
     name: row.name,
     sku: row.sku,
     barcode: row.barcode,
+    imageUrl: row.imageUrl ?? null,
     price: row.price,
     trackStock: row.trackStock,
     isFavorite: row.isFavorite,
@@ -304,6 +331,7 @@ async function queryItemSummaries(
       name: items.name,
       sku: items.sku,
       barcode: items.barcode,
+      imageUrl: items.imageUrl,
       price: items.price,
       trackStock: items.trackStock,
       isFavorite: items.isFavorite,
@@ -950,6 +978,7 @@ export async function createItem(
   const name = input.name.trim();
   const sku = normalizeOptionalCode(input.sku);
   const barcode = normalizeOptionalCode(input.barcode);
+  const imageUrl = normalizeOptionalImageUrl(input.imageUrl);
   const categoryId = input.categoryId ?? null;
   const trackStock = input.type === "jasa" ? false : (input.trackStock ?? true);
   const isFavorite = input.isFavorite ?? false;
@@ -974,6 +1003,7 @@ export async function createItem(
         name,
         sku,
         barcode,
+        imageUrl,
         price: input.price,
         trackStock,
         isFavorite,
@@ -1003,6 +1033,7 @@ export async function createItem(
           name,
           sku,
           barcode,
+          imageUrl,
           categoryId,
           unitId: input.unitId,
           price: input.price,
@@ -1075,6 +1106,10 @@ export async function updateItem(
         input.barcode !== undefined
           ? normalizeOptionalCode(input.barcode)
           : existing.barcode;
+      const nextImageUrl =
+        input.imageUrl !== undefined
+          ? normalizeOptionalImageUrl(input.imageUrl)
+          : existing.imageUrl;
       const nextCategoryId =
         input.categoryId !== undefined ? input.categoryId : existing.categoryId;
       const nextUnitId =
@@ -1106,6 +1141,7 @@ export async function updateItem(
           name: nextName,
           sku: nextSku,
           barcode: nextBarcode,
+          imageUrl: nextImageUrl,
           categoryId: nextCategoryId,
           unitId: nextUnitId,
           price: nextPrice,
@@ -1123,6 +1159,7 @@ export async function updateItem(
         nextName !== existing.name ||
         nextSku !== existing.sku ||
         nextBarcode !== existing.barcode ||
+        nextImageUrl !== existing.imageUrl ||
         nextCategoryId !== existing.categoryId ||
         nextUnitId !== existing.unitId ||
         nextTrackStock !== existing.trackStock ||
@@ -1164,6 +1201,7 @@ export async function updateItem(
             name: existing.name,
             sku: existing.sku,
             barcode: existing.barcode,
+            imageUrl: existing.imageUrl,
             categoryId: existing.categoryId,
             unitId: existing.unitId,
             trackStock: existing.trackStock,
@@ -1175,6 +1213,7 @@ export async function updateItem(
             name: nextName,
             sku: nextSku,
             barcode: nextBarcode,
+            imageUrl: nextImageUrl,
             categoryId: nextCategoryId,
             unitId: nextUnitId,
             trackStock: nextTrackStock,

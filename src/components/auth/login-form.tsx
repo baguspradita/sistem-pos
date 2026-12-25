@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertCircle, Eye, EyeOff, Loader2, LogIn } from "lucide-react";
+import { AlertCircle, Loader2, LogIn } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
@@ -98,7 +98,7 @@ export function LoginForm() {
       <div className="space-y-1.5">
         <label
           htmlFor="login-email"
-          className="block text-sm font-medium text-slate-700"
+          className="block text-sm font-medium text-ink-secondary"
         >
           Email
         </label>
@@ -111,14 +111,14 @@ export function LoginForm() {
           value={email}
           onChange={(event) => setEmail(event.target.value)}
           placeholder="pemilik@usahaku.id"
-          className="block w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 text-base text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+          className="block w-full min-h-[48px] rounded-xl border border-control-border bg-card px-4 text-base text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
         />
       </div>
 
       <div className="space-y-1.5">
         <label
           htmlFor="login-password"
-          className="block text-sm font-medium text-slate-700"
+          className="block text-sm font-medium text-ink-secondary"
         >
           Kata Sandi
         </label>
@@ -132,19 +132,16 @@ export function LoginForm() {
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             placeholder="Masukkan kata sandi"
-            className="block w-full min-h-[48px] rounded-xl border border-slate-300 bg-white pl-4 pr-12 text-base text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+            className="block w-full min-h-12 rounded-xl border border-control-border bg-card pl-4 pr-28 text-base text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
           />
           <button
             type="button"
             onClick={() => setShowPassword((prev) => !prev)}
-            aria-label={showPassword ? "Sembunyikan kata sandi" : "Lihat kata sandi"}
-            className="absolute right-1.5 top-1/2 -translate-y-1/2 flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+            aria-label={showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
+            aria-pressed={showPassword}
+            className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex min-h-11 items-center justify-center rounded-lg px-3 text-xs font-semibold text-primary transition hover:bg-primary-soft hover:text-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
-            {showPassword ? (
-              <EyeOff className="h-5 w-5" />
-            ) : (
-              <Eye className="h-5 w-5" />
-            )}
+            {showPassword ? "Sembunyikan" : "Tampilkan"}
           </button>
         </div>
       </div>
@@ -152,7 +149,7 @@ export function LoginForm() {
       <button
         type="submit"
         disabled={isSubmitting || retrySeconds > 0}
-        className="flex w-full min-h-[48px] items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-base font-semibold text-white shadow-sm transition hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
+        className="flex w-full min-h-12 items-center justify-center gap-2 rounded-xl bg-primary px-5 py-3 text-base font-semibold text-primary-foreground transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-secondary disabled:text-muted-foreground"
       >
         {isSubmitting ? (
           <>
@@ -162,18 +159,18 @@ export function LoginForm() {
         ) : (
           <>
             <LogIn className="h-5 w-5" />
-            <span>Masuk ke Dasbor</span>
+            <span>Masuk</span>
           </>
         )}
       </button>
 
-      <p className="text-center text-sm text-slate-600">
+      <p className="text-center text-sm text-ink-secondary">
         Belum punya akun usaha?{" "}
         <Link
           href="/register"
-          className="font-semibold text-emerald-700 hover:text-emerald-800 hover:underline"
+          className="font-semibold text-primary underline-offset-4 hover:text-primary-hover hover:underline"
         >
-          Daftar sekarang
+          Daftar usaha baru
         </Link>
       </p>
     </form>

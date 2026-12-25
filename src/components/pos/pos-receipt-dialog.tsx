@@ -105,7 +105,7 @@ function ReceiptPaper({
         ) : null}
         {sale.status === "voided" ? (
           <p className="mt-1 border border-dashed border-black px-1 py-0.5 text-center text-[10px] font-bold uppercase">
-            DIBATALKAN (VOID)
+            TRANSAKSI DIBATALKAN
           </p>
         ) : null}
       </div>
@@ -212,36 +212,38 @@ export function PosReceiptDialog({
   const bodyContent = sale ? (
     <div className="space-y-4">
       {sale.status === "voided" ? (
-        <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-rose-900">
-          <Ban className="mt-0.5 size-5 shrink-0 text-rose-700" />
-          <div className="min-w-0">
-            <p className="text-sm font-semibold">Transaksi dibatalkan</p>
-            <p className="text-xs tabular-nums">
+        <Alert variant="destructive">
+          <Ban aria-hidden="true" className="size-4" strokeWidth={1.75} />
+          <AlertTitle className="font-semibold">Transaksi dibatalkan</AlertTitle>
+          <AlertDescription className="min-w-0 text-xs tabular-nums">
+            <span className="block">
               {sale.receiptNumber} • {formatRupiah(sale.total)}
-            </p>
+            </span>
             {voidInfo?.voidReason ? (
-              <p className="mt-1 text-xs text-rose-800">
+              <span className="mt-1 block">
                 Alasan: {voidInfo.voidReason}
                 {voidInfo.voidedByName ? ` (${voidInfo.voidedByName})` : ""}
                 {voidInfo.voidedAt
                   ? ` • ${formatReceiptDateTime(voidInfo.voidedAt, tenant.timezone)}`
                   : ""}
-              </p>
+              </span>
             ) : null}
-          </div>
-        </div>
+          </AlertDescription>
+        </Alert>
       ) : (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-emerald-900">
-          <CheckCircle2 className="size-5 shrink-0 text-emerald-700" />
-          <div className="min-w-0">
-            <p className="text-sm font-semibold">
-              {mode === "reprint" ? "Detail transaksi" : "Transaksi selesai"}
-            </p>
-            <p className="text-xs tabular-nums">
-              {sale.receiptNumber} • {formatRupiah(sale.total)}
-            </p>
-          </div>
-        </div>
+        <Alert variant="success">
+          <CheckCircle2
+            aria-hidden="true"
+            className="size-4"
+            strokeWidth={1.75}
+          />
+          <AlertTitle className="font-semibold">
+            {mode === "reprint" ? "Detail transaksi" : "Transaksi selesai"}
+          </AlertTitle>
+          <AlertDescription className="min-w-0 text-xs tabular-nums">
+            {sale.receiptNumber} • {formatRupiah(sale.total)}
+          </AlertDescription>
+        </Alert>
       )}
 
       {sale.hasPriceDiscrepancy ? (

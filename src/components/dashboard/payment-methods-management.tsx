@@ -634,8 +634,8 @@ export function PaymentMethodsManagement({
             </div>
           ) : methods.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-3 px-6 py-12 text-center">
-              <div className="flex size-12 items-center justify-center rounded-2xl bg-muted text-muted-foreground">
-                <CreditCard className="size-6" />
+              <div className="inline-flex size-10 items-center justify-center rounded-[10px] bg-secondary text-ink-secondary">
+                <CreditCard className="size-5" strokeWidth={1.75} />
               </div>
               <div className="space-y-1">
                 <p className="text-base font-semibold text-foreground">
@@ -688,11 +688,8 @@ export function PaymentMethodsManagement({
                             <span>Tunai</span>
                           </Badge>
                         ) : (
-                          <Badge
-                            variant="outline"
-                            className="border-sky-200 bg-sky-50 text-sky-800"
-                          >
-                            <CreditCard className="size-3.5" />
+                          <Badge variant="info">
+                            <CreditCard className="size-3" strokeWidth={1.75} />
                             <span>Non-Tunai</span>
                           </Badge>
                         )}

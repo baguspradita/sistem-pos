@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertCircle, Eye, EyeOff, Loader2, UserPlus } from "lucide-react";
+import { AlertCircle, Loader2, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
@@ -94,7 +94,7 @@ export function RegisterForm() {
       <div className="space-y-1.5">
         <label
           htmlFor="register-business-name"
-          className="block text-sm font-medium text-slate-700"
+          className="block text-sm font-medium text-ink-secondary"
         >
           Nama Usaha
         </label>
@@ -106,16 +106,16 @@ export function RegisterForm() {
           value={businessName}
           onChange={(event) => setBusinessName(event.target.value)}
           placeholder="Contoh: Warung Kopi Nusantara"
-          className="block w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 text-base text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+          className="block w-full min-h-[48px] rounded-xl border border-control-border bg-card px-4 text-base text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
         />
         {renderFieldError("businessName")}
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="space-y-1.5">
+        <div className="min-w-0 space-y-1.5">
           <label
             htmlFor="register-business-type"
-            className="block text-sm font-medium text-slate-700"
+            className="block text-sm font-medium text-ink-secondary"
           >
             Jenis Usaha
           </label>
@@ -126,7 +126,7 @@ export function RegisterForm() {
             onChange={(event) =>
               setBusinessType(event.target.value as BusinessType)
             }
-            className="block w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-3.5 text-base text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+            className="block w-full min-h-[48px] rounded-xl border border-control-border bg-card px-3.5 text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
           >
             {BUSINESS_TYPE_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
@@ -137,10 +137,10 @@ export function RegisterForm() {
           {renderFieldError("businessType")}
         </div>
 
-        <div className="space-y-1.5">
+        <div className="min-w-0 space-y-1.5">
           <label
             htmlFor="register-timezone"
-            className="block text-sm font-medium text-slate-700"
+            className="block text-sm font-medium text-ink-secondary"
           >
             Zona Waktu
           </label>
@@ -151,7 +151,7 @@ export function RegisterForm() {
             onChange={(event) =>
               setTimezone(event.target.value as TenantTimezone)
             }
-            className="block w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-3.5 text-base text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+            className="block w-full min-h-[48px] rounded-xl border border-control-border bg-card px-3.5 text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
           >
             {TIMEZONE_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
@@ -166,7 +166,7 @@ export function RegisterForm() {
       <div className="space-y-1.5">
         <label
           htmlFor="register-owner-name"
-          className="block text-sm font-medium text-slate-700"
+          className="block text-sm font-medium text-ink-secondary"
         >
           Nama Pemilik
         </label>
@@ -179,7 +179,7 @@ export function RegisterForm() {
           value={ownerName}
           onChange={(event) => setOwnerName(event.target.value)}
           placeholder="Nama lengkap pemilik usaha"
-          className="block w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 text-base text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+          className="block w-full min-h-[48px] rounded-xl border border-control-border bg-card px-4 text-base text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
         />
         {renderFieldError("ownerName")}
       </div>
@@ -187,7 +187,7 @@ export function RegisterForm() {
       <div className="space-y-1.5">
         <label
           htmlFor="register-email"
-          className="block text-sm font-medium text-slate-700"
+          className="block text-sm font-medium text-ink-secondary"
         >
           Email
         </label>
@@ -200,7 +200,7 @@ export function RegisterForm() {
           value={email}
           onChange={(event) => setEmail(event.target.value)}
           placeholder="pemilik@usahaku.id"
-          className="block w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 text-base text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+          className="block w-full min-h-[48px] rounded-xl border border-control-border bg-card px-4 text-base text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
         />
         {renderFieldError("email")}
       </div>
@@ -208,7 +208,7 @@ export function RegisterForm() {
       <div className="space-y-1.5">
         <label
           htmlFor="register-password"
-          className="block text-sm font-medium text-slate-700"
+          className="block text-sm font-medium text-ink-secondary"
         >
           Kata Sandi
         </label>
@@ -223,51 +223,50 @@ export function RegisterForm() {
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             placeholder="Minimal 8 karakter"
-            className="block w-full min-h-[48px] rounded-xl border border-slate-300 bg-white pl-4 pr-12 text-base text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+            className="block w-full min-h-12 rounded-xl border border-control-border bg-card pl-4 pr-28 text-base text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
           />
           <button
             type="button"
             onClick={() => setShowPassword((prev) => !prev)}
-            aria-label={showPassword ? "Sembunyikan kata sandi" : "Lihat kata sandi"}
-            className="absolute right-1.5 top-1/2 -translate-y-1/2 flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+            aria-label={showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
+            aria-pressed={showPassword}
+            className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex min-h-11 items-center justify-center rounded-lg px-3 text-xs font-semibold text-primary transition hover:bg-primary-soft hover:text-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
-            {showPassword ? (
-              <EyeOff className="h-5 w-5" />
-            ) : (
-              <Eye className="h-5 w-5" />
-            )}
+            {showPassword ? "Sembunyikan" : "Tampilkan"}
           </button>
         </div>
         {renderFieldError("password") ?? (
-          <p className="text-xs text-slate-500">Gunakan minimal 8 karakter.</p>
+          <p className="text-xs text-muted-foreground">
+            Gunakan minimal 8 karakter.
+          </p>
         )}
       </div>
 
       <button
         type="submit"
         disabled={isSubmitting}
-        className="flex w-full min-h-[48px] items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-base font-semibold text-white shadow-sm transition hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
+        className="flex w-full min-h-12 items-center justify-center gap-2 rounded-xl bg-primary px-5 py-3 text-base font-semibold text-primary-foreground transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-secondary disabled:text-muted-foreground"
       >
         {isSubmitting ? (
           <>
             <Loader2 className="h-5 w-5 animate-spin" />
-            <span>Mendaftarkan usaha...</span>
+            <span>Membuat akun usaha...</span>
           </>
         ) : (
           <>
             <UserPlus className="h-5 w-5" />
-            <span>Daftar & Mulai Usaha</span>
+            <span>Buat Akun Usaha</span>
           </>
         )}
       </button>
 
-      <p className="text-center text-sm text-slate-600">
+      <p className="text-center text-sm text-ink-secondary">
         Sudah punya akun?{" "}
         <Link
           href="/login"
-          className="font-semibold text-emerald-700 hover:text-emerald-800 hover:underline"
+          className="font-semibold text-primary underline-offset-4 hover:text-primary-hover hover:underline"
         >
-          Masuk di sini
+          Masuk sekarang
         </Link>
       </p>
     </form>

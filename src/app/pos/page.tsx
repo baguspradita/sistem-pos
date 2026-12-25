@@ -130,6 +130,7 @@ export default async function PosPage({
       name: item.name,
       sku: item.sku,
       barcode: item.barcode,
+      imageUrl: item.imageUrl ?? null,
       price: item.price,
       trackStock: item.trackStock,
       isFavorite: item.isFavorite,

@@ -4,12 +4,61 @@ import { ITEM_TYPES } from "@/db/schema.mysql";
 export const MAX_ITEM_PRICE = 1_000_000_000;
 export const MAX_CATEGORY_SORT_ORDER = 1_000_000;
 export const MAX_CSV_TEXT_LENGTH = 2_000_000;
+export const MAX_ITEM_IMAGE_URL_LENGTH = 512;
+
+const RELATIVE_ITEM_IMAGE_PATH_PATTERN =
+  /^\/images\/menu\/[a-z0-9-]+\.(jpg|jpeg|png|webp)$/i;
+const WHITESPACE_PATTERN = /\s/;
+
+/**
+ * Validates that an optional menu item photo URL is either a safe local menu
+ * asset path or an HTTPS URL within the DB column limit.
+ */
+export function isSafeItemImageUrl(
+  value: string | null | undefined,
+): value is string {
+  if (typeof value !== "string") {
+    return false;
+  }
+  const trimmed = value.trim();
+  if (
+    trimmed.length === 0 ||
+    trimmed.length > MAX_ITEM_IMAGE_URL_LENGTH ||
+    WHITESPACE_PATTERN.test(trimmed)
+  ) {
+    return false;
+  }
+  if (RELATIVE_ITEM_IMAGE_PATH_PATTERN.test(trimmed)) {
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" && parsed.hostname.length > 0;
+  } catch {
+    return false;
+  }
+}
 
 const optionalNullableText = (maxLength: number, maxMessage: string) =>
   z
     .union([z.string().trim().max(maxLength, maxMessage), z.null()])
     .transform((value) => (value === "" ? null : value))
     .optional();
+
+const optionalNullableImageUrl = z
+  .union([
+    z
+      .string({ error: "URL foto item harus berupa teks" })
+      .trim()
+      .max(MAX_ITEM_IMAGE_URL_LENGTH, "URL foto item maksimal 512 karakter"),
+    z.null(),
+  ])
+  .transform((value) => (value === "" ? null : value))
+  .refine((value) => value === null || isSafeItemImageUrl(value), {
+    error:
+      "URL foto harus berupa path /images/menu/<nama>.(jpg|jpeg|png|webp) atau tautan https:// yang valid",
+  })
+  .optional();
 
 const optionalNullableUuid = (errorMessage: string) =>
   z.union([z.uuid(errorMessage), z.null()]).optional();
@@ -103,6 +152,7 @@ export const createItemSchema = z
       .max(160, "Nama item maksimal 160 karakter"),
     sku: optionalNullableText(64, "SKU maksimal 64 karakter"),
     barcode: optionalNullableText(64, "Barcode maksimal 64 karakter"),
+    imageUrl: optionalNullableImageUrl,
     categoryId: optionalNullableUuid("ID kategori tidak valid"),
     unitId: z.uuid("ID satuan tidak valid"),
     price: z
@@ -138,6 +188,7 @@ export const updateItemSchema = z
       .optional(),
     sku: optionalNullableText(64, "SKU maksimal 64 karakter"),
     barcode: optionalNullableText(64, "Barcode maksimal 64 karakter"),
+    imageUrl: optionalNullableImageUrl,
     categoryId: optionalNullableUuid("ID kategori tidak valid"),
     unitId: z.uuid("ID satuan tidak valid").optional(),
     price: z

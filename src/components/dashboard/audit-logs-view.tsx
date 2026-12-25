@@ -5,10 +5,10 @@ import {
   ChevronLeft,
   ChevronRight,
   Eye,
+  Info,
   Loader2,
   RotateCcw,
   Search,
-  ShieldCheck,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -266,30 +266,28 @@ export function AuditLogsView({
   return (
     <div className="min-w-0 space-y-6">
       <div className="min-w-0">
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+        <h1 className="text-2xl font-bold tracking-tight text-foreground">
           Log Audit
         </h1>
-        <p className="mt-1 text-sm text-slate-600">
+        <p className="mt-1 text-sm text-ink-secondary">
           Jejak aktivitas sensitif pada{" "}
-          <span className="font-semibold text-slate-800">{tenantName}</span>{" "}
+          <span className="font-semibold text-foreground">{tenantName}</span>{" "}
           (zona {TIMEZONE_SHORT_LABELS[timezone]}).
         </p>
       </div>
 
-      {/* Read-only notice (FR-AUD-02) */}
-      <Alert className="border-emerald-200 bg-emerald-50 text-emerald-950">
-        <ShieldCheck className="h-4 w-4 text-emerald-700" />
-        <AlertTitle className="font-semibold text-emerald-950">
-          Catatan Permanen (Hanya Baca)
-        </AlertTitle>
-        <AlertDescription className="text-emerald-900">
+      {/* Read-only notice */}
+      <Alert variant="info">
+        <Info className="size-4" strokeWidth={1.75} />
+        <AlertTitle>Catatan Permanen (Hanya Baca)</AlertTitle>
+        <AlertDescription>
           Log audit bersifat permanen, hanya dapat dibaca oleh Pemilik usaha,
-          dan tidak dapat diubah atau dihapus (FR-AUD-02).
+          dan tidak dapat diubah atau dihapus.
         </AlertDescription>
       </Alert>
 
       {/* Filter Bar */}
-      <Card className="border border-slate-200 shadow-sm">
+      <Card className="border border-border shadow-sm">
         <CardContent className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="min-w-0 space-y-1.5">
@@ -297,7 +295,7 @@ export function AuditLogsView({
               <Select value={actionFilter} onValueChange={setActionFilter}>
                 <SelectTrigger
                   id="audit-action"
-                  className="min-h-11 w-full border-slate-300 bg-white"
+                  className="min-h-11 w-full border-control-border bg-card"
                 >
                   <SelectValue placeholder="Semua aksi" />
                 </SelectTrigger>
@@ -320,7 +318,7 @@ export function AuditLogsView({
               >
                 <SelectTrigger
                   id="audit-entity"
-                  className="min-h-11 w-full border-slate-300 bg-white"
+                  className="min-h-11 w-full border-control-border bg-card"
                 >
                   <SelectValue placeholder="Semua entitas" />
                 </SelectTrigger>
@@ -344,7 +342,7 @@ export function AuditLogsView({
                 type="date"
                 value={dateFrom}
                 onChange={(event) => setDateFrom(event.target.value)}
-                className="min-h-11 border-slate-300 bg-white"
+                className="min-h-11 border-control-border bg-card"
               />
             </div>
 
@@ -355,7 +353,7 @@ export function AuditLogsView({
                 type="date"
                 value={dateTo}
                 onChange={(event) => setDateTo(event.target.value)}
-                className="min-h-11 border-slate-300 bg-white"
+                className="min-h-11 border-control-border bg-card"
               />
             </div>
           </div>
@@ -365,7 +363,7 @@ export function AuditLogsView({
               type="button"
               onClick={handleApplyFilters}
               disabled={isLoading}
-              className="min-h-11 bg-emerald-700 text-white hover:bg-emerald-800"
+              className="min-h-11 bg-primary text-primary-foreground hover:bg-primary-hover"
             >
               {isLoading ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -380,7 +378,7 @@ export function AuditLogsView({
               variant="outline"
               onClick={handleResetFilters}
               disabled={isLoading}
-              className="min-h-11 border-slate-300 text-slate-800 hover:bg-slate-50"
+              className="min-h-11 border-control-border text-foreground hover:bg-secondary"
             >
               <RotateCcw className="h-4 w-4" />
               <span>Reset</span>
@@ -398,7 +396,7 @@ export function AuditLogsView({
       </Card>
 
       {/* Audit Table */}
-      <Card className="border border-slate-200 shadow-sm">
+      <Card className="border border-border shadow-sm">
         <CardContent className="space-y-4">
           <Table>
             <TableHeader>
@@ -414,44 +412,52 @@ export function AuditLogsView({
             <TableBody>
               {data.items.length === 0 ? (
                 <TableRow>
-                  <TableCell
-                    colSpan={6}
-                    className="py-8 text-center text-slate-600"
-                  >
-                    Tidak ada catatan audit yang sesuai dengan filter saat ini.
+                  <TableCell colSpan={6} className="py-10 text-center">
+                    <div className="flex flex-col items-center justify-center gap-2.5">
+                      <div
+                        aria-hidden="true"
+                        className="inline-flex size-10 items-center justify-center rounded-[10px] bg-secondary text-ink-secondary"
+                      >
+                        <Search className="size-5" strokeWidth={1.75} />
+                      </div>
+                      <p className="text-sm text-ink-secondary">
+                        Tidak ada catatan audit yang sesuai dengan filter saat
+                        ini.
+                      </p>
+                    </div>
                   </TableCell>
                 </TableRow>
               ) : (
                 data.items.map((log) => (
                   <TableRow key={log.id}>
-                    <TableCell className="text-xs text-slate-700 tabular-nums">
+                    <TableCell className="text-xs text-ink-secondary tabular-nums">
                       {formatReceiptDateTime(log.createdAt, timezone)}
                     </TableCell>
                     <TableCell>
                       <div className="min-w-0">
-                        <p className="font-medium text-slate-900">
+                        <p className="font-medium text-foreground">
                           {log.actorNameSnapshot}
                         </p>
                         {log.actorId === null ? (
-                          <p className="text-xs text-slate-600">Sistem</p>
+                          <p className="text-xs text-muted-foreground">Sistem</p>
                         ) : null}
                       </div>
                     </TableCell>
                     <TableCell>
                       <Badge
                         variant="outline"
-                        className="border-slate-300 bg-slate-50 font-mono text-xs text-slate-800"
+                        className="border-border bg-secondary font-mono text-xs text-foreground"
                       >
                         {log.action}
                       </Badge>
                     </TableCell>
-                    <TableCell className="text-slate-800">
+                    <TableCell className="text-foreground">
                       {log.entityType}
                     </TableCell>
                     <TableCell>
                       <span
                         title={log.entityId}
-                        className="font-mono text-xs text-slate-700"
+                        className="font-mono text-xs text-ink-secondary"
                       >
                         {shortenEntityId(log.entityId)}
                       </span>
@@ -461,7 +467,7 @@ export function AuditLogsView({
                         type="button"
                         variant="outline"
                         onClick={() => setSelectedLog(log)}
-                        className="min-h-11 border-slate-300 text-slate-800 hover:bg-slate-50"
+                        className="min-h-11 border-control-border text-foreground hover:bg-secondary"
                       >
                         <Eye className="h-4 w-4" />
                         <span>Lihat Detail</span>
@@ -474,8 +480,8 @@ export function AuditLogsView({
           </Table>
 
           {/* Pagination Footer */}
-          <div className="flex min-w-0 flex-col gap-3 border-t border-slate-200 pt-4 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-sm text-slate-600 tabular-nums">
+          <div className="flex min-w-0 flex-col gap-3 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-ink-secondary tabular-nums">
               {totalPages === 0
                 ? `Halaman 0 dari 0 (Total ${total})`
                 : `Halaman ${page} dari ${totalPages} (Total ${total})`}
@@ -486,7 +492,7 @@ export function AuditLogsView({
                 variant="outline"
                 onClick={() => handlePageChange(page - 1)}
                 disabled={!canGoPrev}
-                className="min-h-11 border-slate-300 text-slate-800 hover:bg-slate-50"
+                className="min-h-11 border-control-border text-foreground hover:bg-secondary"
               >
                 <ChevronLeft className="h-4 w-4" />
                 <span>Sebelumnya</span>
@@ -496,7 +502,7 @@ export function AuditLogsView({
                 variant="outline"
                 onClick={() => handlePageChange(page + 1)}
                 disabled={!canGoNext}
-                className="min-h-11 border-slate-300 text-slate-800 hover:bg-slate-50"
+                className="min-h-11 border-control-border text-foreground hover:bg-secondary"
               >
                 <span>Berikutnya</span>
                 <ChevronRight className="h-4 w-4" />
@@ -517,7 +523,7 @@ export function AuditLogsView({
       >
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
           <DialogHeader>
-            <DialogTitle className="text-lg font-bold text-slate-900">
+            <DialogTitle className="text-lg font-bold text-foreground">
               Detail Log Audit
             </DialogTitle>
             <DialogDescription>
@@ -527,37 +533,37 @@ export function AuditLogsView({
 
           {selectedLog ? (
             <div className="min-w-0 space-y-4">
-              <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 rounded-xl border border-border bg-secondary p-3 text-sm sm:grid-cols-2">
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-ink-secondary">
                     Waktu
                   </p>
-                  <p className="mt-0.5 font-medium text-slate-900 tabular-nums">
+                  <p className="mt-0.5 font-medium text-foreground tabular-nums">
                     {formatReceiptDateTime(selectedLog.createdAt, timezone)}
                   </p>
                 </div>
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-ink-secondary">
                     Pelaku
                   </p>
-                  <p className="mt-0.5 font-medium text-slate-900">
+                  <p className="mt-0.5 font-medium text-foreground">
                     {selectedLog.actorNameSnapshot}
                     {selectedLog.actorId === null ? " (Sistem)" : ""}
                   </p>
                 </div>
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-ink-secondary">
                     Aksi &amp; Entitas
                   </p>
-                  <p className="mt-0.5 break-all font-mono text-xs text-slate-900">
+                  <p className="mt-0.5 break-all font-mono text-xs text-foreground">
                     {selectedLog.action} / {selectedLog.entityType}
                   </p>
                 </div>
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-ink-secondary">
                     ID Entitas
                   </p>
-                  <p className="mt-0.5 break-all font-mono text-xs text-slate-900">
+                  <p className="mt-0.5 break-all font-mono text-xs text-foreground">
                     {selectedLog.entityId}
                   </p>
                 </div>
@@ -565,18 +571,18 @@ export function AuditLogsView({
 
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div className="min-w-0 space-y-1.5">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-ink-secondary">
                     Nilai Sebelum
                   </p>
-                  <pre className="max-h-80 overflow-auto rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-slate-900">
+                  <pre className="max-h-80 overflow-auto rounded-xl border border-border bg-secondary p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-foreground">
                     {formatJsonBlock(selectedLog.beforeValue)}
                   </pre>
                 </div>
                 <div className="min-w-0 space-y-1.5">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-ink-secondary">
                     Nilai Sesudah
                   </p>
-                  <pre className="max-h-80 overflow-auto rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-slate-900">
+                  <pre className="max-h-80 overflow-auto rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-foreground">
                     {formatJsonBlock(selectedLog.afterValue)}
                   </pre>
                 </div>

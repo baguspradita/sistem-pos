@@ -36,6 +36,7 @@ import {
   createItemSchema,
   createUnitSchema,
   importItemsCsvSchema,
+  isSafeItemImageUrl,
   updateCategorySchema,
   updateItemSchema,
   updateUnitSchema,
@@ -348,6 +349,91 @@ describe("M2 Zod catalog validators", () => {
         .success,
     ).toBe(false);
   });
+
+  it("validates item imageUrl helper and schema allowlist strictly", () => {
+    const unitId = uuidv7();
+    const maxHttpsUrl = `https://example.com/${"a".repeat(512 - "https://example.com/".length)}`;
+    const tooLongHttpsUrl = `${maxHttpsUrl}x`;
+
+    expect(isSafeItemImageUrl("/images/menu/kopi-susu-01.webp")).toBe(true);
+    expect(isSafeItemImageUrl("/images/menu/ES-TEH.PNG")).toBe(true);
+    expect(isSafeItemImageUrl("/images/menu/nasi.jpg")).toBe(true);
+    expect(isSafeItemImageUrl("/images/menu/bakso.jpeg")).toBe(true);
+    expect(isSafeItemImageUrl("https://cdn.example.com/menu/kopi.webp")).toBe(
+      true,
+    );
+    expect(isSafeItemImageUrl(maxHttpsUrl)).toBe(true);
+
+    expect(isSafeItemImageUrl(null)).toBe(false);
+    expect(isSafeItemImageUrl(undefined)).toBe(false);
+    expect(isSafeItemImageUrl("")).toBe(false);
+    expect(isSafeItemImageUrl("   ")).toBe(false);
+    expect(isSafeItemImageUrl("/images/menu/../secret.jpg")).toBe(false);
+    expect(isSafeItemImageUrl("/images/menu/sub/kopi.jpg")).toBe(false);
+    expect(isSafeItemImageUrl("/images/menu/kopi.svg")).toBe(false);
+    expect(isSafeItemImageUrl("/images/menu/kopi.jpg?v=1")).toBe(false);
+    expect(isSafeItemImageUrl("/images/other/kopi.jpg")).toBe(false);
+    expect(isSafeItemImageUrl("//evil.example/kopi.jpg")).toBe(false);
+    expect(isSafeItemImageUrl("http://example.com/kopi.jpg")).toBe(false);
+    expect(isSafeItemImageUrl("javascript:alert(1)")).toBe(false);
+    expect(isSafeItemImageUrl("data:image/png;base64,abc")).toBe(false);
+    expect(isSafeItemImageUrl("https://example.com/kopi susu.jpg")).toBe(false);
+    expect(isSafeItemImageUrl(tooLongHttpsUrl)).toBe(false);
+
+    const createdWithLocal = createItemSchema.safeParse({
+      type: "barang",
+      name: "Kopi Foto",
+      unitId,
+      price: 10000,
+      imageUrl: "  /images/menu/kopi-foto.webp  ",
+    });
+    expect(createdWithLocal.success).toBe(true);
+    if (createdWithLocal.success) {
+      expect(createdWithLocal.data.imageUrl).toBe(
+        "/images/menu/kopi-foto.webp",
+      );
+    }
+
+    const createdWithEmpty = createItemSchema.safeParse({
+      type: "barang",
+      name: "Kopi Kosong",
+      unitId,
+      price: 10000,
+      imageUrl: "   ",
+    });
+    expect(createdWithEmpty.success).toBe(true);
+    if (createdWithEmpty.success) {
+      expect(createdWithEmpty.data.imageUrl).toBeNull();
+    }
+
+    expect(
+      createItemSchema.safeParse({
+        type: "barang",
+        name: "Kopi Buruk",
+        unitId,
+        price: 10000,
+        imageUrl: "javascript:alert(1)",
+      }).success,
+    ).toBe(false);
+
+    const clearImageUpdate = updateItemSchema.safeParse({ imageUrl: "" });
+    expect(clearImageUpdate.success).toBe(true);
+    if (clearImageUpdate.success) {
+      expect(clearImageUpdate.data).toEqual({ imageUrl: null });
+    }
+
+    expect(
+      updateItemSchema.safeParse({ imageUrl: "http://insecure.test/a.jpg" })
+        .success,
+    ).toBe(false);
+    expect(
+      updateItemSchema.safeParse({ imageUrl: "/images/menu/../secret.png" })
+        .success,
+    ).toBe(false);
+    expect(
+      updateItemSchema.safeParse({ imageUrl: tooLongHttpsUrl }).success,
+    ).toBe(false);
+  });
 });
 
 describe("M2 CSV helper", () => {
@@ -577,10 +663,12 @@ describe("M2 Catalog service RBAC, tenant isolation, CRUD, price history, and CS
       unitId: pcsUnit.id,
       sku: "KOP-100",
       barcode: "111222333",
+      imageUrl: "/images/menu/kopi-tubruk.webp",
       price: 12000,
       isFavorite: false,
     });
     expect(kopi.trackStock).toBe(true);
+    expect(kopi.imageUrl).toBe("/images/menu/kopi-tubruk.webp");
 
     // Jasa forces trackStock = false even if true passed
     const jasa = await createItem(ctx, {
@@ -594,6 +682,7 @@ describe("M2 Catalog service RBAC, tenant isolation, CRUD, price history, and CS
       isFavorite: true,
     });
     expect(jasa.trackStock).toBe(false);
+    expect(jasa.imageUrl).toBeNull();
 
     // Duplicate SKU/barcode rejected with ConflictError
     await expect(
@@ -638,10 +727,12 @@ describe("M2 Catalog service RBAC, tenant isolation, CRUD, price history, and CS
     expect(kopiUpdatedPrice.trackStock).toBe(true);
     expect(kopiUpdatedPrice.isActive).toBe(true);
     expect(kopiUpdatedPrice.price).toBe(15000);
+    expect(kopiUpdatedPrice.imageUrl).toBe("/images/menu/kopi-tubruk.webp");
     expect(kopiUpdatedPrice.stockTotal).toBe(15);
 
-    // Detail returns priceHistory newest-first with changedByName
+    // Detail returns imageUrl + priceHistory newest-first with changedByName
     const detail = await getItemDetail(ctx, kopi.id);
+    expect(detail.imageUrl).toBe("/images/menu/kopi-tubruk.webp");
     expect(detail.priceHistory).toHaveLength(2);
     expect(detail.priceHistory[0]!.oldPrice).toBe(12000);
     expect(detail.priceHistory[0]!.newPrice).toBe(15000);
@@ -676,18 +767,25 @@ describe("M2 Catalog service RBAC, tenant isolation, CRUD, price history, and CS
       ).map((i) => i.id),
     ).toEqual([jasa.id]);
 
-    // Switching barang -> jasa forces trackStock=false and clearing categoryId/sku sets null without touching price
+    // Switching barang -> jasa forces trackStock=false and clearing categoryId/sku/imageUrl sets null without touching price
     const switchedToJasa = await updateItem(ctx, kopi.id, {
       type: "jasa",
       categoryId: null,
       sku: null,
+      imageUrl: null,
     });
     expect(switchedToJasa.type).toBe("jasa");
     expect(switchedToJasa.trackStock).toBe(false);
     expect(switchedToJasa.categoryId).toBeNull();
     expect(switchedToJasa.sku).toBeNull();
+    expect(switchedToJasa.imageUrl).toBeNull();
     expect(switchedToJasa.price).toBe(15000);
     expect(switchedToJasa.barcode).toBe("111222333");
+
+    // Direct service defense-in-depth rejects unsafe imageUrl
+    await expect(
+      updateItem(ctx, kopi.id, { imageUrl: "javascript:alert(1)" }),
+    ).rejects.toThrowError(ValidationError);
 
     // Analytics & audit logs
     const itemAnalytics = await db
@@ -919,13 +1017,15 @@ describe("M2 API Route Handlers", () => {
           name: "Nasi Goreng",
           categoryId: category.id,
           unitId: unit.id,
+          imageUrl: "https://cdn.example.com/nasi-goreng.jpg",
           price: 22000,
         }),
       );
       expect(createItemRes.status).toBe(201);
       const { item } = (await createItemRes.json()) as {
-        item: { id: string; price: number };
+        item: { id: string; price: number; imageUrl: string | null };
       };
+      expect(item.imageUrl).toBe("https://cdn.example.com/nasi-goreng.jpg");
 
       const patchItemRes = await patchItemByIdRoute(
         makeSameOriginRequest(
@@ -946,10 +1046,27 @@ describe("M2 API Route Handlers", () => {
       );
       expect(detailRes.status).toBe(200);
       const detailBody = (await detailRes.json()) as {
-        item: { price: number; priceHistory: unknown[] };
+        item: { price: number; imageUrl: string | null; priceHistory: unknown[] };
       };
       expect(detailBody.item.price).toBe(25000);
+      expect(detailBody.item.imageUrl).toBe(
+        "https://cdn.example.com/nasi-goreng.jpg",
+      );
       expect(detailBody.item.priceHistory).toHaveLength(2);
+
+      // Invalid imageUrl rejected with 400
+      expect(
+        (
+          await patchItemByIdRoute(
+            makeSameOriginRequest(
+              `http://localhost:3000/api/items/${item.id}`,
+              "PATCH",
+              { imageUrl: "javascript:alert(1)" },
+            ),
+            { params: Promise.resolve({ id: item.id }) },
+          )
+        ).status,
+      ).toBe(400);
 
       // Invalid UUID & invalid query param -> 400
       expect(

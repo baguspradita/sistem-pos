@@ -1195,6 +1195,7 @@ describe("M4 Read APIs (shifts/current, sales list & detail)", () => {
       name: "Usaha SPR read-sales-a",
       address: "Jl. Merdeka No. 10, Yogyakarta",
       phone: "08123456789",
+      logoUrl: null,
       receiptWidth: 80,
       receiptHeader: "Selamat Datang di Toko Kami",
       receiptFooter: "Barang yang sudah dibeli tidak dapat dikembalikan",

@@ -9,7 +9,7 @@
 - **Model Bisnis & Arsitektur:** SaaS Multi-Tenant (`tenant_id` & `outlet_id` pada tabel bisnis/operasional sejak M1) di atas satu database MySQL 8.4 bersama.
 - **Lingkup MVP yang Disepakati:** Memasukkan **Impor CSV** dan **Void Manajer** ke cakupan MVP (selain seluruh fitur P0 di PRD v2.0).
 - **Stack Teknis Aktif:** Next.js `16.4.6` (App Router, Turbopack), React `19.3.0`, TypeScript, Tailwind CSS `4.3.3`, `shadcn/ui` (`radix-nova`, `lucide-react`), MySQL `8.4.3` (`pos_umkm` lokal), Drizzle ORM `0.45.4`, Zod `4.6.7`, `jose`, `bcryptjs`, `uuid` (UUID v7), Vitest `5.1.2`.
-- **CodeGraph:** Aktif di `.codegraph/` (`152` files, `3.352` nodes, `9.498` edges, `47` routes).
+- **CodeGraph:** Aktif di `.codegraph/` (`155` files, `3.468` nodes, `9.928` edges, `50` routes).
 
 ---
 
@@ -262,12 +262,17 @@ Detail ukuran, anatomi per bagian, urutan fokus, spesifikasi struk, dan matriks 
   - `src/services/audit.service.ts`: batas halaman `MAX_AUDIT_LOGS_PAGE = 1000`, melewati dua query `selectDistinct` pada `page > 1` (opsi filter dipertahankan di `audit-logs-view.tsx`), dan redaksi rekursif `redactSensitiveAuditFields` di `recordAuditLog` untuk kunci `password`, `passwordHash`, `pin`, `pinHash`, `secret`, `token`, `authorization`, `apiKey` (case-insensitive) menjadi `"[REDACTED]"`.
   - `src/app/api/audit-logs/route.ts`: batas atas `MAX_AUDIT_LOGS_PAGE` pada parameter `page`.
   - `src/lib/datetime.ts`: batas tahun aman MySQL `MIN_MYSQL_YEAR = 1001` dan `MAX_MYSQL_YEAR = 9998` agar `1000-01-01` dan `9999-12-31` ditolak dengan `ValidationError` (400).
-- **Verifikasi M5 & Regresi Penuh MVP (22 Desember 2026):**
-  - `npm test` (`vitest run`): **110/110 tes lulus di 9 file tes** (M1: 24, M2: 9, M3.1: 17, M3.2/M3.3: 15, M3.4: 9, M3.5: 12, M3/M4 stok & read APIs: 9, M4 UI helpers: 4, M5 reporting/audit/analytics: 11) terhadap MySQL 8.4 (`ONLY_FULL_GROUP_BY`).
+- **Penyempurnaan Mode Online (22 Desember 2026):**
+  - `createSale` (`src/services/checkout.service.ts`) menghormati toggle `moduleShift` (tidak mewajibkan shift terbuka saat modul shift dimatikan) dan `moduleStock` (melewati pemotongan/pengecekan stok saat modul stok dimatikan).
+  - Persistensi keranjang `/pos` di `localStorage` per `(tenantId, outletId)` (`pos_cart_v1:...`) dengan rekonsiliasi katalog/stok saat dimuat, tetap bertahan saat sesi habis (`401` -> `/login`), dan dibersihkan saat logout manual (`Keluar`).
+  - Tab cepat **`Favorit`** (`FAVORITES_TAB`) di layar kasir (`/pos`).
+  - Dukungan penuh **Logo Usaha (`FR-SET-01`)**: validasi URL `https://` / internal `/api/tenant/logo`, penyimpanan lokal aman (`src/lib/storage/tenant-logo.ts`, cek *magic bytes* PNG/JPEG/WebP, maks 512 KB, batas `realpath()`, `CSP: sandbox`), unggah/hapus di `/dashboard/settings`, serta tampilan logo di Top Bar Kasir dan Struk Thermal (`58mm`/`80mm`).
+- **Verifikasi Penuh MVP Mode Online (22 Desember 2026):**
+  - `npm test` (`vitest run`): **114/114 tes lulus di 10 file tes** (termasuk `tests/m5-online-polish.test.ts` 4 tes) terhadap MySQL 8.4 (`ONLY_FULL_GROUP_BY`).
   - `npx tsc --noEmit`: lulus (0 error).
   - `npm run lint`: lulus (0 error/warning).
-  - `npm run build`: lulus (`next build` Next.js 16.4.6 Turbopack, 22/22 halaman & seluruh route API/SSR termasuk `/dashboard/reports`, `/dashboard/audit`, `/api/reports`, `/api/audit-logs`).
-  - `codegraph sync` & `codegraph status`: **`[OK] Index is up to date`** (`152` files, `3.352` nodes, `9.498` edges, `47` routes).
+  - `npm run build`: lulus bersih tanpa warning (`next build` Next.js 16.4.6 Turbopack, 23/23 halaman & seluruh route API/SSR termasuk `/api/tenant/logo`).
+  - `codegraph sync` & `codegraph status`: **`[OK] Index is up to date`** (`155` files, `3.468` nodes, `9.928` edges, `50` routes).
 
 ### Status Selanjutnya
 - [x] **Milestone 5 (M5):** Laporan harian dan per item/kategori sesuai zona waktu bisnis, penampil log audit untuk pemilik, analitik event, panduan onboarding terpadu, serta hardening keamanan & performa (`[SEC-01]` sampai `[SEC-05]`).

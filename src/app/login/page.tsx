@@ -1,9 +1,15 @@
-import { Store } from "lucide-react";
 import { redirect } from "next/navigation";
 import { LoginForm } from "@/components/auth/login-form";
+import { BrandLogoMark } from "@/components/ui/brand-logo-mark";
 import { getSession } from "@/lib/auth/session";
 
 export const dynamic = "force-dynamic";
+
+const OPERATIONAL_HIGHLIGHTS = [
+  { value: "58/80 mm", label: "Cetak struk thermal" },
+  { value: "3 Peran", label: "Pemilik, Manajer, Kasir" },
+  { value: "Permanen", label: "Riwayat stok & audit" },
+];
 
 export default async function LoginPage() {
   const session = await getSession();
@@ -12,24 +18,83 @@ export default async function LoginPage() {
   }
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center bg-slate-50 px-4 py-10">
-      <div className="w-full max-w-md space-y-6">
-        <div className="flex flex-col items-center text-center">
-          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-600 text-white shadow-sm">
-            <Store className="h-6 w-6" />
-          </div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Masuk ke KasirUMKM
-          </h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Kelola kasir, staf, dan operasional usaha Anda dalam satu tempat.
-          </p>
+    <div className="flex min-h-screen flex-col bg-background lg:grid lg:grid-cols-12">
+      <header className="bg-foreground px-5 py-6 text-white lg:hidden">
+        <div className="flex items-center gap-3">
+          <BrandLogoMark
+            size="md"
+            className="border border-primary-border/40"
+          />
+          <span className="text-base font-bold tracking-tight text-white">
+            KasirUMKM
+          </span>
+        </div>
+        <p className="mt-4 text-xl font-bold tracking-tight text-white">
+          Masuk ke akun usaha
+        </p>
+        <p className="mt-1 text-sm text-[#CBD5E1]">
+          Catat penjualan cepat, pantau stok dan shift.
+        </p>
+      </header>
+
+      <aside
+        aria-label="Ringkasan KasirUMKM"
+        className="hidden min-w-0 bg-foreground px-10 py-12 text-white lg:col-span-5 lg:flex lg:flex-col lg:justify-between xl:px-14"
+      >
+        <div className="flex items-center gap-3">
+          <BrandLogoMark
+            size="md"
+            className="border border-primary-border/40"
+          />
+          <span className="text-lg font-bold tracking-tight text-white">
+            KasirUMKM
+          </span>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-          <LoginForm />
+        <div className="my-12">
+          <p className="text-3xl font-bold leading-tight tracking-tight text-white xl:text-4xl">
+            Catat penjualan cepat, pantau stok dan shift.
+          </p>
+          <p className="mt-4 max-w-md text-sm leading-relaxed text-[#CBD5E1]">
+            Kelola kasir harian, riwayat transaksi, stok outlet, dan laporan
+            usaha UMKM dalam satu sistem yang rapi.
+          </p>
+
+          <div className="my-8 border-t border-[#253240]" />
+
+          <dl className="grid grid-cols-3 gap-4">
+            {OPERATIONAL_HIGHLIGHTS.map((item) => (
+              <div key={item.value} className="min-w-0">
+                <dt className="font-mono text-sm font-bold text-[#A8C0D6]">
+                  {item.value}
+                </dt>
+                <dd className="mt-1 text-xs leading-snug text-[#CBD5E1]">
+                  {item.label}
+                </dd>
+              </div>
+            ))}
+          </dl>
         </div>
-      </div>
-    </main>
+
+        <p className="text-xs text-[#94A3B8]">
+          KasirUMKM · Sistem POS Multi-Tenant
+        </p>
+      </aside>
+
+      <main className="flex min-w-0 flex-1 items-center justify-center px-4 py-8 sm:px-8 lg:col-span-7 lg:px-12">
+        <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 sm:p-8">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">
+            Masuk ke KasirUMKM
+          </h1>
+          <p className="mt-1.5 text-sm text-ink-secondary">
+            Masukkan email dan kata sandi akun usaha Anda.
+          </p>
+
+          <div className="mt-6">
+            <LoginForm />
+          </div>
+        </div>
+      </main>
+    </div>
   );
 }

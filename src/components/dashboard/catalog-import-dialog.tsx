@@ -2,11 +2,13 @@
 
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
   Download,
   FileSpreadsheet,
   Loader2,
   Upload,
+  XCircle,
 } from "lucide-react";
 import { useState, type ChangeEvent } from "react";
 import { toast } from "sonner";
@@ -242,26 +244,25 @@ function ImportDialogBody({
             <Badge variant="outline">
               Total baris: {importResult.totalRows}
             </Badge>
-            <Badge
-              variant="secondary"
-              className="border border-emerald-200 bg-emerald-50 text-emerald-800"
-            >
-              Valid: {importResult.validCount}
+            <Badge variant="success">
+              <Check className="size-3" strokeWidth={1.75} />
+              <span>Valid: {importResult.validCount}</span>
             </Badge>
             <Badge
-              variant={
-                importResult.errorCount > 0 ? "destructive" : "secondary"
-              }
+              variant={importResult.errorCount > 0 ? "danger" : "neutral"}
             >
-              Error: {importResult.errorCount}
+              {importResult.errorCount > 0 ? (
+                <XCircle className="size-3" strokeWidth={1.75} />
+              ) : null}
+              <span>Error: {importResult.errorCount}</span>
             </Badge>
           </div>
 
           {importResult.errorCount === 0 && importResult.validCount > 0 ? (
-            <Alert className="border-emerald-200 bg-emerald-50 text-emerald-900">
-              <CheckCircle2 className="h-4 w-4 text-emerald-700" />
+            <Alert variant="success">
+              <CheckCircle2 className="size-4" strokeWidth={1.75} />
               <AlertTitle>Validasi Berhasil</AlertTitle>
-              <AlertDescription className="text-emerald-800">
+              <AlertDescription>
                 Semua {importResult.validCount} baris valid dan siap diimpor ke
                 katalog.
               </AlertDescription>
@@ -366,7 +367,7 @@ function ImportDialogBody({
           ) : (
             <>
               <FileSpreadsheet className="h-4 w-4" />
-              <span>Validasi (Dry Run)</span>
+              <span>Validasi File</span>
             </>
           )}
         </Button>

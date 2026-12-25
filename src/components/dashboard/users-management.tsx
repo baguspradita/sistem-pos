@@ -2,10 +2,12 @@
 
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
   Eye,
   EyeOff,
   Loader2,
+  MinusCircle,
   Plus,
   ShieldCheck,
   UserCheck,
@@ -15,6 +17,8 @@ import {
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import type { UserRole } from "@/db/schema.mysql";
 import { ROLE_LABELS } from "@/lib/auth/permissions";
 import type {
@@ -46,10 +50,10 @@ interface ApiUserResponse {
   details?: Record<string, string[]>;
 }
 
-const ROLE_BADGE_CLASSES: Record<UserRole, string> = {
-  owner: "bg-emerald-50 text-emerald-700 border-emerald-200",
-  manager: "bg-sky-50 text-sky-700 border-sky-200",
-  cashier: "bg-amber-50 text-amber-800 border-amber-200",
+const ROLE_BADGE_VARIANTS: Record<UserRole, "info" | "warning"> = {
+  owner: "info",
+  manager: "info",
+  cashier: "warning",
 };
 
 export function UsersManagementClient({
@@ -192,10 +196,10 @@ export function UsersManagementClient({
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">
             Manajemen Pengguna &amp; Staf
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1 text-sm text-ink-secondary">
             Tambahkan akun Manajer atau Kasir serta atur status aktif staf
             usaha Anda.
           </p>
@@ -206,7 +210,7 @@ export function UsersManagementClient({
             setFeedback(null);
             setShowCreateForm((prev) => !prev);
           }}
-          className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700"
+          className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-sm transition hover:bg-primary-hover"
         >
           {showCreateForm ? (
             <>
@@ -223,34 +227,31 @@ export function UsersManagementClient({
       </div>
 
       {feedback ? (
-        <div
-          role="alert"
-          className={`flex items-start gap-3 rounded-xl border p-4 text-sm ${
-            feedback.type === "success"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-              : "border-rose-200 bg-rose-50 text-rose-800"
-          }`}
+        <Alert
+          variant={feedback.type === "success" ? "success" : "destructive"}
         >
           {feedback.type === "success" ? (
-            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+            <CheckCircle2 className="size-4" strokeWidth={1.75} />
           ) : (
-            <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
+            <AlertCircle className="size-4" strokeWidth={1.75} />
           )}
-          <p className="font-medium">{feedback.message}</p>
-        </div>
+          <AlertDescription className="font-medium">
+            {feedback.message}
+          </AlertDescription>
+        </Alert>
       ) : null}
 
       {showCreateForm ? (
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <section className="rounded-2xl border border-border bg-card p-6 shadow-sm">
           <div className="mb-5 flex items-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-soft text-primary">
               <UserPlus className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-slate-900">
+              <h2 className="text-lg font-bold text-foreground">
                 Tambah Staf Baru
               </h2>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-muted-foreground">
                 Staf akan langsung dapat masuk menggunakan email dan kata sandi
                 ini.
               </p>
@@ -262,7 +263,7 @@ export function UsersManagementClient({
               <div className="space-y-1.5">
                 <label
                   htmlFor="staff-name"
-                  className="block text-sm font-medium text-slate-700"
+                  className="block text-sm font-medium text-ink-secondary"
                 >
                   Nama Lengkap
                 </label>
@@ -273,7 +274,7 @@ export function UsersManagementClient({
                   value={name}
                   onChange={(event) => setName(event.target.value)}
                   placeholder="Contoh: Siti Kasir"
-                  className="block w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 text-base text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+                  className="block w-full min-h-[48px] rounded-xl border border-control-border bg-card px-4 text-base text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
                 />
                 {fieldErrors.name?.[0] ? (
                   <p className="text-xs text-rose-600">{fieldErrors.name[0]}</p>
@@ -283,7 +284,7 @@ export function UsersManagementClient({
               <div className="space-y-1.5">
                 <label
                   htmlFor="staff-email"
-                  className="block text-sm font-medium text-slate-700"
+                  className="block text-sm font-medium text-ink-secondary"
                 >
                   Email
                 </label>
@@ -294,7 +295,7 @@ export function UsersManagementClient({
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
                   placeholder="kasir@usahaku.id"
-                  className="block w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 text-base text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+                  className="block w-full min-h-[48px] rounded-xl border border-control-border bg-card px-4 text-base text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
                 />
                 {fieldErrors.email?.[0] ? (
                   <p className="text-xs text-rose-600">
@@ -306,7 +307,7 @@ export function UsersManagementClient({
               <div className="space-y-1.5">
                 <label
                   htmlFor="staff-password"
-                  className="block text-sm font-medium text-slate-700"
+                  className="block text-sm font-medium text-ink-secondary"
                 >
                   Kata Sandi
                 </label>
@@ -319,7 +320,7 @@ export function UsersManagementClient({
                     value={password}
                     onChange={(event) => setPassword(event.target.value)}
                     placeholder="Minimal 8 karakter"
-                    className="block w-full min-h-[48px] rounded-xl border border-slate-300 bg-white pl-4 pr-12 text-base text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+                    className="block w-full min-h-[48px] rounded-xl border border-control-border bg-card pl-4 pr-12 text-base text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
                   />
                   <button
                     type="button"
@@ -327,7 +328,7 @@ export function UsersManagementClient({
                     aria-label={
                       showPassword ? "Sembunyikan kata sandi" : "Lihat kata sandi"
                     }
-                    className="absolute right-1.5 top-1/2 -translate-y-1/2 flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground hover:bg-secondary"
                   >
                     {showPassword ? (
                       <EyeOff className="h-5 w-5" />
@@ -346,7 +347,7 @@ export function UsersManagementClient({
               <div className="space-y-1.5">
                 <label
                   htmlFor="staff-role"
-                  className="block text-sm font-medium text-slate-700"
+                  className="block text-sm font-medium text-ink-secondary"
                 >
                   Peran
                 </label>
@@ -356,13 +357,13 @@ export function UsersManagementClient({
                   onChange={(event) =>
                     setRole(event.target.value as "manager" | "cashier")
                   }
-                  className="block w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-3.5 text-base text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+                  className="block w-full min-h-[48px] rounded-xl border border-control-border bg-card px-3.5 text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
                 >
                   <option value="cashier">
-                    Kasir — Transaksi kasir &amp; buka/tutup shift
+                    Kasir: Transaksi kasir &amp; buka/tutup shift
                   </option>
                   <option value="manager">
-                    Manajer — Kasir, katalog, stok &amp; laporan
+                    Manajer: Kasir, katalog, stok &amp; laporan
                   </option>
                 </select>
                 {fieldErrors.role?.[0] ? (
@@ -373,7 +374,7 @@ export function UsersManagementClient({
 
             {outlets.length > 0 ? (
               <div className="space-y-2">
-                <span className="block text-sm font-medium text-slate-700">
+                <span className="block text-sm font-medium text-ink-secondary">
                   Akses Outlet
                 </span>
                 <div className="flex flex-wrap gap-2.5">
@@ -384,15 +385,15 @@ export function UsersManagementClient({
                         key={outlet.id}
                         className={`flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border px-4 py-2 text-sm font-medium transition ${
                           checked
-                            ? "border-emerald-600 bg-emerald-50 text-emerald-800"
-                            : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                            ? "border-primary bg-primary-soft text-primary"
+                            : "border-border bg-secondary text-ink-secondary hover:bg-accent"
                         }`}
                       >
                         <input
                           type="checkbox"
                           checked={checked}
                           onChange={() => toggleOutletSelection(outlet.id)}
-                          className="h-4 w-4 rounded accent-emerald-600"
+                          className="h-4 w-4 rounded accent-[#1f3e5a]"
                         />
                         <span>{outlet.name}</span>
                       </label>
@@ -409,14 +410,14 @@ export function UsersManagementClient({
                   resetCreateForm();
                   setShowCreateForm(false);
                 }}
-                className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-slate-200 bg-white px-5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-control-border bg-card px-5 py-2 text-sm font-semibold text-foreground hover:bg-secondary"
               >
                 Batal
               </button>
               <button
                 type="submit"
                 disabled={isCreating}
-                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-primary px-5 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-60"
               >
                 {isCreating ? (
                   <>
@@ -436,9 +437,9 @@ export function UsersManagementClient({
       ) : null}
 
       {/* Desktop Table */}
-      <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm md:block">
-        <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
-          <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-600">
+      <div className="hidden overflow-hidden rounded-2xl border border-border bg-card shadow-sm md:block">
+        <table className="min-w-full divide-y divide-border text-left text-sm">
+          <thead className="bg-secondary text-xs font-semibold uppercase tracking-wide text-ink-secondary">
             <tr>
               <th className="px-5 py-3.5">Nama &amp; Email</th>
               <th className="px-5 py-3.5">Peran</th>
@@ -447,26 +448,24 @@ export function UsersManagementClient({
               <th className="px-5 py-3.5 text-right">Aksi</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody className="divide-y divide-border">
             {usersList.map((user) => {
               const isSelfOrOwner =
                 user.id === currentUserId || user.role === "owner";
               const isRowBusy = updatingUserId === user.id;
 
               return (
-                <tr key={user.id} className="hover:bg-slate-50/70">
+                <tr key={user.id} className="hover:bg-secondary/70">
                   <td className="px-5 py-4">
-                    <p className="font-semibold text-slate-900">{user.name}</p>
-                    <p className="text-xs text-slate-500">{user.email}</p>
+                    <p className="font-semibold text-foreground">{user.name}</p>
+                    <p className="text-xs text-muted-foreground">{user.email}</p>
                   </td>
                   <td className="px-5 py-4">
                     {isSelfOrOwner ? (
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${ROLE_BADGE_CLASSES[user.role]}`}
-                      >
-                        <ShieldCheck className="h-3.5 w-3.5" />
+                      <Badge variant={ROLE_BADGE_VARIANTS[user.role]}>
+                        <ShieldCheck className="size-3" strokeWidth={1.75} />
                         <span>{ROLE_LABELS[user.role]}</span>
-                      </span>
+                      </Badge>
                     ) : (
                       <select
                         aria-label={`Ubah peran untuk ${user.name}`}
@@ -477,7 +476,7 @@ export function UsersManagementClient({
                             role: event.target.value as "manager" | "cashier",
                           })
                         }
-                        className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 focus:border-emerald-600 focus:outline-none disabled:opacity-60"
+                        className="min-h-[40px] rounded-lg border border-control-border bg-card px-3 text-sm font-medium text-foreground focus:border-primary focus:outline-none disabled:opacity-60"
                       >
                         <option value="cashier">Kasir</option>
                         <option value="manager">Manajer</option>
@@ -490,32 +489,34 @@ export function UsersManagementClient({
                         {user.outlets.map((outlet) => (
                           <span
                             key={outlet.id}
-                            className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700"
+                            className="rounded-md bg-secondary px-2 py-0.5 text-xs font-medium text-ink-secondary"
                           >
                             {outlet.name}
                           </span>
                         ))}
                       </div>
                     ) : (
-                      <span className="text-xs text-slate-400">
+                      <span className="text-xs text-muted-foreground">
                         Belum ditugaskan
                       </span>
                     )}
                   </td>
                   <td className="px-5 py-4">
-                    <span
-                      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                        user.isActive
-                          ? "bg-emerald-50 text-emerald-700"
-                          : "bg-slate-100 text-slate-600"
-                      }`}
-                    >
-                      {user.isActive ? "Aktif" : "Nonaktif"}
-                    </span>
+                    {user.isActive ? (
+                      <Badge variant="success">
+                        <Check className="size-3" strokeWidth={1.75} />
+                        <span>Aktif</span>
+                      </Badge>
+                    ) : (
+                      <Badge variant="neutral">
+                        <MinusCircle className="size-3" strokeWidth={1.75} />
+                        <span>Nonaktif</span>
+                      </Badge>
+                    )}
                   </td>
                   <td className="px-5 py-4 text-right">
                     {isSelfOrOwner ? (
-                      <span className="text-xs font-medium text-slate-400">
+                      <span className="text-xs font-medium text-muted-foreground">
                         Akun Utama
                       </span>
                     ) : (
@@ -561,26 +562,28 @@ export function UsersManagementClient({
           return (
             <div
               key={user.id}
-              className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3"
+              className="rounded-2xl border border-border bg-card p-4 shadow-sm space-y-3"
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="truncate text-base font-bold text-slate-900">
+                  <p className="truncate text-base font-bold text-foreground">
                     {user.name}
                   </p>
-                  <p className="truncate text-xs text-slate-500">
+                  <p className="truncate text-xs text-muted-foreground">
                     {user.email}
                   </p>
                 </div>
-                <span
-                  className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                    user.isActive
-                      ? "bg-emerald-50 text-emerald-700"
-                      : "bg-slate-100 text-slate-600"
-                  }`}
-                >
-                  {user.isActive ? "Aktif" : "Nonaktif"}
-                </span>
+                {user.isActive ? (
+                  <Badge variant="success" className="shrink-0">
+                    <Check className="size-3" strokeWidth={1.75} />
+                    <span>Aktif</span>
+                  </Badge>
+                ) : (
+                  <Badge variant="neutral" className="shrink-0">
+                    <MinusCircle className="size-3" strokeWidth={1.75} />
+                    <span>Nonaktif</span>
+                  </Badge>
+                )}
               </div>
 
               {user.outlets.length > 0 ? (
@@ -588,7 +591,7 @@ export function UsersManagementClient({
                   {user.outlets.map((outlet) => (
                     <span
                       key={outlet.id}
-                      className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700"
+                      className="rounded-md bg-secondary px-2 py-0.5 text-xs font-medium text-ink-secondary"
                     >
                       {outlet.name}
                     </span>
@@ -597,19 +600,17 @@ export function UsersManagementClient({
               ) : null}
 
               {isSelfOrOwner ? (
-                <div className="flex items-center justify-between border-t border-slate-100 pt-3">
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${ROLE_BADGE_CLASSES[user.role]}`}
-                  >
-                    <ShieldCheck className="h-3.5 w-3.5" />
+                <div className="flex items-center justify-between border-t border-border pt-3">
+                  <Badge variant={ROLE_BADGE_VARIANTS[user.role]}>
+                    <ShieldCheck className="size-3" strokeWidth={1.75} />
                     <span>{ROLE_LABELS[user.role]}</span>
-                  </span>
-                  <span className="text-xs font-medium text-slate-400">
+                  </Badge>
+                  <span className="text-xs font-medium text-muted-foreground">
                     Akun Utama
                   </span>
                 </div>
               ) : (
-                <div className="flex flex-col gap-2 border-t border-slate-100 pt-3 sm:flex-row">
+                <div className="flex flex-col gap-2 border-t border-border pt-3 sm:flex-row">
                   <select
                     aria-label={`Ubah peran untuk ${user.name}`}
                     value={user.role}
@@ -619,7 +620,7 @@ export function UsersManagementClient({
                         role: event.target.value as "manager" | "cashier",
                       })
                     }
-                    className="min-h-[44px] flex-1 rounded-xl border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800"
+                    className="min-h-[44px] flex-1 rounded-xl border border-control-border bg-card px-3 text-sm font-medium text-foreground"
                   >
                     <option value="cashier">Kasir</option>
                     <option value="manager">Manajer</option>

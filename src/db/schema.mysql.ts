@@ -246,6 +246,7 @@ export const items = mysqlTable(
     name: varchar("name", { length: 200 }).notNull(),
     sku: varchar("sku", { length: 64 }),
     barcode: varchar("barcode", { length: 64 }),
+    imageUrl: varchar("image_url", { length: 512 }),
     price: bigint("price", { mode: "number" }).notNull(),
     trackStock: boolean("track_stock").notNull().default(false),
     isFavorite: boolean("is_favorite").notNull().default(false),

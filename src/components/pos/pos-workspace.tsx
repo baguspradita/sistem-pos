@@ -26,6 +26,7 @@ import type { UserRole } from "@/db/schema.mysql";
 import { canAccess } from "@/lib/auth/permissions";
 import {
   calculateSaleTotals,
+  formatRupiah,
   QUANTITY_SCALE,
   quantityToMillis,
 } from "@/lib/money";
@@ -43,15 +44,18 @@ import {
   millisToQuantityDecimal,
   parsePersistedPosCart,
   readPosCartFromStorage,
+  readPosViewModeFromStorage,
   reconcilePosCartWithCatalog,
   serializeCartLinesForStorage,
   writePosCartToStorage,
+  writePosViewModeToStorage,
   type PosCartLine,
   type PosCatalogItem,
   type PosCategoryOption,
   type PosOutletOption,
   type PosPaymentMethod,
   type PosTenantInfo,
+  type PosViewMode,
   type SerializedCheckoutSale,
   type SerializedShift,
 } from "./pos-types";
@@ -67,6 +71,7 @@ interface ApiCatalogItemPayload {
   name: string;
   sku: string | null;
   barcode: string | null;
+  imageUrl?: string | null;
   price: number;
   trackStock: boolean;
   isFavorite: boolean;
@@ -138,6 +143,22 @@ function getStorageServerSnapshot(): null {
   return null;
 }
 
+function getViewModeServerSnapshot(): PosViewMode {
+  return "compact";
+}
+
+function getCartTotalAmount(lines: PosCartLine[]): number {
+  if (lines.length === 0) {
+    return 0;
+  }
+  return calculateSaleTotals(
+    lines.map((line) => ({
+      unitPrice: line.unitPrice,
+      quantity: line.quantity,
+    })),
+  ).total;
+}
+
 export function PosWorkspace({
   userName,
   userRole,
@@ -162,6 +183,10 @@ export function PosWorkspace({
     outletId: string;
     lines: PosCartLine[];
   } | null>(null);
+  const [viewModeOverride, setViewModeOverride] = useState<{
+    tenantId: string;
+    mode: PosViewMode;
+  } | null>(null);
   const [checkoutIdempotencyKey, setCheckoutIdempotencyKey] = useState<
     string | null
   >(null);
@@ -178,16 +203,34 @@ export function PosWorkspace({
     mode: "open" | "close";
   }>({ open: false, mode: "open" });
   const [pendingOutletId, setPendingOutletId] = useState<string | null>(null);
+  const [cartAnnouncement, setCartAnnouncement] = useState("");
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const outletReloadControllerRef = useRef<AbortController | null>(null);
-  const hasRedirectedForAuthRef = useRef(false);
+  const hasNotifiedSessionExpiredRef = useRef(false);
 
   const cartStorageKey = getPosCartStorageKey(tenant.id, selectedOutletId);
   const rawStoredCart = useSyncExternalStore(
     subscribeStorageEvents,
     () => getStorageItemSnapshot(cartStorageKey),
     getStorageServerSnapshot,
+  );
+  const storedViewMode = useSyncExternalStore(
+    subscribeStorageEvents,
+    () => readPosViewModeFromStorage(tenant.id),
+    getViewModeServerSnapshot,
+  );
+  const viewMode: PosViewMode =
+    viewModeOverride && viewModeOverride.tenantId === tenant.id
+      ? viewModeOverride.mode
+      : storedViewMode;
+
+  const handleViewModeChange = useCallback(
+    (nextMode: PosViewMode) => {
+      setViewModeOverride({ tenantId: tenant.id, mode: nextMode });
+      writePosViewModeToStorage(tenant.id, nextMode);
+    },
+    [tenant.id],
   );
 
   const persistedCartState = useMemo(() => {
@@ -223,8 +266,32 @@ export function PosWorkspace({
       ? cartOverride.lines
       : persistedCartState.lines;
 
+  const cartLinesRef = useRef<PosCartLine[]>(cartLines);
+  const selectedOutletIdRef = useRef<string>(selectedOutletId);
+
+  useEffect(() => {
+    cartLinesRef.current = cartLines;
+  }, [cartLines]);
+
+  useEffect(() => {
+    selectedOutletIdRef.current = selectedOutletId;
+  }, [selectedOutletId]);
+
+  const announceCartChange = useCallback(
+    (actionMessage: string, nextLines: PosCartLine[]) => {
+      if (nextLines.length === 0) {
+        setCartAnnouncement(`${actionMessage}. Keranjang kosong`);
+        return;
+      }
+      const nextTotal = getCartTotalAmount(nextLines);
+      setCartAnnouncement(`${actionMessage}. Total ${formatRupiah(nextTotal)}`);
+    },
+    [],
+  );
+
   const commitCartLines = useCallback(
     (nextLines: PosCartLine[]) => {
+      cartLinesRef.current = nextLines;
       setCartOverride({ outletId: selectedOutletId, lines: nextLines });
       writePosCartToStorage(tenant.id, selectedOutletId, nextLines);
     },
@@ -232,17 +299,32 @@ export function PosWorkspace({
   );
 
   const clearCurrentOutletCart = useCallback(() => {
+    cartLinesRef.current = [];
     setCartOverride({ outletId: selectedOutletId, lines: [] });
     clearPosCartStorage(tenant.id, selectedOutletId);
   }, [selectedOutletId, tenant.id]);
 
   const handleSessionExpired = useCallback(() => {
-    if (hasRedirectedForAuthRef.current) {
+    if (hasNotifiedSessionExpiredRef.current) {
       return;
     }
-    hasRedirectedForAuthRef.current = true;
-    toast.error("Sesi berakhir. Masuk kembali untuk melanjutkan.");
-    router.push("/login");
+    hasNotifiedSessionExpiredRef.current = true;
+    toast.error(
+      "Sesi berakhir. Keranjang tersimpan aman di perangkat ini, masuk kembali untuk melanjutkan.",
+      {
+        id: "pos-session-expired",
+        duration: Infinity,
+        onDismiss: () => {
+          hasNotifiedSessionExpiredRef.current = false;
+        },
+        action: {
+          label: "Masuk Kembali",
+          onClick: () => {
+            router.push("/login");
+          },
+        },
+      },
+    );
   }, [router]);
 
   const activeOutlet =
@@ -335,6 +417,7 @@ export function PosWorkspace({
         const nextCatalogItems: PosCatalogItem[] = (itemsData.items ?? []).map(
           (item) => ({
             ...item,
+            imageUrl: item.imageUrl ?? null,
             outletStockMillis: parseOutletStockMillis(
               item.trackStock,
               stockMap.get(item.id),
@@ -392,11 +475,14 @@ export function PosWorkspace({
   const commitOutletSwitch = useCallback(
     (nextOutletId: string) => {
       clearPosCartStorage(tenant.id, selectedOutletId);
+      selectedOutletIdRef.current = nextOutletId;
+      cartLinesRef.current = [];
       setSelectedOutletId(nextOutletId);
       setCartOverride({ outletId: nextOutletId, lines: [] });
       setCheckoutIdempotencyKey(null);
       setMobileCartOpen(false);
       setPaymentOpen(false);
+      setCartAnnouncement("");
       void loadOutletState(nextOutletId, true);
       focusSearchInput();
     },
@@ -468,7 +554,7 @@ export function PosWorkspace({
           );
         }
 
-        commitCartLines([
+        const nextLines = [
           ...cartLines,
           {
             itemId: item.id,
@@ -480,8 +566,10 @@ export function PosWorkspace({
             trackStock: item.trackStock,
             outletStockMillis: stockMillis,
           },
-        ]);
+        ];
+        commitCartLines(nextLines);
         setCheckoutIdempotencyKey(null);
+        announceCartChange(`${item.name} ditambahkan ke keranjang`, nextLines);
         return;
       }
 
@@ -509,16 +597,17 @@ export function PosWorkspace({
         }
       }
 
-      commitCartLines(
-        cartLines.map((line) =>
-          line.itemId === item.id
-            ? { ...line, quantity: millisToQuantityDecimal(nextMillis) }
-            : line,
-        ),
+      const nextLines = cartLines.map((line) =>
+        line.itemId === item.id
+          ? { ...line, quantity: millisToQuantityDecimal(nextMillis) }
+          : line,
       );
+      commitCartLines(nextLines);
       setCheckoutIdempotencyKey(null);
+      announceCartChange(`${item.name} ditambahkan ke keranjang`, nextLines);
     },
     [
+      announceCartChange,
       cartLines,
       commitCartLines,
       currentShift,
@@ -624,15 +713,80 @@ export function PosWorkspace({
 
   const handleRemoveLine = useCallback(
     (itemId: string) => {
-      commitCartLines(cartLines.filter((line) => line.itemId !== itemId));
+      const removed = cartLines.find((line) => line.itemId === itemId);
+      const nextLines = cartLines.filter((line) => line.itemId !== itemId);
+      commitCartLines(nextLines);
       setCheckoutIdempotencyKey(null);
+      if (removed) {
+        announceCartChange(`${removed.name} dihapus dari keranjang`, nextLines);
+      }
     },
-    [cartLines, commitCartLines],
+    [announceCartChange, cartLines, commitCartLines],
+  );
+
+  const handleQuickRemoveLine = useCallback(
+    (removedLine: PosCartLine) => {
+      const originalIndex = cartLines.findIndex(
+        (line) => line.itemId === removedLine.itemId,
+      );
+      const nextLines = cartLines.filter(
+        (line) => line.itemId !== removedLine.itemId,
+      );
+      if (nextLines.length === cartLines.length) {
+        return;
+      }
+
+      commitCartLines(nextLines);
+      setCheckoutIdempotencyKey(null);
+      announceCartChange(
+        `${removedLine.name} dihapus dari keranjang`,
+        nextLines,
+      );
+
+      const removalOutletId = selectedOutletId;
+      const insertIndex = originalIndex >= 0 ? originalIndex : nextLines.length;
+      toast(`${removedLine.name} dihapus`, {
+        action: {
+          label: "Urungkan",
+          onClick: () => {
+            if (selectedOutletIdRef.current !== removalOutletId) {
+              toast.error("Outlet telah berubah, item tidak dapat dipulihkan");
+              return;
+            }
+            const currentLines = cartLinesRef.current;
+            if (
+              currentLines.some((line) => line.itemId === removedLine.itemId)
+            ) {
+              toast.info(`${removedLine.name} sudah ada di keranjang`);
+              return;
+            }
+            if (currentLines.length >= MAX_SALE_LINES) {
+              toast.error("Maksimal 100 baris item dalam satu transaksi");
+              return;
+            }
+            const restored = [...currentLines];
+            restored.splice(
+              Math.min(insertIndex, restored.length),
+              0,
+              removedLine,
+            );
+            commitCartLines(restored);
+            setCheckoutIdempotencyKey(null);
+            announceCartChange(
+              `${removedLine.name} dipulihkan ke keranjang`,
+              restored,
+            );
+          },
+        },
+      });
+    },
+    [announceCartChange, cartLines, commitCartLines, selectedOutletId],
   );
 
   const handleClearCart = useCallback(() => {
     clearCurrentOutletCart();
     setCheckoutIdempotencyKey(null);
+    setCartAnnouncement("Keranjang dikosongkan");
   }, [clearCurrentOutletCart]);
 
   const handleSearchEnter = useCallback(() => {
@@ -756,19 +910,19 @@ export function PosWorkspace({
     shiftDialogState.open,
   ]);
 
-  const cartTotals =
-    cartLines.length > 0
-      ? calculateSaleTotals(
-          cartLines.map((line) => ({
-            unitPrice: line.unitPrice,
-            quantity: line.quantity,
-          })),
-        )
-      : { subtotal: 0, total: 0 };
+  const cartTotalAmount = getCartTotalAmount(cartLines);
 
   return (
     <TooltipProvider delayDuration={300}>
       <div className="flex h-dvh flex-col overflow-hidden bg-background">
+        <div
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          className="sr-only"
+        >
+          {cartAnnouncement}
+        </div>
         <PosTopBar
           tenantName={tenant.name}
           tenantLogoUrl={tenant.logoUrl}
@@ -797,6 +951,8 @@ export function PosWorkspace({
             searchInputRef={searchInputRef}
             onSearchEnter={handleSearchEnter}
             onAddItem={handleAddItem}
+            viewMode={viewMode}
+            onViewModeChange={handleViewModeChange}
             moduleStock={tenant.moduleStock}
             isLoading={isCatalogLoading}
             loadError={catalogError}
@@ -819,6 +975,7 @@ export function PosWorkspace({
             onStepLine={handleStepLine}
             onSetLineQuantity={handleSetLineQuantity}
             onRemoveLine={handleRemoveLine}
+            onQuickRemoveLine={handleQuickRemoveLine}
             onClearCart={handleClearCart}
             onCheckout={handleOpenPayment}
             onOpenShift={() =>
@@ -836,7 +993,7 @@ export function PosWorkspace({
           outletId={selectedOutletId}
           idempotencyKey={checkoutIdempotencyKey ?? ""}
           cartLines={cartLines}
-          totalAmount={cartTotals.total}
+          totalAmount={cartTotalAmount}
           paymentMethods={paymentMethods}
           onSaleCreated={handleSaleCreated}
         />

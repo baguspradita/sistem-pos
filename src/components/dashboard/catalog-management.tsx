@@ -95,6 +95,20 @@ function buildItemsQueryUrl(filters: FilterQuery): string {
   return query ? `/api/items?${query}` : "/api/items";
 }
 
+function buildItemCodeLabel(item: SerializedItemSummary): string | null {
+  const codeParts = [
+    item.sku ? `SKU: ${item.sku}` : null,
+    item.barcode ? `Barcode: ${item.barcode}` : null,
+  ].filter((part): part is string => part !== null);
+  return codeParts.length > 0 ? codeParts.join(" • ") : null;
+}
+
+function getStatusBadgeClass(isActive: boolean): string {
+  return isActive
+    ? "border border-emerald-200 bg-emerald-50 text-emerald-800"
+    : "border border-border bg-secondary text-ink-secondary";
+}
+
 export function CatalogManagement({
   initialItems,
   initialCategories,
@@ -314,10 +328,10 @@ export function CatalogManagement({
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">
             Katalog Item &amp; Layanan
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1 text-sm text-ink-secondary">
             Kelola daftar produk barang, jasa, harga jual, kategori, dan satuan
             usaha Anda.
           </p>
@@ -481,12 +495,12 @@ export function CatalogManagement({
         </Alert>
       ) : null}
 
-      {/* Items Table */}
-      <Card className="py-0">
-        {items.length === 0 ? (
+      {/* Items List (Mobile Cards + Desktop Table) */}
+      {items.length === 0 ? (
+        <Card className="py-0">
           <CardContent className="flex flex-col items-center justify-center gap-3 py-12 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-muted text-muted-foreground">
-              <Package className="h-6 w-6" />
+            <div className="inline-flex size-10 items-center justify-center rounded-[10px] bg-secondary text-ink-secondary">
+              <Package className="size-5" strokeWidth={1.75} />
             </div>
             <div className="space-y-1">
               <p className="text-base font-semibold text-foreground">
@@ -520,177 +534,314 @@ export function CatalogManagement({
               ) : null}
             </div>
           </CardContent>
-        ) : (
-          <Table>
-            <TableHeader className="bg-muted/40">
-              <TableRow>
-                <TableHead>Nama</TableHead>
-                <TableHead>Tipe</TableHead>
-                <TableHead>Kategori</TableHead>
-                <TableHead>Satuan</TableHead>
-                <TableHead className="text-right">Harga</TableHead>
-                {moduleStock ? (
-                  <TableHead className="text-right">Stok</TableHead>
-                ) : null}
-                <TableHead>Status</TableHead>
-                <TableHead className="text-right">Aksi</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {items.map((item) => {
-                const isRowBusy = togglingItemId === item.id;
-                const codeParts = [
-                  item.sku ? `SKU: ${item.sku}` : null,
-                  item.barcode ? `Barcode: ${item.barcode}` : null,
-                ].filter((part): part is string => part !== null);
+        </Card>
+      ) : (
+        <>
+          <div className="space-y-3 md:hidden">
+            {items.map((item) => {
+              const isRowBusy = togglingItemId === item.id;
+              const codeLabel = buildItemCodeLabel(item);
+              const tracksStock =
+                moduleStock && item.type !== "jasa" && item.trackStock;
 
-                return (
-                  <TableRow key={item.id}>
-                    <TableCell className="min-w-48 whitespace-normal">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-foreground">
+              return (
+                <article
+                  key={item.id}
+                  className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-4"
+                >
+                  <div className="flex min-w-0 items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="break-words font-semibold text-foreground">
                           {item.name}
-                        </span>
+                        </p>
                         {item.isFavorite ? (
-                          <Badge
-                            variant="secondary"
-                            className="border border-amber-200 bg-amber-50 text-amber-800"
+                          <span
+                            title="Favorit"
+                            className="inline-flex shrink-0 items-center text-amber-600"
                           >
-                            <Star className="h-3 w-3 fill-amber-500 text-amber-500" />
-                            <span>Favorit</span>
-                          </Badge>
+                            <Star
+                              aria-hidden="true"
+                              className="h-4 w-4 fill-amber-500 text-amber-500"
+                            />
+                            <span className="sr-only">Favorit</span>
+                          </span>
                         ) : null}
                       </div>
-                      {codeParts.length > 0 ? (
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                          {codeParts.join(" • ")}
+                      {codeLabel ? (
+                        <p className="mt-0.5 break-words font-mono text-xs text-muted-foreground">
+                          {codeLabel}
                         </p>
                       ) : null}
-                    </TableCell>
+                    </div>
 
-                    <TableCell>
-                      <Badge
-                        variant={item.type === "barang" ? "secondary" : "outline"}
-                      >
-                        {item.type === "barang" ? (
-                          <Package className="h-3 w-3" />
-                        ) : (
-                          <Wrench className="h-3 w-3" />
-                        )}
-                        <span>{item.type === "barang" ? "Barang" : "Jasa"}</span>
-                      </Badge>
-                    </TableCell>
-
-                    <TableCell>
-                      {item.categoryName ?? (
-                        <span className="text-muted-foreground">
-                          Tanpa kategori
-                        </span>
+                    <Badge
+                      variant="secondary"
+                      className={`shrink-0 ${getStatusBadgeClass(item.isActive)}`}
+                    >
+                      {item.isActive ? (
+                        <CheckCircle2 className="h-3 w-3" />
+                      ) : (
+                        <Ban className="h-3 w-3" />
                       )}
-                    </TableCell>
+                      <span>{item.isActive ? "Aktif" : "Nonaktif"}</span>
+                    </Badge>
+                  </div>
 
-                    <TableCell>
-                      {item.unitName} ({item.unitSymbol})
-                    </TableCell>
+                  <div className="flex flex-wrap items-end justify-between gap-2 border-t border-border pt-3">
+                    <div className="min-w-0">
+                      <p className="font-mono text-base font-bold text-foreground tabular-nums">
+                        {formatRupiah(item.price)}
+                      </p>
+                      <p className="text-xs text-ink-secondary">
+                        {item.unitName} ({item.unitSymbol}) •{" "}
+                        {item.categoryName ?? "Tanpa kategori"}
+                      </p>
+                    </div>
 
-                    <TableCell className="text-right font-semibold tabular-nums">
-                      {formatRupiah(item.price)}
-                    </TableCell>
-
-                    {moduleStock ? (
-                      <TableCell className="text-right">
-                        {item.type === "jasa" || !item.trackStock ? (
-                          <span className="text-muted-foreground">
-                            Tidak dilacak
-                          </span>
-                        ) : (
-                          <span className="font-medium tabular-nums">
-                            {formatStockQuantity(
-                              item.stockTotal,
-                              item.unitAllowDecimal,
-                            )}{" "}
-                            {item.unitSymbol}
-                          </span>
-                        )}
-                      </TableCell>
+                    {tracksStock ? (
+                      <span className="inline-flex shrink-0 items-center rounded-md border border-border bg-secondary px-2 py-1 font-mono text-xs font-medium text-foreground tabular-nums">
+                        Stok:{" "}
+                        {formatStockQuantity(
+                          item.stockTotal,
+                          item.unitAllowDecimal,
+                        )}{" "}
+                        {item.unitSymbol}
+                      </span>
                     ) : null}
+                  </div>
 
-                    <TableCell>
-                      <Badge
-                        variant="secondary"
-                        className={
-                          item.isActive
-                            ? "border border-emerald-200 bg-emerald-50 text-emerald-800"
-                            : "border border-slate-200 bg-slate-100 text-slate-700"
-                        }
-                      >
-                        {item.isActive ? (
-                          <CheckCircle2 className="h-3 w-3" />
-                        ) : (
-                          <Ban className="h-3 w-3" />
-                        )}
-                        <span>{item.isActive ? "Aktif" : "Nonaktif"}</span>
-                      </Badge>
-                    </TableCell>
+                  <div
+                    className={
+                      canEdit
+                        ? "grid grid-cols-2 gap-2 border-t border-border pt-3"
+                        : "border-t border-border pt-3"
+                    }
+                  >
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="min-h-11 w-full px-3"
+                      aria-label={`Riwayat Harga ${item.name}`}
+                      onClick={() => setPriceHistoryItem(item)}
+                    >
+                      <History className="h-4 w-4" />
+                      <span>Riwayat</span>
+                    </Button>
 
-                    <TableCell className="text-right">
-                      <div className="flex items-center justify-end gap-2">
+                    {canEdit ? (
+                      <>
                         <Button
                           type="button"
                           variant="outline"
-                          className="min-h-11 min-w-11 px-3"
-                          aria-label={`Riwayat Harga ${item.name}`}
-                          onClick={() => setPriceHistoryItem(item)}
+                          className="min-h-11 w-full px-3"
+                          aria-label={`Edit ${item.name}`}
+                          onClick={() => openEditDialog(item)}
                         >
-                          <History className="h-4 w-4" />
-                          <span>Riwayat Harga</span>
+                          <Pencil className="h-4 w-4" />
+                          <span>Edit</span>
                         </Button>
 
-                        {canEdit ? (
-                          <>
-                            <Button
-                              type="button"
-                              variant="outline"
-                              className="min-h-11 min-w-11 px-3"
-                              aria-label={`Edit ${item.name}`}
-                              onClick={() => openEditDialog(item)}
-                            >
-                              <Pencil className="h-4 w-4" />
-                              <span>Edit</span>
-                            </Button>
+                        <Button
+                          type="button"
+                          variant={item.isActive ? "destructive" : "outline"}
+                          className="col-span-2 min-h-11 w-full px-3"
+                          aria-label={`${
+                            item.isActive ? "Nonaktifkan" : "Aktifkan"
+                          } ${item.name}`}
+                          disabled={isRowBusy}
+                          onClick={() => void handleToggleActive(item)}
+                        >
+                          {isRowBusy ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : item.isActive ? (
+                            <Ban className="h-4 w-4" />
+                          ) : (
+                            <CheckCircle2 className="h-4 w-4" />
+                          )}
+                          <span>
+                            {item.isActive ? "Nonaktifkan" : "Aktifkan"}
+                          </span>
+                        </Button>
+                      </>
+                    ) : null}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
 
-                            <Button
-                              type="button"
-                              variant={item.isActive ? "destructive" : "outline"}
-                              className="min-h-11 min-w-11 px-3"
-                              aria-label={`${
-                                item.isActive ? "Nonaktifkan" : "Aktifkan"
-                              } ${item.name}`}
-                              disabled={isRowBusy}
-                              onClick={() => void handleToggleActive(item)}
+          <Card className="hidden py-0 md:block">
+            <Table>
+              <TableHeader className="bg-muted/40">
+                <TableRow>
+                  <TableHead>Nama</TableHead>
+                  <TableHead>Tipe</TableHead>
+                  <TableHead>Kategori</TableHead>
+                  <TableHead>Satuan</TableHead>
+                  <TableHead className="text-right">Harga</TableHead>
+                  {moduleStock ? (
+                    <TableHead className="text-right">Stok</TableHead>
+                  ) : null}
+                  <TableHead>Status</TableHead>
+                  <TableHead className="text-right">Aksi</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {items.map((item) => {
+                  const isRowBusy = togglingItemId === item.id;
+                  const codeLabel = buildItemCodeLabel(item);
+
+                  return (
+                    <TableRow key={item.id}>
+                      <TableCell className="min-w-48 whitespace-normal">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-foreground">
+                            {item.name}
+                          </span>
+                          {item.isFavorite ? (
+                            <Badge
+                              variant="secondary"
+                              className="border border-amber-200 bg-amber-50 text-amber-800"
                             >
-                              {isRowBusy ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                              ) : item.isActive ? (
-                                <Ban className="h-4 w-4" />
-                              ) : (
-                                <CheckCircle2 className="h-4 w-4" />
-                              )}
-                              <span>
-                                {item.isActive ? "Nonaktifkan" : "Aktifkan"}
-                              </span>
-                            </Button>
-                          </>
+                              <Star className="h-3 w-3 fill-amber-500 text-amber-500" />
+                              <span>Favorit</span>
+                            </Badge>
+                          ) : null}
+                        </div>
+                        {codeLabel ? (
+                          <p className="mt-0.5 text-xs text-muted-foreground">
+                            {codeLabel}
+                          </p>
                         ) : null}
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        )}
-      </Card>
+                      </TableCell>
+
+                      <TableCell>
+                        <Badge
+                          variant={
+                            item.type === "barang" ? "secondary" : "outline"
+                          }
+                        >
+                          {item.type === "barang" ? (
+                            <Package className="h-3 w-3" />
+                          ) : (
+                            <Wrench className="h-3 w-3" />
+                          )}
+                          <span>
+                            {item.type === "barang" ? "Barang" : "Jasa"}
+                          </span>
+                        </Badge>
+                      </TableCell>
+
+                      <TableCell>
+                        {item.categoryName ?? (
+                          <span className="text-muted-foreground">
+                            Tanpa kategori
+                          </span>
+                        )}
+                      </TableCell>
+
+                      <TableCell>
+                        {item.unitName} ({item.unitSymbol})
+                      </TableCell>
+
+                      <TableCell className="text-right font-semibold tabular-nums">
+                        {formatRupiah(item.price)}
+                      </TableCell>
+
+                      {moduleStock ? (
+                        <TableCell className="text-right">
+                          {item.type === "jasa" || !item.trackStock ? (
+                            <span className="text-muted-foreground">
+                              Tidak dilacak
+                            </span>
+                          ) : (
+                            <span className="font-medium tabular-nums">
+                              {formatStockQuantity(
+                                item.stockTotal,
+                                item.unitAllowDecimal,
+                              )}{" "}
+                              {item.unitSymbol}
+                            </span>
+                          )}
+                        </TableCell>
+                      ) : null}
+
+                      <TableCell>
+                        <Badge
+                          variant="secondary"
+                          className={getStatusBadgeClass(item.isActive)}
+                        >
+                          {item.isActive ? (
+                            <CheckCircle2 className="h-3 w-3" />
+                          ) : (
+                            <Ban className="h-3 w-3" />
+                          )}
+                          <span>{item.isActive ? "Aktif" : "Nonaktif"}</span>
+                        </Badge>
+                      </TableCell>
+
+                      <TableCell className="text-right">
+                        <div className="flex items-center justify-end gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            className="min-h-11 min-w-11 px-3"
+                            aria-label={`Riwayat Harga ${item.name}`}
+                            onClick={() => setPriceHistoryItem(item)}
+                          >
+                            <History className="h-4 w-4" />
+                            <span>Riwayat Harga</span>
+                          </Button>
+
+                          {canEdit ? (
+                            <>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                className="min-h-11 min-w-11 px-3"
+                                aria-label={`Edit ${item.name}`}
+                                onClick={() => openEditDialog(item)}
+                              >
+                                <Pencil className="h-4 w-4" />
+                                <span>Edit</span>
+                              </Button>
+
+                              <Button
+                                type="button"
+                                variant={
+                                  item.isActive ? "destructive" : "outline"
+                                }
+                                className="min-h-11 min-w-11 px-3"
+                                aria-label={`${
+                                  item.isActive ? "Nonaktifkan" : "Aktifkan"
+                                } ${item.name}`}
+                                disabled={isRowBusy}
+                                onClick={() => void handleToggleActive(item)}
+                              >
+                                {isRowBusy ? (
+                                  <Loader2 className="h-4 w-4 animate-spin" />
+                                ) : item.isActive ? (
+                                  <Ban className="h-4 w-4" />
+                                ) : (
+                                  <CheckCircle2 className="h-4 w-4" />
+                                )}
+                                <span>
+                                  {item.isActive ? "Nonaktifkan" : "Aktifkan"}
+                                </span>
+                              </Button>
+                            </>
+                          ) : null}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </Card>
+        </>
+      )}
 
       {canEdit ? (
         <>
