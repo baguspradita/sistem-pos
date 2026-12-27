@@ -6,6 +6,7 @@ import {
   handleApiError,
   parseUuidParam,
 } from "@/lib/http/api-response";
+import { optimizeItemImage } from "@/lib/storage/image-optimizer";
 import {
   deleteItemImage,
   MAX_ITEM_IMAGE_BYTES,
@@ -110,7 +111,12 @@ export async function POST(
     }
 
     const buffer = Buffer.from(await file.arrayBuffer());
-    const saved = await saveItemImage(session.tenantId, existing.id, buffer);
+    const optimized = await optimizeItemImage(buffer);
+    const saved = await saveItemImage(
+      session.tenantId,
+      existing.id,
+      optimized.buffer,
+    );
 
     const version = Date.now();
     let imageUrl: string;

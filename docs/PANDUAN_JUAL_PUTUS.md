@@ -287,3 +287,19 @@ Untuk **AWS S3**, kosongkan `S3_ENDPOINT`, isi `S3_REGION` sesuai region bucket 
 - **MinIO LAN HTTP lokal:** jika endpoint MinIO masih memakai `http://` di jaringan lokal, **kosongkan `S3_PUBLIC_BASE_URL`** agar bucket tetap privat dan gambar tetap disajikan secara aman melalui endpoint aplikasi terautentikasi (`/api/tenant/logo` dan `/api/items/[id]/image`).
 - **`S3_KEY_PREFIX`** (opsional) hanya menerima segmen alfanumerik, titik (`.`), garis bawah (`_`), dan tanda hubung (`-`), tanpa `..` atau backslash (`\`).
 - Pastikan kebijakan backup atau versioning bucket aktif di MinIO, Cloudflare R2, atau AWS S3 untuk melindungi logo dan foto menu klien.
+
+### Verifikasi, Pemeliharaan, & Optimasi Gambar
+
+- **Verifikasi setup storage** sebelum serah terima atau setelah mengubah konfigurasi `.env` (menguji siklus tulis, baca, dan hapus file sementara):
+  ```bash
+  npm run check:storage
+  ```
+- **Pemeliharaan file yatim (*orphan cleanup*)** secara berkala untuk membersihkan object yang tidak lagi dirujuk oleh `tenants.logo_url` atau `items.image_url` di MySQL:
+  ```bash
+  # Mode simulasi (dry-run, default)
+  npm run cleanup:storage
+
+  # Hapus object yatim berumur lebih dari 60 menit
+  npm run cleanup:storage -- --apply --min-age-minutes=60
+  ```
+- **Optimasi gambar otomatis (`IMAGE_AUTO_OPTIMIZE`):** Secara default aplikasi me-resize dan mengonversi unggahan ke WebP via `sharp` (logo maks `512px` kualitas `85`, foto menu maks `800px` kualitas `82`) sekaligus menghapus metadata EXIF/GPS. Jika file mentah tanpa re-encoding WebP diperlukan, set `IMAGE_AUTO_OPTIMIZE=false` di `.env` lalu restart server.

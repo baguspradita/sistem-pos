@@ -323,13 +323,21 @@ Implementasi penyederhanaan operasional UMKM bertoko tunggal di atas arsitektur 
 - **Dokumentasi & Template Env:** Pembaruan `.env.example`, `docs/PANDUAN_JUAL_PUTUS.md` (Bagian 6: Object Storage), dan penambahan `docs/CLOUDFLARE_R2_BEST_PRACTICE.md`.
 - **Pengujian:** Unit & integration tests baru `tests/m6-object-storage.test.ts` (14 tes).
 
+### 9.1 Object Storage Operations Phase 2 - 27 Desember 2026
+- **Auto-Optimasi Gambar Server-Side (`sharp`):** Penambahan `src/lib/storage/image-optimizer.ts` (`IMAGE_AUTO_OPTIMIZE=true` default; auto-orient + strip EXIF/GPS, batas *pixel-bomb* `16 MP`, logo maks `512px` WebP kualitas `85`, foto menu maks `800px` WebP kualitas `82`, fallback ke buffer tervalidasi bila hasil WebP melebihi batas ukuran).
+- **Listing & Diagnostik Storage:** Penambahan `listStorageObjects` untuk enumerasi object lintas driver (`local`/`s3`) serta CLI verifikasi `npm run check:storage` (`Put -> Get -> Delete`).
+- **Orphan Cleanup Aman:** Penambahan `npm run cleanup:storage` dengan mode *dry-run* sebagai default dan masa tenggang (*grace period*) minimal `60` menit (`-- --apply --min-age-minutes=60`) sebelum menghapus object yang tidak lagi dirujuk di MySQL.
+- **Dokumentasi & Template Env (Phase 3):** Pembaruan `.env.example` (`# IMAGE_AUTO_OPTIMIZE=true`), `docs/CLOUDFLARE_R2_BEST_PRACTICE.md` (Bagian 3, 6, 7), dan `docs/PANDUAN_JUAL_PUTUS.md` (Bagian 6).
+
 ---
 
 ## 10. Baseline Verifikasi Terbaru (27 Desember 2026)
 - `npm run lint`: **PASS** (0 error, 0 warning).
 - `npx tsc --noEmit`: **PASS** (exit 0).
-- `npm test` (MySQL `8.4.3`): **PASS** (13/13 file tes, 173/173 tes lulus).
+- `npm test` (MySQL `8.4.3`): **PASS** (14/14 file tes, 184/184 tes lulus, termasuk `tests/m6-storage-ops.test.ts` 11 tes).
 - `npm run build`: **PASS** (exit 0, 24/24 static pages + seluruh route termasuk `/api/outlets` dan `/api/items/[id]/image`).
+- `npm run check:storage`: **PASS** (exit 0, round-trip PUT -> GET -> DELETE -> VERIFY sukses, 0 file probe tersisa).
+- `npm run cleanup:storage`: **PASS** (exit 0, default dry-run read-only, 0 orphan terdeteksi).
 
 ---
 

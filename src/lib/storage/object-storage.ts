@@ -4,6 +4,7 @@ import path from "node:path";
 import {
   DeleteObjectCommand,
   GetObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
@@ -59,7 +60,21 @@ export interface DeleteStorageObjectParams {
   localRelativePath?: string;
 }
 
+export type StoredObjectEntry = {
+  key: string;
+  size: number;
+  lastModified: Date;
+};
+
+export interface ListStorageObjectsParams {
+  prefix?: string;
+  localBaseDir?: string;
+  maxKeys?: number;
+}
+
 const DEFAULT_S3_REGION = "auto";
+const DEFAULT_LIST_MAX_KEYS = 10_000;
+const S3_LIST_PAGE_SIZE = 1000;
 const STORAGE_KEY_SEGMENT_PATTERN = /^[a-zA-Z0-9._-]+$/;
 const CONTROL_CHAR_PATTERN = /[\x00-\x1f\x7f]/;
 const TEMP_FILE_RANDOM_BYTES = 4;
@@ -734,4 +749,259 @@ export async function deleteStorageObject(
     }
     throw error;
   }
+}
+
+function compareKeys(left: string, right: string): number {
+  if (left < right) {
+    return -1;
+  }
+  if (left > right) {
+    return 1;
+  }
+  return 0;
+}
+
+function normalizeListPrefix(rawPrefix: string | undefined): string {
+  if (!rawPrefix) {
+    return "";
+  }
+  if (
+    rawPrefix.startsWith("/") ||
+    rawPrefix.includes("\\") ||
+    CONTROL_CHAR_PATTERN.test(rawPrefix)
+  ) {
+    throw new ValidationError("Prefix penyimpanan tidak valid.");
+  }
+
+  const hasTrailingSlash = rawPrefix.endsWith("/");
+  const withoutTrailing = hasTrailingSlash
+    ? rawPrefix.slice(0, -1)
+    : rawPrefix;
+  if (withoutTrailing.length === 0) {
+    throw new ValidationError("Prefix penyimpanan tidak valid.");
+  }
+
+  const normalized = normalizeRelativeKey(
+    withoutTrailing,
+    "Prefix penyimpanan",
+  );
+  return hasTrailingSlash ? `${normalized}/` : normalized;
+}
+
+function shouldEnterDirectory(
+  relativeDir: string,
+  normalizedPrefix: string,
+): boolean {
+  if (!normalizedPrefix) {
+    return true;
+  }
+  const dirWithSlash = `${relativeDir}/`;
+  return (
+    dirWithSlash.startsWith(normalizedPrefix) ||
+    normalizedPrefix.startsWith(dirWithSlash)
+  );
+}
+
+interface S3ListObjectsResponse {
+  Contents?: Array<{
+    Key?: string;
+    Size?: number;
+    LastModified?: Date | string | number;
+  }>;
+  IsTruncated?: boolean;
+  NextContinuationToken?: string;
+}
+
+async function listS3StorageObjects(
+  normalizedPrefix: string,
+  maxKeys: number,
+): Promise<StoredObjectEntry[]> {
+  const config = getS3StorageConfig();
+  const client = getS3Client(config);
+  const basePrefix = config.keyPrefix ? `${config.keyPrefix}/` : "";
+  const fullPrefix = `${basePrefix}${normalizedPrefix}`;
+  const entries: StoredObjectEntry[] = [];
+  let continuationToken: string | undefined;
+
+  while (entries.length < maxKeys) {
+    const remaining = maxKeys - entries.length;
+    const response = (await client.send(
+      new ListObjectsV2Command({
+        Bucket: config.bucket,
+        ...(fullPrefix ? { Prefix: fullPrefix } : {}),
+        MaxKeys: Math.min(S3_LIST_PAGE_SIZE, remaining),
+        ...(continuationToken ? { ContinuationToken: continuationToken } : {}),
+      }),
+    )) as S3ListObjectsResponse;
+
+    for (const item of response.Contents ?? []) {
+      if (typeof item.Key !== "string" || item.Key.length === 0) {
+        continue;
+      }
+      if (basePrefix && !item.Key.startsWith(basePrefix)) {
+        continue;
+      }
+      const relativeKey = basePrefix
+        ? item.Key.slice(basePrefix.length)
+        : item.Key;
+      if (!relativeKey || relativeKey.endsWith("/")) {
+        continue;
+      }
+      const lastModified =
+        item.LastModified instanceof Date
+          ? item.LastModified
+          : new Date(item.LastModified ?? 0);
+      entries.push({
+        key: relativeKey,
+        size: typeof item.Size === "number" ? item.Size : 0,
+        lastModified,
+      });
+      if (entries.length >= maxKeys) {
+        break;
+      }
+    }
+
+    const nextToken = response.IsTruncated
+      ? response.NextContinuationToken
+      : undefined;
+    if (!nextToken || nextToken === continuationToken) {
+      break;
+    }
+    continuationToken = nextToken;
+  }
+
+  entries.sort((left, right) => compareKeys(left.key, right.key));
+  return entries;
+}
+
+async function listLocalStorageObjects(
+  normalizedPrefix: string,
+  maxKeys: number,
+  localBaseDir?: string,
+): Promise<StoredObjectEntry[]> {
+  const baseDir = resolveLocalBaseDir(localBaseDir);
+  let baseRealDir: string;
+  try {
+    baseRealDir = await fs.realpath(/*turbopackIgnore: true*/ baseDir);
+  } catch (error) {
+    if (isNotFoundError(error)) {
+      return [];
+    }
+    throw error;
+  }
+
+  const entries: StoredObjectEntry[] = [];
+  const dirStack: string[] = [baseRealDir];
+
+  while (dirStack.length > 0 && entries.length < maxKeys) {
+    const currentDir = dirStack.pop()!;
+    let dirents;
+    try {
+      dirents = await fs.readdir(currentDir, { withFileTypes: true });
+    } catch (error) {
+      if (isNotFoundError(error)) {
+        continue;
+      }
+      throw error;
+    }
+
+    dirents.sort((left, right) => compareKeys(left.name, right.name));
+    const subDirs: string[] = [];
+
+    for (const dirent of dirents) {
+      if (entries.length >= maxKeys) {
+        break;
+      }
+      if (dirent.name.startsWith(".") || dirent.name.endsWith(".tmp")) {
+        continue;
+      }
+      if (dirent.isSymbolicLink()) {
+        continue;
+      }
+
+      const candidatePath = assertWithinBaseDir(
+        baseRealDir,
+        path.join(currentDir, dirent.name),
+      );
+      const relativeKey = path
+        .relative(baseRealDir, candidatePath)
+        .split(path.sep)
+        .join("/");
+
+      if (dirent.isDirectory()) {
+        if (!shouldEnterDirectory(relativeKey, normalizedPrefix)) {
+          continue;
+        }
+        let realSubDir: string;
+        try {
+          realSubDir = await fs.realpath(
+            /*turbopackIgnore: true*/ candidatePath,
+          );
+        } catch (error) {
+          if (isNotFoundError(error)) {
+            continue;
+          }
+          throw error;
+        }
+        assertWithinBaseDir(baseRealDir, realSubDir);
+        subDirs.push(realSubDir);
+        continue;
+      }
+
+      if (!dirent.isFile()) {
+        continue;
+      }
+      if (normalizedPrefix && !relativeKey.startsWith(normalizedPrefix)) {
+        continue;
+      }
+
+      let realFile: string;
+      let stat;
+      try {
+        realFile = await fs.realpath(/*turbopackIgnore: true*/ candidatePath);
+        assertWithinBaseDir(baseRealDir, realFile);
+        stat = await fs.stat(realFile);
+      } catch (error) {
+        if (isNotFoundError(error)) {
+          continue;
+        }
+        throw error;
+      }
+
+      if (!stat.isFile()) {
+        continue;
+      }
+      entries.push({
+        key: relativeKey,
+        size: stat.size,
+        lastModified: stat.mtime,
+      });
+    }
+
+    for (let index = subDirs.length - 1; index >= 0; index -= 1) {
+      dirStack.push(subDirs[index]);
+    }
+  }
+
+  entries.sort((left, right) => compareKeys(left.key, right.key));
+  return entries;
+}
+
+export async function listStorageObjects(
+  params?: ListStorageObjectsParams,
+): Promise<StoredObjectEntry[]> {
+  const normalizedPrefix = normalizeListPrefix(params?.prefix);
+  const maxKeys = params?.maxKeys ?? DEFAULT_LIST_MAX_KEYS;
+  if (!Number.isSafeInteger(maxKeys) || maxKeys <= 0) {
+    throw new ValidationError("Batas jumlah objek penyimpanan tidak valid.");
+  }
+
+  if (getStorageDriver() === "s3") {
+    return listS3StorageObjects(normalizedPrefix, maxKeys);
+  }
+  return listLocalStorageObjects(
+    normalizedPrefix,
+    maxKeys,
+    params?.localBaseDir,
+  );
 }

@@ -6,6 +6,7 @@ import {
   assertSameOriginRequest,
   handleApiError,
 } from "@/lib/http/api-response";
+import { optimizeTenantLogoImage } from "@/lib/storage/image-optimizer";
 import {
   deleteTenantLogo,
   MAX_TENANT_LOGO_BYTES,
@@ -90,7 +91,8 @@ export async function POST(request: NextRequest) {
     }
 
     const buffer = Buffer.from(await file.arrayBuffer());
-    const saved = await saveTenantLogo(session.tenantId, buffer);
+    const optimized = await optimizeTenantLogoImage(buffer);
+    const saved = await saveTenantLogo(session.tenantId, optimized.buffer);
 
     const version = Date.now();
     let logoUrl: string;

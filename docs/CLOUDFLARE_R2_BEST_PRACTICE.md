@@ -62,6 +62,7 @@ Keuntungan struktur ini:
    - Tetapkan jadwal rotasi token (disarankan setiap 90 hari atau saat pergantian tim teknis).
 2. **Keamanan Upload & Baca (Sudah Aktif di Aplikasi):**
    - Magic-byte sniffing untuk PNG, JPEG, dan WebP (menolak SVG, HTML, PDF, atau file berekstensi palsu).
+   - Proteksi *pixel-bomb* (`16 MP`, `failOn: "error"`), pembersihan otomatis metadata EXIF/GPS (plus auto-orient), dan optimasi WebP server-side via `sharp` (`IMAGE_AUTO_OPTIMIZE=true` secara default: logo maks `512px` WebP kualitas `85`, foto menu maks `800px` WebP kualitas `82`; set `false` untuk menonaktifkan re-encoding WebP).
    - Validasi batas ukuran sebelum dan sesudah parsing multipart (`512 KB` untuk logo, `2 MB` untuk foto menu) serta stream `maxBytes` cap saat membaca dari S3.
    - Cek `assertSameOriginRequest` (CSRF), autentikasi sesi, dan RBAC (`owner` untuk logo; `owner`/`manager` untuk foto menu).
    - Anti-IDOR lintas tenant: `GET /api/items/[id]/image` memverifikasi kepemilikan `itemId` terhadap `session.tenantId` di MySQL sebelum mengambil object dari R2.
@@ -137,17 +138,30 @@ Untuk penggunaan UMKM satuan hingga puluhan cabang, biaya operasional bulanan R2
 - [ ] Subdomain `r2.dev` dalam kondisi **Disabled**.
 - [ ] API Token dibuat dengan izin **Object Read & Write** khusus untuk 1 bucket saja.
 - [ ] Variabel `STORAGE_DRIVER=s3` dan `S3_*` terisi di `.env` server produksi (bukan di-commit ke Git).
+- [ ] Jalankan `npm run check:storage` sebelum go-live untuk memverifikasi koneksi serta siklus `Put -> Get -> Delete` pada storage aktif.
 - [ ] Uji **Unggah Logo** di `/dashboard/settings` -> cek gambar tampil di Top Bar POS dan pratinjau struk.
 - [ ] Uji **Unggah Foto Menu** (mode Tambah Baru dan mode Edit) di `/dashboard/catalog` -> cek tampil di POS mode grid foto.
 - [ ] Uji **Ganti Format** (misal PNG -> WebP) -> pastikan file `.png` lama terhapus di bucket R2.
 - [ ] Uji **Hapus Gambar** -> pastikan object hilang di bucket R2 dan kolom DB kembali `NULL`.
 - [ ] Jika memakai Mode A (Private), pastikan akses langsung tanpa login ke `/api/items/<uuid>/image` mengembalikan `401`.
+- [ ] Jadwalkan `npm run cleanup:storage` secara berkala (default *dry-run*; jalankan `npm run cleanup:storage -- --apply --min-age-minutes=60` untuk menghapus object yatim yang berumur lebih dari 60 menit).
 
 ---
 
-## 7. Rekomendasi Peningkatan Tahap Berikutnya (Opsional)
+## 7. Fitur Operasional Terpasang
 
-Jika nanti ingin meningkatkan ke level enterprise/SaaS lebih lanjut, 3 fitur berikut paling berdampak:
-1. **Auto-Optimasi Gambar Server-Side (`sharp`):** Resize otomatis foto menu (misal maks lebar `800px`) dan konversi ke WebP kualitas `82%` sebelum disimpan ke R2, memangkas ukuran file 60-80% sehingga layar kasir tablet jauh lebih responsif.
-2. **CLI Verifikasi Koneksi (`npm run check:storage`):** Script diagnostik cepat untuk menguji `Put -> Get -> Delete` file uji coba ke R2 saat instalasi di server klien baru.
-3. **Orphan Cleanup Job:** Script berkala untuk membandingkan daftar object di R2 dengan `tenants.logo_url` dan `items.image_url` di MySQL agar tidak ada object yatim akibat gangguan jaringan saat transaksi DB gagal.
+Ketiga fitur operasional berikut sudah terpasang dan siap dipakai baik pada mode `STORAGE_DRIVER=local` maupun `STORAGE_DRIVER=s3`:
+
+1. **Auto-Optimasi Gambar Server-Side (`sharp`):** Aktif secara default (`IMAGE_AUTO_OPTIMIZE=true`). Secara otomatis menerapkan auto-orient, menghapus metadata EXIF/GPS, menolak payload *pixel-bomb* di atas `16 MP`, me-resize logo (maks `512px`, WebP kualitas `85`) serta foto menu (maks `800px`, WebP kualitas `82`), dan fallback ke file asli tervalidasi bila hasil WebP melebihi batas ukuran. Set `IMAGE_AUTO_OPTIMIZE=false` (atau `0`) untuk menonaktifkan re-encoding WebP.
+2. **CLI Verifikasi Koneksi (`npm run check:storage`):** Script diagnostik untuk menguji siklus `Put -> Get -> Delete` ke storage aktif saat instalasi atau sebelum go-live:
+   ```bash
+   npm run check:storage
+   ```
+3. **Orphan Cleanup Job (`npm run cleanup:storage`):** Membandingkan daftar object di storage (`listStorageObjects`) terhadap `tenants.logo_url` dan `items.image_url` di MySQL agar object yatim tidak menumpuk. Aman dijalankan dalam mode *dry-run* secara default, dan memakai masa tenggang (*grace period*) minimal `60` menit sebelum penghapusan:
+   ```bash
+   # Simulasi (dry-run, tidak menghapus file)
+   npm run cleanup:storage
+
+   # Hapus object yatim yang berumur > 60 menit
+   npm run cleanup:storage -- --apply --min-age-minutes=60
+   ```
