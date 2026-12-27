@@ -15,7 +15,7 @@
 
 ## 2. Milestone yang Sudah Selesai
 
-### Milestone 1 (M1): Setup Proyek, Skema Multi-Tenant, Autentikasi & RBAC — SELESAI
+### Milestone 1 (M1): Setup Proyek, Skema Multi-Tenant, Autentikasi & RBAC - SELESAI
 - **Database & Migrasi:**
   - `src/db/schema.mysql.ts` (19 tabel multi-tenant: `tenants`, `outlets`, `users`, `user_outlets`, `user_sessions`, `login_attempts`, `units`, `categories`, `items`, `price_history`, `payment_methods`, `shifts`, `sales`, `sale_items`, `payments`, `stock_levels`, `stock_ledger`, `audit_logs`, `analytics_events`).
   - Migrasi `drizzle/0000_slimy_piledriver.sql` dan `drizzle/0001_tiresome_blink.sql` diterapkan ke MySQL `pos_umkm`.
@@ -28,7 +28,7 @@
   - Route handlers: `/api/auth/{register,login,logout,me}`, `/api/users`, `/api/users/[id]`, `/api/tenant/settings`.
   - Halaman: `/login`, `/register`, `/dashboard`, `/dashboard/users`, `/dashboard/settings`.
 
-### Milestone 2 (M2): `shadcn/ui`, Katalog, Satuan, Kategori, Riwayat Harga & Impor CSV — SELESAI
+### Milestone 2 (M2): `shadcn/ui`, Katalog, Satuan, Kategori, Riwayat Harga & Impor CSV - SELESAI
 - **UI System (`shadcn/ui`):**
   - `components.json` (`radix-nova`), `src/lib/utils.ts`, 16 komponen di `src/components/ui/*` (tema *light-first*, WCAG 2.1 AA, target sentuh minimal `44 × 44 px`), dan `<Toaster />` di `src/app/layout.tsx`.
 - **Backend Katalog & CSV:**
@@ -253,7 +253,7 @@ Detail ukuran, anatomi per bagian, urutan fokus, spesifikasi struk, dan matriks 
 
 ---
 
-## 6. Milestone 5 (M5): Laporan, Log Audit, Analitik, Onboarding & Hardening — SELESAI (22 Desember 2026)
+## 6. Milestone 5 (M5): Laporan, Log Audit, Analitik, Onboarding & Hardening - SELESAI (22 Desember 2026)
 - **Laporan Bisnis & Dashboard:**
   - `src/repositories/report.repository.ts`: agregasi ringkasan kondisional (`getSalesSummaryAgg`), metode pembayaran (`getSalesByPaymentMethodAgg`), tren harian langsung di SQL (`getDailyTrendAgg` dengan `DATE_FORMAT(TIMESTAMPADD(MINUTE, offsetMinutes, sold_at), '%Y-%m-%d')`, patuh `ONLY_FULL_GROUP_BY`, maks 366 baris), item & kategori snapshot dengan batas `MAX_REPORT_GROUP_ROWS = 500`, serta laporan shift tanpa N+1.
   - `src/services/report.service.ts`: `getBusinessReport` menggunakan `buildDailyTrend` tanpa loop `Intl.DateTimeFormat`, allowlist `ALLOWED_REPORT_TYPES` (`summary`, `items`, `categories`, `shifts`) + `assertValidReportType`, dan `getTodaySalesSummary` ringan (hanya `getSalesSummaryAgg`) untuk `src/app/dashboard/page.tsx`.
@@ -288,3 +288,52 @@ Implementasi penyederhanaan operasional UMKM bertoko tunggal di atas arsitektur 
 - **Fase 3 (Single-Tenant Registration Lock & Anti Mass-Assignment):** Pembaruan `src/services/auth.service.ts` (`isRegistrationOpen()` serta `runSingleTenantRegistrationTransaction()` memakai koneksi pool khusus dengan MySQL `GET_LOCK`/`RELEASE_LOCK` hingga pasca `COMMIT`/`ROLLBACK`, `connection.destroy()` jika release gagal, respons `403 REGISTRATION_CLOSED` / `409 REGISTRATION_BUSY`), serta penguncian allowlist `nextValues` pada `src/services/tenant.service.ts` sehingga `plan` dan `maxOutlets` tidak dapat diubah lewat `PATCH /api/tenant/settings` (status entitlement tetap dikembalikan sebagai field read-only).
 - **Fase 4 (Penyederhanaan UI Mode 1 Toko):** Penyembunyian pemilih, badge, dan kolom outlet saat `outlets.length <= 1` pada `/dashboard`, `onboarding-checklist.tsx`, `/pos` & `pos-shift-dialog.tsx`, `/dashboard/stock`, `/dashboard/transactions`, `/dashboard/reports`, dan `/dashboard/users` (auto-assign `outlets[0].id`). Penambahan kartu read-only **Paket & Cabang** dengan tombol `Tambah Cabang` terkunci di `tenant-settings-form.tsx` (`/dashboard/settings`), serta penyesuaian visibilitas pendaftaran pada `/login`, `login-form.tsx`, dan `/register`.
 - **Fase 5B (Dokumentasi & Diagram Arsitektur):** Pembaruan `docs/ALGORITMA_SISTEM.md` (termasuk cakupan migrasi `0005`, `GET/POST /api/outlets`, `SINGLE_TENANT_MODE` + `GET_LOCK`, anti mass-assignment, dan UI 1 toko), pencatatan progres di `docs/PROGRESS.md`, serta render ulang diagram `docs/diagrams/01-arsitektur-sistem.png` (`3200x3048 px`) dan `docs/diagrams/02-erd-database.png` (`3840x4352 px`).
+
+---
+
+## 8. Perbaikan Hardcode, White-Label, & Hardening Keamanan - 27 Desember 2026
+
+**Status:** Selesai & Terverifikasi.
+
+- **Env Config & Hardening Keamanan:**
+  - `SESSION_COOKIE_SECURE` untuk dukungan LAN HTTP pada skenario deployment Jual Putus.
+  - Perluasan blocklist `INSECURE_PLACEHOLDER_SECRETS` pada `src/lib/auth/session.ts`.
+  - `APP_ORIGIN` dan parsing *rightmost proxy hop* di `resolveExpectedOrigin()` (`src/lib/http/api-response.ts`).
+  - Konfigurasi `DB_POOL_LIMIT` untuk batas pool koneksi MySQL, serta MySQL DB-scoped `GET_LOCK`/`RELEASE_LOCK`.
+- **Integrasi Pengaturan Metode Pembayaran:** Pemasangan `PaymentMethodsManagement` di `/dashboard/settings` (`src/app/dashboard/settings/page.tsx`) dengan *parallel server fetch* (`Promise.all`).
+- **White-Label, Utilitas Bersama & Tema Semantik:**
+  - Sentralisasi brand white-label (`src/lib/constants/brand.ts`) dan batas shared client-safe (`src/lib/constants/limits.ts`).
+  - Penambahan helper `escapeLikePattern` (`src/lib/sql-utils.ts`), deduplikasi `src/lib/datetime.ts`, sinkronisasi pesan error validator, dan penggantian inline hex ke token tema CSS (`--dark-panel-*`, `bg-chart-2`, `accent-primary`).
+- **Pengujian:** Unit tests baru `tests/m6-hardcode-hardening.test.ts` (38 tes).
+
+---
+
+## 9. Object Storage S3-Compatible (Cloudflare R2 / MinIO / S3) & Upload Foto Menu Katalog - 27 Desember 2026
+
+**Status:** Selesai & Terverifikasi.
+
+- **Abstraksi Object Storage & Validasi Gambar:**
+  - Instalasi `@aws-sdk/client-s3` (`^3.1197.0`).
+  - Abstraksi unified `src/lib/storage/object-storage.ts` (`STORAGE_DRIVER=local|s3`, *Hybrid Serving Mode*: Private Bucket via API proxy sebagai default atau CDN publik melalui `S3_PUBLIC_BASE_URL`).
+  - Validasi gambar bersama di `src/lib/storage/image-validation.ts`.
+- **Logo Tenant & Foto Menu Katalog:**
+  - Migrasi Logo Tenant (`src/lib/storage/tenant-logo.ts`, `src/app/api/tenant/logo/route.ts`).
+  - Penyimpanan Foto Menu Katalog (`src/lib/storage/item-image.ts`, `src/app/api/items/[id]/image/route.ts`) dengan proteksi anti-IDOR lintas tenant, RBAC `owner`/`manager`, serta validator `/api/items/<uuid>/image`.
+- **UI Katalog (`CatalogItemDialog`):** Upgrade `src/components/dashboard/catalog-item-dialog.tsx` dengan tombol Unggah/Ganti/Hapus Foto (PNG/JPEG/WebP maks 2 MB, preview `4:3`, dukungan mode Tambah Baru & Edit, plus fallback URL manual).
+- **Dokumentasi & Template Env:** Pembaruan `.env.example`, `docs/PANDUAN_JUAL_PUTUS.md` (Bagian 6: Object Storage), dan penambahan `docs/CLOUDFLARE_R2_BEST_PRACTICE.md`.
+- **Pengujian:** Unit & integration tests baru `tests/m6-object-storage.test.ts` (14 tes).
+
+---
+
+## 10. Baseline Verifikasi Terbaru (27 Desember 2026)
+- `npm run lint`: **PASS** (0 error, 0 warning).
+- `npx tsc --noEmit`: **PASS** (exit 0).
+- `npm test` (MySQL `8.4.3`): **PASS** (13/13 file tes, 173/173 tes lulus).
+- `npm run build`: **PASS** (exit 0, 24/24 static pages + seluruh route termasuk `/api/outlets` dan `/api/items/[id]/image`).
+
+---
+
+## 11. Rencana Langkah Lanjutan (Next Steps)
+- [ ] Commit perubahan terbaru (Object Storage + dokumentasi Cloudflare R2 best practice + `docs/PROGRESS.md`).
+- [ ] Opsional: aktivasi Cloudflare R2 nyata di `.env` mengikuti `docs/CLOUDFLARE_R2_BEST_PRACTICE.md`.
+- [ ] Opsional: peningkatan lanjutan seperti script diagnostik `npm run check:storage`, auto-kompresi WebP (`sharp`), atau eksekusi item audit UI `audit-004` bila dibutuhkan.

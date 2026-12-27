@@ -1,7 +1,22 @@
 "use client";
 
-import { AlertCircle, ImageOff, Loader2, Save, X } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import {
+  AlertCircle,
+  Image as ImageIcon,
+  ImageOff,
+  Loader2,
+  Save,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from "react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -24,6 +39,10 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import type { ItemType } from "@/db/schema.mysql";
+import {
+  MAX_ITEM_IMAGE_BYTES,
+  MAX_ITEM_IMAGE_MB,
+} from "@/lib/constants/limits";
 import {
   createItemSchema,
   isSafeItemImageUrl,
@@ -51,9 +70,74 @@ interface CatalogItemDialogProps {
 }
 
 const NO_CATEGORY_VALUE = "none";
+const ALLOWED_ITEM_IMAGE_MIME_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+]);
+const ALLOWED_ITEM_IMAGE_EXTENSION_PATTERN = /\.(png|jpe?g|webp)$/i;
 const IMAGE_URL_TOO_LONG_MESSAGE = `URL foto item maksimal ${MAX_ITEM_IMAGE_URL_LENGTH} karakter`;
 const IMAGE_URL_INVALID_MESSAGE =
-  "URL foto harus berupa path /images/menu/<nama>.(jpg|jpeg|png|webp) atau tautan https:// yang valid";
+  "URL foto harus berupa /images/menu/..., tautan https://..., atau foto hasil unggahan yang valid";
+
+type UploadItemImageResult =
+  | { ok: true; imageUrl: string }
+  | { ok: false; error: string };
+
+function validateItemImageFile(file: File): string | null {
+  const normalizedType = file.type.trim().toLowerCase();
+  if (normalizedType.length > 0) {
+    if (!ALLOWED_ITEM_IMAGE_MIME_TYPES.has(normalizedType)) {
+      return "Format foto menu harus berupa PNG, JPEG, atau WebP.";
+    }
+  } else if (!ALLOWED_ITEM_IMAGE_EXTENSION_PATTERN.test(file.name)) {
+    return "Format foto menu harus berupa PNG, JPEG, atau WebP.";
+  }
+
+  if (file.size === 0) {
+    return "File foto menu tidak boleh kosong.";
+  }
+
+  if (file.size > MAX_ITEM_IMAGE_BYTES) {
+    return `Ukuran file foto menu maksimal ${MAX_ITEM_IMAGE_MB} MB.`;
+  }
+
+  return null;
+}
+
+async function uploadItemImageFile(
+  itemId: string,
+  file: File,
+): Promise<UploadItemImageResult> {
+  try {
+    const formData = new FormData();
+    formData.append("file", file);
+
+    const response = await fetch(`/api/items/${itemId}/image`, {
+      method: "POST",
+      body: formData,
+    });
+
+    const payload = (await response.json().catch(() => ({}))) as {
+      imageUrl?: string | null;
+      error?: string;
+    };
+
+    if (!response.ok || !payload.imageUrl) {
+      return {
+        ok: false,
+        error: payload.error ?? "Gagal mengunggah foto menu.",
+      };
+    }
+
+    return { ok: true, imageUrl: payload.imageUrl };
+  } catch {
+    return {
+      ok: false,
+      error: "Tidak dapat terhubung ke server.",
+    };
+  }
+}
 
 function getImageUrlValidationError(trimmedValue: string): string | null {
   if (trimmedValue.length === 0) {
@@ -131,7 +215,15 @@ function CatalogItemFormBody({
   const [sku, setSku] = useState(initialSnapshot.sku);
   const [barcode, setBarcode] = useState(initialSnapshot.barcode);
   const [imageUrl, setImageUrl] = useState(initialSnapshot.imageUrl);
+  const [savedImageUrl, setSavedImageUrl] = useState(initialSnapshot.imageUrl);
+  const [pendingImageFile, setPendingImageFile] = useState<File | null>(null);
+  const [pendingPreviewUrl, setPendingPreviewUrl] = useState<string | null>(
+    null,
+  );
   const [brokenImageUrl, setBrokenImageUrl] = useState<string | null>(null);
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const [isDeletingImage, setIsDeletingImage] = useState(false);
+  const [imageUploadError, setImageUploadError] = useState<string | null>(null);
   const [categoryId, setCategoryId] = useState<string>(
     initialSnapshot.categoryId,
   );
@@ -147,18 +239,30 @@ function CatalogItemFormBody({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
+  const imageFileInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingPreviewUrlRef = useRef<string | null>(null);
 
   const isDirty =
     type !== initialSnapshot.type ||
     name !== initialSnapshot.name ||
     sku !== initialSnapshot.sku ||
     barcode !== initialSnapshot.barcode ||
-    imageUrl !== initialSnapshot.imageUrl ||
+    imageUrl !== savedImageUrl ||
+    pendingImageFile !== null ||
     categoryId !== initialSnapshot.categoryId ||
     unitId !== initialSnapshot.unitId ||
     priceInput !== initialSnapshot.priceInput ||
     trackStock !== initialSnapshot.trackStock ||
     isFavorite !== initialSnapshot.isFavorite;
+
+  useEffect(() => {
+    return () => {
+      if (pendingPreviewUrlRef.current) {
+        URL.revokeObjectURL(pendingPreviewUrlRef.current);
+        pendingPreviewUrlRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!isDirty) {
@@ -181,7 +285,31 @@ function CatalogItemFormBody({
   const isImageUrlSafe = isSafeItemImageUrl(trimmedImageUrl);
   const imageUrlClientError = getImageUrlValidationError(trimmedImageUrl);
   const imageUrlError = fieldErrors.imageUrl?.[0] ?? imageUrlClientError;
-  const isPreviewBroken = isImageUrlSafe && brokenImageUrl === trimmedImageUrl;
+  const activePreviewUrl =
+    pendingPreviewUrl ?? (isImageUrlSafe ? trimmedImageUrl : null);
+  const isPendingPreview = pendingPreviewUrl !== null;
+  const isPreviewBroken =
+    activePreviewUrl !== null && brokenImageUrl === activePreviewUrl;
+  const hasSavedImage = isEdit && savedImageUrl.length > 0;
+  const hasAnyPhoto = isPendingPreview || imageUrl.length > 0 || hasSavedImage;
+  const isImageBusy = isUploadingImage || isDeletingImage;
+  const isFormBusy = isSubmitting || isImageBusy;
+
+  function replacePendingImage(file: File | null) {
+    if (pendingPreviewUrlRef.current) {
+      URL.revokeObjectURL(pendingPreviewUrlRef.current);
+      pendingPreviewUrlRef.current = null;
+    }
+    if (file) {
+      const nextPreviewUrl = URL.createObjectURL(file);
+      pendingPreviewUrlRef.current = nextPreviewUrl;
+      setPendingImageFile(file);
+      setPendingPreviewUrl(nextPreviewUrl);
+      return;
+    }
+    setPendingImageFile(null);
+    setPendingPreviewUrl(null);
+  }
 
   function clearImageUrlFieldError() {
     setFieldErrors((previous) => {
@@ -195,17 +323,114 @@ function CatalogItemFormBody({
   }
 
   function handleImageUrlChange(nextValue: string) {
+    if (pendingImageFile !== null || pendingPreviewUrl !== null) {
+      replacePendingImage(null);
+    }
     setImageUrl(nextValue);
+    if (imageUploadError !== null) {
+      setImageUploadError(null);
+    }
     if (brokenImageUrl !== null) {
       setBrokenImageUrl(null);
     }
     clearImageUrlFieldError();
   }
 
-  function handleClearImageUrl() {
+  async function handleImageFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const selectedFile = event.target.files?.[0];
+    if (!selectedFile) {
+      return;
+    }
+
+    setImageUploadError(null);
+    clearImageUrlFieldError();
+
+    const fileError = validateItemImageFile(selectedFile);
+    if (fileError) {
+      setImageUploadError(fileError);
+      event.target.value = "";
+      return;
+    }
+
+    if (editingItem && editingItem.id) {
+      setIsUploadingImage(true);
+      try {
+        const result = await uploadItemImageFile(editingItem.id, selectedFile);
+        if (!result.ok) {
+          setImageUploadError(result.error);
+          toast.error(result.error);
+          return;
+        }
+
+        setImageUrl(result.imageUrl);
+        setSavedImageUrl(result.imageUrl);
+        setBrokenImageUrl(null);
+        toast.success("Foto menu berhasil diunggah.");
+        onSaved({ ...editingItem, imageUrl: result.imageUrl }, true);
+      } finally {
+        setIsUploadingImage(false);
+        event.target.value = "";
+      }
+      return;
+    }
+
+    // Hold the selected file locally in create mode until the item receives an ID.
+    replacePendingImage(selectedFile);
     setImageUrl("");
     setBrokenImageUrl(null);
+    event.target.value = "";
+  }
+
+  async function handleRemoveImage() {
+    if (isFormBusy) {
+      return;
+    }
+
+    setImageUploadError(null);
     clearImageUrlFieldError();
+
+    if (editingItem && editingItem.id && savedImageUrl.length > 0) {
+      setIsDeletingImage(true);
+      try {
+        const response = await fetch(`/api/items/${editingItem.id}/image`, {
+          method: "DELETE",
+        });
+
+        const payload = (await response.json().catch(() => ({}))) as {
+          error?: string;
+        };
+
+        if (!response.ok) {
+          const message = payload.error ?? "Gagal menghapus foto menu.";
+          setImageUploadError(message);
+          toast.error(message);
+          return;
+        }
+
+        setImageUrl("");
+        setSavedImageUrl("");
+        setBrokenImageUrl(null);
+        if (imageFileInputRef.current) {
+          imageFileInputRef.current.value = "";
+        }
+        toast.success("Foto menu berhasil dihapus.");
+        onSaved({ ...editingItem, imageUrl: null }, true);
+      } catch {
+        const message = "Tidak dapat terhubung ke server.";
+        setImageUploadError(message);
+        toast.error(message);
+      } finally {
+        setIsDeletingImage(false);
+      }
+      return;
+    }
+
+    replacePendingImage(null);
+    setImageUrl("");
+    setBrokenImageUrl(null);
+    if (imageFileInputRef.current) {
+      imageFileInputRef.current.value = "";
+    }
   }
 
   function handleTypeChange(nextType: ItemType) {
@@ -306,6 +531,34 @@ function CatalogItemFormBody({
         return;
       }
 
+      if (!isEdit && pendingImageFile) {
+        setIsUploadingImage(true);
+        const uploadResult = await uploadItemImageFile(
+          payload.item.id,
+          pendingImageFile,
+        );
+        setIsUploadingImage(false);
+        replacePendingImage(null);
+
+        if (uploadResult.ok) {
+          const itemWithImage: SerializedItemSummary = {
+            ...payload.item,
+            imageUrl: uploadResult.imageUrl,
+          };
+          toast.success(`Item "${itemWithImage.name}" berhasil ditambahkan.`);
+          onSaved(itemWithImage, false);
+          onClose();
+          return;
+        }
+
+        toast.warning(
+          `Item "${payload.item.name}" berhasil disimpan, tetapi foto gagal diunggah (${uploadResult.error}). Anda dapat mengunggah ulang lewat Edit item.`,
+        );
+        onSaved(payload.item, false);
+        onClose();
+        return;
+      }
+
       toast.success(
         isEdit
           ? `Item "${payload.item.name}" berhasil diperbarui.`
@@ -316,6 +569,7 @@ function CatalogItemFormBody({
     } catch {
       setFormError("Tidak dapat terhubung ke server.");
     } finally {
+      setIsUploadingImage(false);
       setIsSubmitting(false);
     }
   }
@@ -485,91 +739,183 @@ function CatalogItemFormBody({
         </div>
       </div>
 
-      <div className="space-y-1.5">
-        <Label htmlFor="catalog-item-image-url">URL Foto Menu (opsional)</Label>
-        <Input
-          id="catalog-item-image-url"
-          type="text"
-          inputMode="url"
-          maxLength={MAX_ITEM_IMAGE_URL_LENGTH}
-          value={imageUrl}
-          onChange={(event) => handleImageUrlChange(event.target.value)}
-          placeholder="/images/menu/nasi-goreng.jpg atau https://..."
-          aria-invalid={Boolean(imageUrlError)}
-          aria-describedby={
-            imageUrlError
-              ? "catalog-item-image-url-help catalog-item-image-url-error"
-              : "catalog-item-image-url-help"
-          }
-        />
-        <p
-          id="catalog-item-image-url-help"
-          className="text-xs text-muted-foreground"
-        >
-          Kosongkan jika tidak memakai foto. Mendukung /images/menu/... atau URL
-          https:// (maks. {MAX_ITEM_IMAGE_URL_LENGTH} karakter).
-        </p>
-        {imageUrlError ? (
+      <div className="space-y-3 rounded-xl border border-border bg-muted/30 p-3.5">
+        <div className="space-y-0.5">
+          <p className="text-sm font-medium text-foreground">
+            Foto Menu (Opsional)
+          </p>
+          <p className="text-xs text-muted-foreground">
+            Tampil di kartu produk layar kasir (PNG, JPEG, atau WebP, maks.{" "}
+            {MAX_ITEM_IMAGE_MB} MB).
+          </p>
+        </div>
+
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
+          {activePreviewUrl ? (
+            <div className="flex aspect-[4/3] w-28 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-card">
+              {isPreviewBroken ? (
+                <div className="flex flex-col items-center justify-center gap-1 px-2 text-center text-muted-foreground">
+                  <ImageOff className="h-4 w-4" aria-hidden="true" />
+                  <span className="text-[11px] leading-tight font-medium">
+                    Gambar gagal dimuat
+                  </span>
+                </div>
+              ) : (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={activePreviewUrl}
+                  alt={
+                    name.trim()
+                      ? `Pratinjau foto ${name.trim()}`
+                      : "Pratinjau foto menu"
+                  }
+                  className="h-full w-full object-cover"
+                  loading={isPendingPreview ? undefined : "lazy"}
+                  onError={() => setBrokenImageUrl(activePreviewUrl)}
+                />
+              )}
+            </div>
+          ) : (
+            <div className="flex aspect-[4/3] w-28 shrink-0 items-center justify-center rounded-lg border border-dashed border-border bg-card px-2 text-center text-muted-foreground">
+              <div className="flex flex-col items-center justify-center gap-1">
+                <ImageIcon className="h-4 w-4" aria-hidden="true" />
+                <span className="text-[11px] leading-tight font-medium">
+                  Belum ada foto
+                </span>
+              </div>
+            </div>
+          )}
+
+          <div className="flex min-w-0 flex-1 flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={imageFileInputRef}
+                id="catalog-item-image-file"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={(event) => void handleImageFileChange(event)}
+                disabled={isFormBusy}
+                aria-label="Pilih file foto menu"
+                className="sr-only"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isFormBusy}
+                onClick={() => imageFileInputRef.current?.click()}
+                className="min-h-11 shrink-0"
+              >
+                {isUploadingImage ? (
+                  <>
+                    <Loader2
+                      className="h-4 w-4 animate-spin"
+                      aria-hidden="true"
+                    />
+                    <span>Mengunggah...</span>
+                  </>
+                ) : (
+                  <>
+                    <Upload className="h-4 w-4" aria-hidden="true" />
+                    <span>
+                      {activePreviewUrl || hasSavedImage
+                        ? "Ganti Foto"
+                        : "Unggah Foto"}
+                    </span>
+                  </>
+                )}
+              </Button>
+
+              {hasAnyPhoto ? (
+                <Button
+                  type="button"
+                  variant={hasSavedImage ? "destructive" : "outline"}
+                  onClick={() => void handleRemoveImage()}
+                  disabled={isFormBusy}
+                  className="min-h-11 shrink-0"
+                >
+                  {isDeletingImage ? (
+                    <>
+                      <Loader2
+                        className="h-4 w-4 animate-spin"
+                        aria-hidden="true"
+                      />
+                      <span>Menghapus...</span>
+                    </>
+                  ) : hasSavedImage ? (
+                    <>
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      <span>Hapus foto</span>
+                    </>
+                  ) : (
+                    <>
+                      <X className="h-4 w-4" aria-hidden="true" />
+                      <span>Hapus foto</span>
+                    </>
+                  )}
+                </Button>
+              ) : null}
+            </div>
+
+            {activePreviewUrl ? (
+              <p className="min-w-0 break-words text-xs text-muted-foreground">
+                {isPreviewBroken
+                  ? "Periksa kembali file, path, atau URL foto."
+                  : isPendingPreview
+                    ? `Pratinjau 4:3 siap diunggah saat disimpan${pendingImageFile ? `: ${pendingImageFile.name}` : "."}`
+                    : "Pratinjau foto menu (4:3) untuk layar kasir."}
+              </p>
+            ) : null}
+          </div>
+        </div>
+
+        {imageUploadError ? (
           <p
-            id="catalog-item-image-url-error"
+            id="catalog-item-image-upload-error"
             role="alert"
             className="text-xs font-medium text-destructive"
           >
-            {imageUrlError}
+            {imageUploadError}
           </p>
         ) : null}
-        {imageUrl.length > 0 ? (
-          <div className="flex min-w-0 flex-wrap items-center gap-3 pt-1">
-            {isImageUrlSafe ? (
-              <>
-                <div className="flex aspect-[4/3] w-28 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-muted">
-                  {isPreviewBroken ? (
-                    <div className="flex flex-col items-center justify-center gap-1 px-2 text-center text-muted-foreground">
-                      <ImageOff className="h-4 w-4" aria-hidden="true" />
-                      <span className="text-[11px] leading-tight font-medium">
-                        Gambar gagal dimuat
-                      </span>
-                    </div>
-                  ) : (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={trimmedImageUrl}
-                      alt={
-                        name.trim()
-                          ? `Pratinjau foto ${name.trim()}`
-                          : "Pratinjau foto menu"
-                      }
-                      className="h-full w-full object-cover"
-                      loading="lazy"
-                      onError={() => setBrokenImageUrl(trimmedImageUrl)}
-                    />
-                  )}
-                </div>
-                <div className="min-w-0 flex-1 space-y-1">
-                  <p className="text-xs font-medium text-foreground">
-                    Pratinjau foto menu (4:3)
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {isPreviewBroken
-                      ? "Periksa kembali path atau URL foto."
-                      : "Tampil di kartu produk layar kasir."}
-                  </p>
-                </div>
-              </>
-            ) : null}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={handleClearImageUrl}
-              disabled={isSubmitting}
-              className="min-h-11 shrink-0 text-xs"
+
+        <div className="space-y-1.5">
+          <Label htmlFor="catalog-item-image-url">
+            URL Foto Menu (Opsional)
+          </Label>
+          <Input
+            id="catalog-item-image-url"
+            type="text"
+            inputMode="url"
+            maxLength={MAX_ITEM_IMAGE_URL_LENGTH}
+            value={imageUrl}
+            disabled={isFormBusy}
+            onChange={(event) => handleImageUrlChange(event.target.value)}
+            placeholder="/images/menu/nasi-goreng.jpg atau https://..."
+            aria-invalid={Boolean(imageUrlError)}
+            aria-describedby={
+              imageUrlError
+                ? "catalog-item-image-url-help catalog-item-image-url-error"
+                : "catalog-item-image-url-help"
+            }
+          />
+          <p
+            id="catalog-item-image-url-help"
+            className="text-xs text-muted-foreground"
+          >
+            Opsional. Terisi otomatis saat foto diunggah. Mendukung
+            /images/menu/... atau URL https:// (maks.{" "}
+            {MAX_ITEM_IMAGE_URL_LENGTH} karakter).
+          </p>
+          {imageUrlError ? (
+            <p
+              id="catalog-item-image-url-error"
+              role="alert"
+              className="text-xs font-medium text-destructive"
             >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Hapus foto</span>
-            </Button>
-          </div>
-        ) : null}
+              {imageUrlError}
+            </p>
+          ) : null}
+        </div>
       </div>
 
       <div className="space-y-3 pt-1">
@@ -616,18 +962,20 @@ function CatalogItemFormBody({
           type="button"
           variant="outline"
           onClick={onClose}
-          disabled={isSubmitting}
+          disabled={isFormBusy}
+          className="min-h-11"
         >
           Batal
         </Button>
         <Button
           type="submit"
-          disabled={isSubmitting || units.length === 0}
+          disabled={isFormBusy || units.length === 0}
+          className="min-h-11"
         >
           {isSubmitting ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" />
-              <span>Menyimpan...</span>
+              <span>{isUploadingImage ? "Mengunggah foto..." : "Menyimpan..."}</span>
             </>
           ) : (
             <>

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ITEM_TYPES } from "@/db/schema.mysql";
+import { INTERNAL_ITEM_IMAGE_URL_PATTERN } from "@/lib/constants/limits";
 
 export const MAX_ITEM_PRICE = 1_000_000_000;
 export const MAX_CATEGORY_SORT_ORDER = 1_000_000;
@@ -11,8 +12,9 @@ const RELATIVE_ITEM_IMAGE_PATH_PATTERN =
 const WHITESPACE_PATTERN = /\s/;
 
 /**
- * Validates that an optional menu item photo URL is either a safe local menu
- * asset path or an HTTPS URL within the DB column limit.
+ * Validates that an optional menu item photo URL is a safe local menu asset
+ * path, an internal item image endpoint path, or an HTTPS URL within the DB
+ * column limit.
  */
 export function isSafeItemImageUrl(
   value: string | null | undefined,
@@ -28,7 +30,10 @@ export function isSafeItemImageUrl(
   ) {
     return false;
   }
-  if (RELATIVE_ITEM_IMAGE_PATH_PATTERN.test(trimmed)) {
+  if (
+    RELATIVE_ITEM_IMAGE_PATH_PATTERN.test(trimmed) ||
+    INTERNAL_ITEM_IMAGE_URL_PATTERN.test(trimmed)
+  ) {
     return true;
   }
   try {
@@ -59,7 +64,7 @@ const optionalNullableImageUrl = z
   .transform((value) => (value === "" ? null : value))
   .refine((value) => value === null || isSafeItemImageUrl(value), {
     error:
-      "URL foto harus berupa path /images/menu/<nama>.(jpg|jpeg|png|webp) atau tautan https:// yang valid",
+      "URL foto harus berupa path /images/menu/<nama>.(jpg|jpeg|png|webp), path foto item internal, atau tautan https:// yang valid",
   })
   .optional();
 

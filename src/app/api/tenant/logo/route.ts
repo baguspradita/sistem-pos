@@ -18,6 +18,7 @@ import { toTenantContext } from "@/services/tenant-context";
 
 // Extra allowance for multipart form boundaries/headers around the 512 KB file.
 const MAX_MULTIPART_REQUEST_BYTES = MAX_TENANT_LOGO_BYTES + 64 * 1024;
+const MAX_LOGO_URL_LENGTH = 512;
 
 export async function GET() {
   try {
@@ -30,7 +31,8 @@ export async function GET() {
     return new NextResponse(new Uint8Array(logo.buffer), {
       status: 200,
       headers: {
-        "Content-Type": logo.contentType,
+        "Content-Type": logo.mimeType,
+        "Content-Length": String(logo.buffer.length),
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "sandbox",
         "Cache-Control": "private, max-age=3600",
@@ -88,9 +90,23 @@ export async function POST(request: NextRequest) {
     }
 
     const buffer = Buffer.from(await file.arrayBuffer());
-    await saveTenantLogo(session.tenantId, buffer);
+    const saved = await saveTenantLogo(session.tenantId, buffer);
 
-    const logoUrl = `/api/tenant/logo?v=${Date.now()}`;
+    const version = Date.now();
+    let logoUrl: string;
+    if (saved.publicUrl !== null) {
+      const versioned = `${saved.publicUrl}?v=${version}`;
+      if (versioned.length > MAX_LOGO_URL_LENGTH) {
+        await deleteTenantLogo(session.tenantId).catch(() => undefined);
+        throw new ValidationError(
+          `URL publik logo melebihi batas maksimal ${MAX_LOGO_URL_LENGTH} karakter.`,
+        );
+      }
+      logoUrl = versioned;
+    } else {
+      logoUrl = `/api/tenant/logo?v=${version}`;
+    }
+
     await updateTenantSettings(
       toTenantContext(session),
       updateTenantSettingsSchema.parse({ logoUrl }),

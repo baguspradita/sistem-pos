@@ -238,10 +238,10 @@ function normalizeOptionalImageUrl(
   }
   if (!isSafeItemImageUrl(trimmed)) {
     throw new ValidationError(
-      "URL foto harus berupa path /images/menu/<nama>.(jpg|jpeg|png|webp) atau tautan https:// yang valid.",
+      "URL foto harus berupa path /images/menu/<nama>.(jpg|jpeg|png|webp), path foto item internal, atau tautan https:// yang valid.",
       {
         imageUrl: [
-          "URL foto harus berupa path /images/menu/<nama>.(jpg|jpeg|png|webp) atau tautan https:// yang valid.",
+          "URL foto harus berupa path /images/menu/<nama>.(jpg|jpeg|png|webp), path foto item internal, atau tautan https:// yang valid.",
         ],
       },
     );
@@ -1228,6 +1228,86 @@ export async function updateItem(
   }
 
   return getItemSummaryOrThrow(ctx, itemId);
+}
+
+export async function assertItemExistsForTenant(
+  ctx: TenantContext,
+  itemId: string,
+  options: { requireActive?: boolean } = {},
+): Promise<{ id: string; isActive: boolean; imageUrl: string | null }> {
+  assertCanViewCatalog(ctx);
+
+  const conditions: Array<SQL<unknown> | undefined> = [
+    eq(items.id, itemId),
+    eq(items.tenantId, ctx.tenantId),
+  ];
+  if (options.requireActive) {
+    conditions.push(eq(items.isActive, true));
+  }
+
+  const rows = await db
+    .select({
+      id: items.id,
+      isActive: items.isActive,
+      imageUrl: items.imageUrl,
+    })
+    .from(items)
+    .where(and(...conditions))
+    .limit(1);
+
+  const existing = rows[0];
+  if (!existing) {
+    throw new NotFoundError("Item tidak ditemukan.");
+  }
+  return existing;
+}
+
+export async function updateItemImageUrl(
+  ctx: TenantContext,
+  itemId: string,
+  imageUrl: string | null,
+): Promise<{ id: string; imageUrl: string | null }> {
+  assertCanManageCatalog(ctx);
+  const nextImageUrl = normalizeOptionalImageUrl(imageUrl);
+
+  await db.transaction(async (tx) => {
+    const existingRows = await tx
+      .select({
+        id: items.id,
+        tenantId: items.tenantId,
+        isActive: items.isActive,
+        imageUrl: items.imageUrl,
+      })
+      .from(items)
+      .where(and(eq(items.id, itemId), eq(items.tenantId, ctx.tenantId)))
+      .for("update")
+      .limit(1);
+
+    const existing = existingRows[0];
+    if (!existing || !existing.isActive) {
+      throw new NotFoundError("Item tidak ditemukan.");
+    }
+    assertSameTenant(existing.tenantId, ctx);
+
+    await tx
+      .update(items)
+      .set({ imageUrl: nextImageUrl })
+      .where(and(eq(items.id, existing.id), eq(items.tenantId, ctx.tenantId)));
+
+    const actorName = await resolveActorName(tx, ctx);
+    await recordAuditLog(tx, {
+      tenantId: ctx.tenantId,
+      actorId: ctx.userId,
+      actorNameSnapshot: actorName,
+      action: "item_updated",
+      entityType: "item",
+      entityId: existing.id,
+      beforeValue: { imageUrl: existing.imageUrl },
+      afterValue: { imageUrl: nextImageUrl },
+    });
+  });
+
+  return { id: itemId, imageUrl: nextImageUrl };
 }
 
 function parseCsvBooleanCell(

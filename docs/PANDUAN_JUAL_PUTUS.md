@@ -227,3 +227,63 @@ Setelah restart:
 - Halaman `/register` dan tautan daftar di `/login` kembali terbuka untuk pendaftaran tenant baru.
 - Seluruh isolasi `tenant_id`, kontrol akses peran (**Pemilik**, **Manajer**, **Kasir**), serta aturan kuota paket `plan` dan `max_outlets` **tetap utuh dan tidak pernah dihapus**.
 - Data toko klien yang sudah ada tetap terisolasi penuh di dalam `tenant_id` miliknya sendiri.
+
+---
+
+## 6. Penyimpanan Gambar di Object Storage (MinIO / Cloudflare R2 / S3)
+
+Secara opsional, aplikasi mendukung penyimpanan objek kompatibel S3 untuk menyimpan:
+
+- **Logo Toko** (format PNG/JPEG/WEBP, maksimal **512 KB**)
+- **Foto Menu Katalog** (format PNG/JPEG/WEBP, maksimal **2 MB**)
+
+### Mode Default Lokal (`STORAGE_DRIVER=local`)
+
+Jika `STORAGE_DRIVER` tidak diisi atau bernilai `local`, aplikasi menyimpan file di disk lokal tanpa memerlukan kredensial S3. Mode ini cocok untuk instalasi cepat **1 PC toko**:
+
+- `STORAGE_LOCAL_DIR`: direktori dasar penyimpanan lokal (default: `./storage`).
+- `TENANT_LOGO_DIR`: override direktori khusus logo struk lokal (default: `./storage/logos`).
+
+### Contoh Konfigurasi `STORAGE_DRIVER=s3`
+
+Gunakan mode ini jika klien memakai VPS terpisah, banyak instance server, atau ingin menyimpan gambar di object storage terkelola. Saat `STORAGE_DRIVER=s3`, variabel `S3_BUCKET`, `S3_ACCESS_KEY_ID`, dan `S3_SECRET_ACCESS_KEY` wajib diisi (`S3_REGION` default `auto`, dan `S3_FORCE_PATH_STYLE` default `true` bila `S3_ENDPOINT` diisi atau `false` bila kosong).
+
+#### A. MinIO Lokal / VPS (Private Bucket via Proxy Aplikasi)
+
+```env
+STORAGE_DRIVER=s3
+S3_BUCKET=pos-umkm
+S3_REGION=us-east-1
+S3_ENDPOINT=http://127.0.0.1:9000
+S3_ACCESS_KEY_ID=MINIO_ACCESS_KEY
+S3_SECRET_ACCESS_KEY=MINIO_SECRET_KEY
+S3_FORCE_PATH_STYLE=true
+S3_KEY_PREFIX=toko-a
+S3_PUBLIC_BASE_URL=
+```
+
+#### B. Cloudflare R2 / AWS S3 (Opsional CDN Langsung)
+
+Contoh untuk **Cloudflare R2**:
+
+```env
+STORAGE_DRIVER=s3
+S3_BUCKET=pos-umkm
+S3_REGION=auto
+S3_ENDPOINT=https://<ACCOUNT_ID>.r2.cloudflarestorage.com
+S3_ACCESS_KEY_ID=R2_ACCESS_KEY_ID
+S3_SECRET_ACCESS_KEY=R2_SECRET_ACCESS_KEY
+S3_FORCE_PATH_STYLE=true
+S3_KEY_PREFIX=prod
+# Opsional: isi dengan URL CDN https:// untuk mode langsung, atau kosongkan agar bucket tetap privat
+S3_PUBLIC_BASE_URL=https://cdn.tokoanda.id
+```
+
+Untuk **AWS S3**, kosongkan `S3_ENDPOINT`, isi `S3_REGION` sesuai region bucket (contoh: `ap-southeast-1`), dan set `S3_FORCE_PATH_STYLE=false`.
+
+### Catatan Keamanan & Mode Hybrid
+
+- **`S3_PUBLIC_BASE_URL` wajib menggunakan `https://`** tanpa query string (`?`), fragment (`#`), maupun username/password di dalam URL.
+- **MinIO LAN HTTP lokal:** jika endpoint MinIO masih memakai `http://` di jaringan lokal, **kosongkan `S3_PUBLIC_BASE_URL`** agar bucket tetap privat dan gambar tetap disajikan secara aman melalui endpoint aplikasi terautentikasi (`/api/tenant/logo` dan `/api/items/[id]/image`).
+- **`S3_KEY_PREFIX`** (opsional) hanya menerima segmen alfanumerik, titik (`.`), garis bawah (`_`), dan tanda hubung (`-`), tanpa `..` atau backslash (`\`).
+- Pastikan kebijakan backup atau versioning bucket aktif di MinIO, Cloudflare R2, atau AWS S3 untuk melindungi logo dan foto menu klien.
