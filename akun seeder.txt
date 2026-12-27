@@ -1,0 +1,10 @@
+(kata sandi semua: Demo1234!): pemilik@demo.id (owner), manajer@demo.id (manager), kasir@demo.id (cashier).
+
+    # Isi data demo (aman & idempotent)
+    npm run db:seed
+
+    # Reset total DB + migrasi ulang dari awal
+    npm run db:fresh -- --confirm
+
+    # Reset total DB + migrasi + langsung isi data demo
+    npm run db:fresh -- --confirm --seed

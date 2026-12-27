@@ -1,0 +1,8 @@
+endpoint : s3.us-east-005.backblazeb2.com
+
+keyID:
+0053c770d9054310000000001
+keyName:
+pos-umkm-storage
+applicationKey:
+K005AYQGzfNbgKVNUe5MeVwmpayfLpk

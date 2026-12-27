@@ -11,6 +11,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
+    "db:seed": "tsx scripts/db-seed.ts",
+    "db:fresh": "tsx scripts/db-fresh.ts",
     "check:storage": "tsx scripts/check-storage.ts",
     "cleanup:storage": "tsx scripts/cleanup-storage.ts"
   },
