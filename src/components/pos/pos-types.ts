@@ -8,6 +8,10 @@ import type {
 } from "@/db/schema.mysql";
 import { TIMEZONE_SHORT_LABELS } from "@/lib/constants/business";
 import {
+  INTERNAL_LOGO_URL_PATTERN,
+  LOW_STOCK_THRESHOLD_MILLIS,
+} from "@/lib/constants/limits";
+import {
   MAX_MONEY_AMOUNT,
   QUANTITY_SCALE,
   quantityToMillis,
@@ -15,10 +19,9 @@ import {
 } from "@/lib/money";
 import { MAX_SALE_LINES } from "@/lib/validators/sale";
 
-export const LOW_STOCK_THRESHOLD_MILLIS = 5 * QUANTITY_SCALE;
+export { LOW_STOCK_THRESHOLD_MILLIS };
 export const POS_CART_STORAGE_PREFIX = "pos_cart_v1:";
 export const POS_VIEW_MODE_STORAGE_PREFIX = "pos_view_mode_v1:";
-const INTERNAL_LOGO_URL_PATTERN = /^\/api\/tenant\/logo(\?v=\d+)?$/;
 
 export type PosViewMode = "compact" | "photo";
 

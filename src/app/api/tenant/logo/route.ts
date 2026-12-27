@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { NotFoundError, ValidationError } from "@/lib/auth/errors";
 import { requireAuth, requireRole } from "@/lib/auth/rbac";
+import { MAX_TENANT_LOGO_KB } from "@/lib/constants/limits";
 import {
   assertSameOriginRequest,
   handleApiError,
@@ -60,7 +61,9 @@ export async function POST(request: NextRequest) {
         Number.isSafeInteger(contentLength) &&
         contentLength > MAX_MULTIPART_REQUEST_BYTES
       ) {
-        throw new ValidationError("Ukuran file logo maksimal 512 KB.");
+        throw new ValidationError(
+          `Ukuran file logo maksimal ${MAX_TENANT_LOGO_KB} KB.`,
+        );
       }
     }
 
@@ -79,7 +82,9 @@ export async function POST(request: NextRequest) {
       throw new ValidationError("File logo tidak boleh kosong.");
     }
     if (file.size > MAX_TENANT_LOGO_BYTES) {
-      throw new ValidationError("Ukuran file logo maksimal 512 KB.");
+      throw new ValidationError(
+        `Ukuran file logo maksimal ${MAX_TENANT_LOGO_KB} KB.`,
+      );
     }
 
     const buffer = Buffer.from(await file.arrayBuffer());

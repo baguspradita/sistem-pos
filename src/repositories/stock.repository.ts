@@ -8,6 +8,7 @@ import {
   users,
 } from "@/db/schema.mysql";
 import type { StockLedgerType, StockReferenceType } from "@/db/schema.mysql";
+import { escapeLikePattern } from "@/lib/sql-utils";
 import type { DbExecutor } from "./types";
 
 export interface StockKey {
@@ -196,10 +197,6 @@ export interface StockLedgerDetailRow {
   createdBy: string | null;
   actorName: string | null;
   createdAt: Date;
-}
-
-function escapeLikePattern(raw: string): string {
-  return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
 export async function listStockLevelItemsForOutlet(

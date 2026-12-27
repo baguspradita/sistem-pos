@@ -39,7 +39,7 @@ interface PosShiftDialogProps {
   onOpenChange: (open: boolean) => void;
   mode: "open" | "close";
   outletId: string;
-  outletName: string;
+  outletName?: string | null;
   currentShift: SerializedShift | null;
   onShiftOpened: (shift: SerializedShift) => void;
   onShiftClosed: () => void;
@@ -47,7 +47,7 @@ interface PosShiftDialogProps {
 
 interface OpenShiftBodyProps {
   outletId: string;
-  outletName: string;
+  outletName?: string | null;
   onClose: () => void;
   onShiftOpened: (shift: SerializedShift) => void;
 }
@@ -108,10 +108,12 @@ function OpenShiftBody({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
-      <div className="rounded-xl border border-border bg-muted/40 px-4 py-2.5 text-sm">
-        <span className="text-muted-foreground">Outlet: </span>
-        <span className="font-semibold text-foreground">{outletName}</span>
-      </div>
+      {outletName ? (
+        <div className="rounded-xl border border-border bg-muted/40 px-4 py-2.5 text-sm">
+          <span className="text-muted-foreground">Outlet: </span>
+          <span className="font-semibold text-foreground">{outletName}</span>
+        </div>
+      ) : null}
 
       <div className="space-y-1.5">
         <Label htmlFor="pos-opening-cash">Saldo awal</Label>
@@ -178,7 +180,7 @@ function OpenShiftBody({
 
 interface CloseShiftBodyProps {
   outletId: string;
-  outletName: string;
+  outletName?: string | null;
   initialShift: SerializedShift;
   onClose: () => void;
   onShiftClosed: () => void;
@@ -320,7 +322,7 @@ function CloseShiftBody({
       <form onSubmit={handleRequestClose} className="space-y-4">
         <div className="rounded-xl border border-border bg-muted/40 p-4 text-sm">
           <p className="mb-2 text-xs font-medium text-muted-foreground">
-            Ringkasan kas {outletName}
+            {outletName ? `Ringkasan kas ${outletName}` : "Ringkasan kas toko"}
           </p>
           {isRefreshing ? (
             <div className="space-y-2">
@@ -511,6 +513,8 @@ export function PosShiftDialog({
   onShiftOpened,
   onShiftClosed,
 }: PosShiftDialogProps) {
+  const normalizedOutletName = outletName?.trim() || null;
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -525,6 +529,7 @@ export function PosShiftDialog({
             {mode === "close" ? "Tutup kasir" : "Buka kasir"}
           </DialogTitle>
           <DialogDescription>
+            {normalizedOutletName ? `${normalizedOutletName} · ` : ""}
             {mode === "close"
               ? "Hitung kas fisik di laci sebelum mengakhiri shift."
               : "Catat saldo awal laci kasir sebelum memulai transaksi."}
@@ -535,7 +540,7 @@ export function PosShiftDialog({
           <OpenShiftBody
             key={`open-${outletId}`}
             outletId={outletId}
-            outletName={outletName}
+            outletName={normalizedOutletName}
             onClose={() => onOpenChange(false)}
             onShiftOpened={onShiftOpened}
           />
@@ -545,7 +550,7 @@ export function PosShiftDialog({
           <CloseShiftBody
             key={`close-${currentShift.id}`}
             outletId={outletId}
-            outletName={outletName}
+            outletName={normalizedOutletName}
             initialShift={currentShift}
             onClose={() => onOpenChange(false)}
             onShiftClosed={onShiftClosed}

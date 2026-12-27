@@ -1,15 +1,21 @@
+import { Lock } from "lucide-react";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { RegisterForm } from "@/components/auth/register-form";
 import { BrandLogoMark } from "@/components/ui/brand-logo-mark";
+import { buttonVariants } from "@/components/ui/button";
+import { StateCard } from "@/components/ui/state-card";
 import { getSession } from "@/lib/auth/session";
+import { APP_NAME, APP_TAGLINE } from "@/lib/constants/brand";
+import { isRegistrationOpen } from "@/services/auth.service";
 
 export const dynamic = "force-dynamic";
 
 const SETUP_STEPS = [
   {
     step: "1",
-    title: "Outlet utama otomatis aktif",
-    description: "Outlet pusat siap menerima shift dan transaksi.",
+    title: "Akun toko langsung siap",
+    description: "Toko, kasir, dan pengaturan dasar dibuat otomatis.",
   },
   {
     step: "2",
@@ -29,6 +35,39 @@ export default async function RegisterPage() {
     redirect("/dashboard");
   }
 
+  const registrationOpen = await isRegistrationOpen();
+  if (!registrationOpen) {
+    return (
+      <main className="flex min-h-screen min-w-0 items-center justify-center bg-background px-4 py-8 sm:px-8">
+        <div className="w-full max-w-md space-y-6">
+          <div className="flex items-center justify-center gap-3">
+            <BrandLogoMark
+              size="md"
+              className="border border-primary-border/40"
+            />
+            <span className="text-lg font-bold tracking-tight text-foreground">
+              {APP_NAME}
+            </span>
+          </div>
+          <StateCard
+            tone="warning"
+            icon={<Lock className="size-5" strokeWidth={1.75} />}
+            title="Pendaftaran Usaha Ditutup"
+            description="Sistem ini berjalan pada mode 1 toko dan akun pemilik sudah terdaftar. Hubungi pemilik toko untuk menambahkan akun staf."
+            actions={
+              <Link
+                href="/login"
+                className={buttonVariants({ size: "default" })}
+              >
+                Kembali ke Halaman Masuk
+              </Link>
+            }
+          />
+        </div>
+      </main>
+    );
+  }
+
   return (
     <div className="flex min-h-screen flex-col bg-background lg:grid lg:grid-cols-12">
       <header className="bg-foreground px-5 py-6 text-white lg:hidden">
@@ -38,13 +77,13 @@ export default async function RegisterPage() {
             className="border border-primary-border/40"
           />
           <span className="text-base font-bold tracking-tight text-white">
-            KasirUMKM
+            {APP_NAME}
           </span>
         </div>
         <p className="mt-4 text-xl font-bold tracking-tight text-white">
           Daftar Usaha Baru
         </p>
-        <p className="mt-1 text-sm text-[#CBD5E1]">
+        <p className="mt-1 text-sm text-dark-panel-text">
           Struktur dasar outlet langsung siap dipakai.
         </p>
       </header>
@@ -59,7 +98,7 @@ export default async function RegisterPage() {
             className="border border-primary-border/40"
           />
           <span className="text-lg font-bold tracking-tight text-white">
-            KasirUMKM
+            {APP_NAME}
           </span>
         </div>
 
@@ -67,7 +106,7 @@ export default async function RegisterPage() {
           <p className="text-3xl font-bold leading-tight tracking-tight text-white xl:text-4xl">
             Setup awal usaha dibuat otomatis.
           </p>
-          <p className="mt-3 max-w-md text-sm leading-relaxed text-[#CBD5E1]">
+          <p className="mt-3 max-w-md text-sm leading-relaxed text-dark-panel-text">
             Begitu akun dibuat, struktur dasar outlet langsung siap dipakai
             untuk mulai mencatat penjualan.
           </p>
@@ -82,7 +121,7 @@ export default async function RegisterPage() {
                   <p className="text-sm font-semibold text-white">
                     {item.title}
                   </p>
-                  <p className="mt-0.5 text-xs leading-relaxed text-[#CBD5E1]">
+                  <p className="mt-0.5 text-xs leading-relaxed text-dark-panel-text">
                     {item.description}
                   </p>
                 </div>
@@ -91,8 +130,8 @@ export default async function RegisterPage() {
           </ol>
         </div>
 
-        <p className="text-xs text-[#94A3B8]">
-          KasirUMKM · Sistem POS Multi-Tenant
+        <p className="text-xs text-dark-panel-muted">
+          {APP_NAME} · {APP_TAGLINE}
         </p>
       </aside>
 

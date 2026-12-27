@@ -12,6 +12,7 @@ import {
   type TenantTimezone,
 } from "@/db/schema.mysql";
 import { ForbiddenError, NotFoundError } from "@/lib/auth/errors";
+import type { TenantPlan } from "@/lib/config/app-mode";
 import type { UpdateTenantSettingsInput } from "@/lib/validators/auth";
 import { recordAnalyticsEvent } from "./analytics.service";
 import { recordAuditLog } from "./audit.service";
@@ -23,6 +24,10 @@ export interface TenantSettingsDto {
   businessType: BusinessType;
   timezone: TenantTimezone;
   currency: string;
+  plan: TenantPlan;
+  maxOutlets: number;
+  activeOutletCount: number;
+  isSingleStorePlan: boolean;
   phone: string | null;
   address: string | null;
   logoUrl: string | null;
@@ -54,30 +59,40 @@ export interface OnboardingChecklistStatus {
 export async function getTenantSettings(
   ctx: TenantContext,
 ): Promise<TenantSettingsDto> {
-  const rows = await db
-    .select({
-      id: tenants.id,
-      name: tenants.name,
-      businessType: tenants.businessType,
-      timezone: tenants.timezone,
-      currency: tenants.currency,
-      phone: tenants.phone,
-      address: tenants.address,
-      logoUrl: tenants.logoUrl,
-      receiptWidth: tenants.receiptWidth,
-      receiptHeader: tenants.receiptHeader,
-      receiptFooter: tenants.receiptFooter,
-      moduleStock: tenants.moduleStock,
-      moduleShift: tenants.moduleShift,
-      moduleCustomer: tenants.moduleCustomer,
-      moduleTax: tenants.moduleTax,
-      onboardingCompleted: tenants.onboardingCompleted,
-      createdAt: tenants.createdAt,
-      updatedAt: tenants.updatedAt,
-    })
-    .from(tenants)
-    .where(eq(tenants.id, ctx.tenantId))
-    .limit(1);
+  const [rows, outletCountRows] = await Promise.all([
+    db
+      .select({
+        id: tenants.id,
+        name: tenants.name,
+        businessType: tenants.businessType,
+        timezone: tenants.timezone,
+        currency: tenants.currency,
+        plan: tenants.plan,
+        maxOutlets: tenants.maxOutlets,
+        phone: tenants.phone,
+        address: tenants.address,
+        logoUrl: tenants.logoUrl,
+        receiptWidth: tenants.receiptWidth,
+        receiptHeader: tenants.receiptHeader,
+        receiptFooter: tenants.receiptFooter,
+        moduleStock: tenants.moduleStock,
+        moduleShift: tenants.moduleShift,
+        moduleCustomer: tenants.moduleCustomer,
+        moduleTax: tenants.moduleTax,
+        onboardingCompleted: tenants.onboardingCompleted,
+        createdAt: tenants.createdAt,
+        updatedAt: tenants.updatedAt,
+      })
+      .from(tenants)
+      .where(eq(tenants.id, ctx.tenantId))
+      .limit(1),
+    db
+      .select({ total: count() })
+      .from(outlets)
+      .where(
+        and(eq(outlets.tenantId, ctx.tenantId), eq(outlets.isActive, true)),
+      ),
+  ]);
 
   const tenant = rows[0];
   if (!tenant) {
@@ -85,7 +100,14 @@ export async function getTenantSettings(
   }
 
   assertSameTenant(tenant.id, ctx);
-  return tenant;
+
+  const activeOutletCount = Number(outletCountRows[0]?.total ?? 0);
+
+  return {
+    ...tenant,
+    activeOutletCount,
+    isSingleStorePlan: tenant.plan === "single" || tenant.maxOutlets <= 1,
+  };
 }
 
 export async function updateTenantSettings(

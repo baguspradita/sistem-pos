@@ -77,7 +77,7 @@ function ImportDialogBody({
       const content = await file.text();
       if (content.length > MAX_CSV_TEXT_LENGTH) {
         setErrorMessage(
-          "Ukuran konten CSV melebihi batas maksimal 2.000.000 karakter.",
+          `Ukuran konten CSV melebihi batas maksimal ${MAX_CSV_TEXT_LENGTH.toLocaleString("id-ID")} karakter.`,
         );
         return;
       }
@@ -104,7 +104,7 @@ function ImportDialogBody({
 
     if (csvText.length > MAX_CSV_TEXT_LENGTH) {
       setErrorMessage(
-        "Ukuran konten CSV melebihi batas maksimal 2.000.000 karakter.",
+        `Ukuran konten CSV melebihi batas maksimal ${MAX_CSV_TEXT_LENGTH.toLocaleString("id-ID")} karakter.`,
       );
       return;
     }

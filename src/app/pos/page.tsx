@@ -11,6 +11,7 @@ import type {
 } from "@/components/pos/pos-types";
 import { PosWorkspace } from "@/components/pos/pos-workspace";
 import { AuthError, canAccess, requireAuth } from "@/lib/auth/rbac";
+import { APP_NAME } from "@/lib/constants/brand";
 import { quantityToMillis } from "@/lib/money";
 import { listCategories, listItems } from "@/services/catalog.service";
 import { listUserOutlets, resolveOutlet } from "@/services/outlet-context";
@@ -23,7 +24,7 @@ import { getTenantSettings } from "@/services/tenant.service";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Kasir | KasirUMKM",
+  title: `Kasir | ${APP_NAME}`,
 };
 
 async function resolveAuthenticatedSession() {

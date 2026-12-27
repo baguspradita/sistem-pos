@@ -485,6 +485,7 @@ export function ReportsView({
     0,
   );
   const showAllBarValues = report.dailyTrend.length <= 7;
+  const showOutletColumn = outlets.length > 1;
   const timezoneLabel = TIMEZONE_SHORT_LABELS[report.timezone];
 
   return (
@@ -567,7 +568,7 @@ export function ReportsView({
               />
             </div>
 
-            {outlets.length > 1 ? (
+            {showOutletColumn ? (
               <div className="min-w-0 space-y-1.5">
                 <Label htmlFor="report-outlet">Outlet</Label>
                 <Select
@@ -874,7 +875,7 @@ export function ReportsView({
                                       className={
                                         isPeak
                                           ? "relative w-full max-w-12 rounded-t-sm bg-primary"
-                                          : "relative w-full max-w-12 rounded-t-sm bg-[#4A6D8C]"
+                                          : "relative w-full max-w-12 rounded-t-sm bg-chart-2"
                                       }
                                       style={{ height: `${barHeightPct}%` }}
                                     >
@@ -921,7 +922,7 @@ export function ReportsView({
                       <span className="inline-flex items-center gap-1.5">
                         <span
                           aria-hidden="true"
-                          className="inline-block size-2.5 rounded-xs bg-[#4A6D8C]"
+                          className="inline-block size-2.5 rounded-xs bg-chart-2"
                         />
                         <span>Hari reguler</span>
                       </span>
@@ -986,7 +987,7 @@ export function ReportsView({
                                           maxDailyRevenue > 0 &&
                                           point.revenue === maxDailyRevenue
                                             ? "h-full rounded-full bg-primary"
-                                            : "h-full rounded-full bg-[#4A6D8C]"
+                                            : "h-full rounded-full bg-chart-2"
                                         }
                                         style={{ width: `${barPct}%` }}
                                       />
@@ -1150,7 +1151,7 @@ export function ReportsView({
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Outlet</TableHead>
+                    {showOutletColumn ? <TableHead>Outlet</TableHead> : null}
                     <TableHead>Kasir</TableHead>
                     <TableHead>Waktu</TableHead>
                     <TableHead>Status</TableHead>
@@ -1165,16 +1166,18 @@ export function ReportsView({
                 <TableBody>
                   {report.shifts.length === 0 ? (
                     <ReportEmptyRow
-                      colSpan={10}
+                      colSpan={showOutletColumn ? 10 : 9}
                       icon={<Clock className="size-5" strokeWidth={1.75} />}
                       message="Belum ada data shift pada rentang tanggal ini."
                     />
                   ) : (
                     report.shifts.map((shift) => (
                       <TableRow key={shift.id}>
-                        <TableCell className="font-semibold text-foreground">
-                          {shift.outletName}
-                        </TableCell>
+                        {showOutletColumn ? (
+                          <TableCell className="font-semibold text-foreground">
+                            {shift.outletName}
+                          </TableCell>
+                        ) : null}
                         <TableCell className="text-foreground">
                           {shift.cashierName}
                         </TableCell>

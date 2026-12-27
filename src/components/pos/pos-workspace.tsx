@@ -522,7 +522,7 @@ export function PosWorkspace({
 
       const existing = cartLines.find((line) => line.itemId === item.id);
       if (!existing && cartLines.length >= MAX_SALE_LINES) {
-        toast.error("Maksimal 100 baris item dalam satu transaksi");
+        toast.error(`Maksimal ${MAX_SALE_LINES} baris item dalam satu transaksi`);
         return;
       }
 
@@ -761,7 +761,7 @@ export function PosWorkspace({
               return;
             }
             if (currentLines.length >= MAX_SALE_LINES) {
-              toast.error("Maksimal 100 baris item dalam satu transaksi");
+              toast.error(`Maksimal ${MAX_SALE_LINES} baris item dalam satu transaksi`);
               return;
             }
             const restored = [...currentLines];
@@ -1020,7 +1020,7 @@ export function PosWorkspace({
           }
           mode={shiftDialogState.mode}
           outletId={selectedOutletId}
-          outletName={activeOutlet?.name ?? "Outlet Utama"}
+          outletName={outlets.length > 1 ? activeOutlet?.name ?? null : null}
           currentShift={currentShift}
           onShiftOpened={(shift) => {
             setCurrentShift(shift);

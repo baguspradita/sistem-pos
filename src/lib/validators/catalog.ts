@@ -50,7 +50,10 @@ const optionalNullableImageUrl = z
     z
       .string({ error: "URL foto item harus berupa teks" })
       .trim()
-      .max(MAX_ITEM_IMAGE_URL_LENGTH, "URL foto item maksimal 512 karakter"),
+      .max(
+        MAX_ITEM_IMAGE_URL_LENGTH,
+        `URL foto item maksimal ${MAX_ITEM_IMAGE_URL_LENGTH} karakter`,
+      ),
     z.null(),
   ])
   .transform((value) => (value === "" ? null : value))
@@ -220,7 +223,7 @@ export const importItemsCsvSchema = z.object({
     .min(1, "Konten CSV wajib diisi")
     .max(
       MAX_CSV_TEXT_LENGTH,
-      "Ukuran konten CSV maksimal 2.000.000 karakter",
+      `Ukuran konten CSV maksimal ${MAX_CSV_TEXT_LENGTH.toLocaleString("id-ID")} karakter`,
     )
     .refine(
       (value) => value.trim().length > 0,

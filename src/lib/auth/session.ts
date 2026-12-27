@@ -16,7 +16,10 @@ export const SESSION_COOKIE_NAME = "pos_session";
 export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7; // 7 days
 export const SESSION_ISSUER = "kasirumkm";
 export const SESSION_AUDIENCE = "pos-session";
-const INSECURE_PLACEHOLDER_SECRET = "replace-with-64-char-hex-secret";
+const INSECURE_PLACEHOLDER_SECRETS = new Set([
+  "replace-with-64-char-hex-secret",
+  "isi_dengan_hasil_acak_minimal_32_byte",
+]);
 const MIN_AUTH_SECRET_BYTES = 32;
 
 export interface SessionPayload {
@@ -39,7 +42,18 @@ export interface AuthenticatedSession {
   timezone: TenantTimezone;
 }
 
-function getAuthSecret(): Uint8Array {
+export function isSessionCookieSecure(): boolean {
+  const configured = process.env.SESSION_COOKIE_SECURE?.trim().toLowerCase();
+  if (configured === "false") {
+    return false;
+  }
+  if (configured === "true") {
+    return true;
+  }
+  return process.env.NODE_ENV === "production";
+}
+
+export function getAuthSecret(): Uint8Array {
   const rawSecret = process.env.AUTH_SECRET;
   if (!rawSecret || rawSecret.trim().length === 0) {
     throw new Error(
@@ -48,7 +62,7 @@ function getAuthSecret(): Uint8Array {
   }
 
   const trimmedSecret = rawSecret.trim();
-  if (trimmedSecret === INSECURE_PLACEHOLDER_SECRET) {
+  if (INSECURE_PLACEHOLDER_SECRETS.has(trimmedSecret.toLowerCase())) {
     throw new Error(
       "AUTH_SECRET must not use the default placeholder value. Configure a strong random secret.",
     );
@@ -144,7 +158,7 @@ export async function createSessionCookie(
   cookieStore.set(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: isSessionCookieSecure(),
     path: "/",
     maxAge: SESSION_MAX_AGE_SECONDS,
   });
@@ -155,7 +169,7 @@ export async function clearSessionCookie(): Promise<void> {
   cookieStore.set(SESSION_COOKIE_NAME, "", {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: isSessionCookieSecure(),
     path: "/",
     maxAge: 0,
   });

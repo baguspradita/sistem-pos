@@ -2,8 +2,12 @@ import { randomBytes } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { ValidationError } from "@/lib/auth/errors";
+import {
+  MAX_TENANT_LOGO_BYTES,
+  MAX_TENANT_LOGO_KB,
+} from "@/lib/constants/limits";
 
-export const MAX_TENANT_LOGO_BYTES = 512 * 1024;
+export { MAX_TENANT_LOGO_BYTES };
 
 export type TenantLogoExtension = "png" | "jpg" | "webp";
 export type TenantLogoMimeType = "image/png" | "image/jpeg" | "image/webp";
@@ -146,7 +150,9 @@ export async function saveTenantLogo(
     throw new ValidationError("File logo tidak boleh kosong.");
   }
   if (buffer.byteLength > MAX_TENANT_LOGO_BYTES) {
-    throw new ValidationError("Ukuran file logo maksimal 512 KB.");
+    throw new ValidationError(
+      `Ukuran file logo maksimal ${MAX_TENANT_LOGO_KB} KB.`,
+    );
   }
 
   const format = detectLogoFormat(buffer);

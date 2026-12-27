@@ -1,11 +1,11 @@
 import { z } from "zod";
 import { BUSINESS_TYPES, TENANT_TIMEZONES } from "@/db/schema.mysql";
+import { INTERNAL_LOGO_URL_PATTERN } from "@/lib/constants/limits";
 
 export const STAFF_ROLES = ["manager", "cashier"] as const;
 export const RECEIPT_WIDTHS = [58, 80] as const;
 const MAX_PASSWORD_UTF8_BYTES = 72;
 const MAX_LOGO_URL_LENGTH = 512;
-const INTERNAL_LOGO_URL_PATTERN = /^\/api\/tenant\/logo(\?v=\d+)?$/;
 const utf8Encoder = new TextEncoder();
 
 function isValidLogoUrl(value: string): boolean {

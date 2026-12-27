@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import { Toaster } from "@/components/ui/sonner";
+import { APP_PAGE_TITLE } from "@/lib/constants/brand";
 import "./globals.css";
 
 const plusJakartaSans = Plus_Jakarta_Sans({
@@ -16,7 +17,7 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "KasirUMKM · Sistem POS & Manajemen Usaha",
+  title: APP_PAGE_TITLE,
   description:
     "Aplikasi kasir digital, manajemen staf, dan pengaturan usaha untuk UMKM Indonesia.",
 };

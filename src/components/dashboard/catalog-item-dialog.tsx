@@ -51,7 +51,7 @@ interface CatalogItemDialogProps {
 }
 
 const NO_CATEGORY_VALUE = "none";
-const IMAGE_URL_TOO_LONG_MESSAGE = "URL foto item maksimal 512 karakter";
+const IMAGE_URL_TOO_LONG_MESSAGE = `URL foto item maksimal ${MAX_ITEM_IMAGE_URL_LENGTH} karakter`;
 const IMAGE_URL_INVALID_MESSAGE =
   "URL foto harus berupa path /images/menu/<nama>.(jpg|jpeg|png|webp) atau tautan https:// yang valid";
 
@@ -507,7 +507,7 @@ function CatalogItemFormBody({
           className="text-xs text-muted-foreground"
         >
           Kosongkan jika tidak memakai foto. Mendukung /images/menu/... atau URL
-          https:// (maks. 512 karakter).
+          https:// (maks. {MAX_ITEM_IMAGE_URL_LENGTH} karakter).
         </p>
         {imageUrlError ? (
           <p

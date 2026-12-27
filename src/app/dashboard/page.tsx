@@ -17,7 +17,6 @@ import {
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { OnboardingChecklist } from "@/components/dashboard/onboarding-checklist";
-import { LOW_STOCK_THRESHOLD_MILLIS } from "@/components/pos/pos-types";
 import { db } from "@/db";
 import { items, outlets, shifts, stockLevels } from "@/db/schema.mysql";
 import { canAccess, ROLE_LABELS, type Permission } from "@/lib/auth/permissions";
@@ -26,7 +25,8 @@ import {
   BUSINESS_TYPE_LABELS,
   TIMEZONE_SHORT_LABELS,
 } from "@/lib/constants/business";
-import { formatRupiah, QUANTITY_SCALE } from "@/lib/money";
+import { LOW_STOCK_THRESHOLD_UNITS } from "@/lib/constants/limits";
+import { formatRupiah } from "@/lib/money";
 import { listUserOutlets } from "@/services/outlet-context";
 import {
   getTodaySalesSummary,
@@ -39,9 +39,6 @@ import {
 } from "@/services/tenant.service";
 
 export const dynamic = "force-dynamic";
-
-const LOW_STOCK_THRESHOLD_UNITS =
-  LOW_STOCK_THRESHOLD_MILLIS / QUANTITY_SCALE;
 
 interface QuickActionItem {
   href: string;
@@ -204,6 +201,24 @@ async function countLowStockItemsForScope(
       ),
     );
   return Number(row?.total ?? 0);
+}
+
+function getShiftCardSubtitle(
+  moduleShift: boolean,
+  openShiftCount: number,
+  outletCount: number,
+): string {
+  if (outletCount > 1) {
+    return moduleShift && openShiftCount > 0
+      ? `${openShiftCount} aktif · ${outletCount} outlet`
+      : `${outletCount} outlet`;
+  }
+  if (!moduleShift) {
+    return "Modul shift nonaktif";
+  }
+  return openShiftCount > 0
+    ? "Kasir siap melayani"
+    : "Buka kasir sebelum transaksi";
 }
 
 export default async function DashboardPage() {
@@ -410,9 +425,11 @@ export default async function DashboardPage() {
                   </p>
                 )}
                 <p className="mt-1.5 text-xs text-ink-secondary tabular-nums">
-                  {settings.moduleShift && openShiftCount > 0
-                    ? `${openShiftCount} aktif · ${onboardingStatus.outletCount} outlet`
-                    : `${onboardingStatus.outletCount} outlet`}
+                  {getShiftCardSubtitle(
+                    settings.moduleShift,
+                    openShiftCount,
+                    onboardingStatus.outletCount,
+                  )}
                 </p>
               </div>
 

@@ -418,13 +418,14 @@ export function TransactionsManagement({
   }
 
   const noOutletsAssigned = outlets.length === 0;
+  const isMultiOutlet = outlets.length > 1;
   const hasActiveFilter =
     dateFrom.trim().length > 0 ||
     dateTo.trim().length > 0 ||
     statusFilter !== "all";
-  const activeOutletName =
-    outlets.find((outlet) => outlet.id === selectedOutletId)?.name ??
-    "Outlet Utama";
+  const activeOutletName = isMultiOutlet
+    ? (outlets.find((outlet) => outlet.id === selectedOutletId)?.name ?? null)
+    : null;
 
   return (
     <TooltipProvider delayDuration={300}>
@@ -435,11 +436,17 @@ export function TransactionsManagement({
               Riwayat Transaksi
             </h1>
             <p className="mt-1 text-sm text-muted-foreground">
-              Pantau transaksi pada{" "}
-              <span className="font-semibold text-foreground">
-                {activeOutletName}
-              </span>
-              , cetak ulang struk, atau batalkan transaksi yang keliru.
+              {activeOutletName ? (
+                <>
+                  Pantau transaksi pada{" "}
+                  <span className="font-semibold text-foreground">
+                    {activeOutletName}
+                  </span>
+                  , cetak ulang struk, atau batalkan transaksi yang keliru.
+                </>
+              ) : (
+                "Pantau transaksi, cetak ulang struk, atau batalkan transaksi yang keliru."
+              )}
             </p>
           </div>
 
@@ -469,7 +476,7 @@ export function TransactionsManagement({
               className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-end"
               noValidate
             >
-              {outlets.length > 1 ? (
+              {isMultiOutlet ? (
                 <div className="min-w-0 space-y-1.5 lg:w-52">
                   <Label htmlFor="tx-outlet-filter">Outlet</Label>
                   <Select

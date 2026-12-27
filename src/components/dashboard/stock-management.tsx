@@ -67,9 +67,12 @@ import type {
   TenantTimezone,
 } from "@/db/schema.mysql";
 import {
+  LOW_STOCK_THRESHOLD_MILLIS,
+  SEARCH_DEBOUNCE_MS,
+} from "@/lib/constants/limits";
+import {
   computeStockAfterDelta,
   isSignedWholeQuantity,
-  QUANTITY_SCALE,
   quantityToMillis,
   signedQuantityToMillis,
 } from "@/lib/money";
@@ -126,9 +129,6 @@ export interface StockManagementProps {
   moduleStock: boolean;
   timezone: TenantTimezone;
 }
-
-const SEARCH_DEBOUNCE_MS = 250;
-const LOW_STOCK_THRESHOLD_MILLIS = 5 * QUANTITY_SCALE;
 
 const WHOLE_NUMBER_FORMATTER = new Intl.NumberFormat("id-ID", {
   maximumFractionDigits: 0,
@@ -803,9 +803,10 @@ export function StockManagement({
   }
 
   const noOutletsAssigned = outlets.length === 0;
-  const activeOutletName =
-    outlets.find((outlet) => outlet.id === selectedOutletId)?.name ??
-    "Outlet Utama";
+  const isMultiOutlet = outlets.length > 1;
+  const activeOutletName = isMultiOutlet
+    ? (outlets.find((outlet) => outlet.id === selectedOutletId)?.name ?? null)
+    : null;
 
   return (
     <div className="min-w-0 space-y-6">
@@ -815,11 +816,17 @@ export function StockManagement({
             Manajemen Stok Barang
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Pantau stok barang aktif di{" "}
-            <span className="font-semibold text-foreground">
-              {activeOutletName}
-            </span>
-            , catat barang masuk, dan lakukan penyesuaian manual.
+            {activeOutletName ? (
+              <>
+                Pantau stok barang aktif di{" "}
+                <span className="font-semibold text-foreground">
+                  {activeOutletName}
+                </span>
+                , catat barang masuk, dan lakukan penyesuaian manual.
+              </>
+            ) : (
+              "Pantau stok barang aktif, catat barang masuk, dan lakukan penyesuaian manual."
+            )}
           </p>
         </div>
 
@@ -883,7 +890,7 @@ export function StockManagement({
             </TabsTrigger>
           </TabsList>
 
-          {outlets.length > 1 ? (
+          {isMultiOutlet ? (
             <div className="w-full sm:w-64">
               <Select
                 value={selectedOutletId}

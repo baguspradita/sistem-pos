@@ -43,6 +43,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import type { TenantTimezone } from "@/db/schema.mysql";
+import { SEARCH_DEBOUNCE_MS } from "@/lib/constants/limits";
 import { CatalogImportDialog } from "./catalog-import-dialog";
 import { CatalogItemDialog } from "./catalog-item-dialog";
 import { CatalogMetaSheet } from "./catalog-meta-sheet";
@@ -66,7 +67,6 @@ export interface CatalogManagementProps {
 }
 
 const ALL_CATEGORIES_VALUE = "all";
-const SEARCH_DEBOUNCE_MS = 250;
 
 interface FilterQuery {
   search: string;

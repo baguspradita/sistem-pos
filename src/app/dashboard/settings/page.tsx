@@ -1,10 +1,15 @@
 import { redirect } from "next/navigation";
 import { ForbiddenView } from "@/components/dashboard/forbidden-view";
 import {
+  PaymentMethodsManagement,
+  type SerializedPaymentMethod,
+} from "@/components/dashboard/payment-methods-management";
+import {
   TenantSettingsForm,
   type SerializedTenantSettings,
 } from "@/components/dashboard/tenant-settings-form";
 import { getSession } from "@/lib/auth/session";
+import { listPaymentMethods } from "@/services/payment-method.service";
 import { toTenantContext } from "@/services/tenant-context";
 import { getTenantSettings } from "@/services/tenant.service";
 
@@ -26,7 +31,10 @@ export default async function SettingsPage() {
   }
 
   const ctx = toTenantContext(session);
-  const settings = await getTenantSettings(ctx);
+  const [settings, paymentMethods] = await Promise.all([
+    getTenantSettings(ctx),
+    listPaymentMethods(ctx, { includeInactive: true }),
+  ]);
 
   const serializedSettings: SerializedTenantSettings = {
     id: settings.id,
@@ -34,6 +42,10 @@ export default async function SettingsPage() {
     businessType: settings.businessType,
     timezone: settings.timezone,
     currency: settings.currency,
+    plan: settings.plan,
+    maxOutlets: settings.maxOutlets,
+    activeOutletCount: settings.activeOutletCount,
+    isSingleStorePlan: settings.isSingleStorePlan,
     phone: settings.phone,
     address: settings.address,
     logoUrl: settings.logoUrl,
@@ -47,9 +59,26 @@ export default async function SettingsPage() {
     onboardingCompleted: settings.onboardingCompleted,
   };
 
+  const serializedPaymentMethods: SerializedPaymentMethod[] =
+    paymentMethods.map((method) => ({
+      id: method.id,
+      tenantId: method.tenantId,
+      name: method.name,
+      type: method.type,
+      isActive: method.isActive,
+      requiresReference: method.requiresReference,
+      sortOrder: method.sortOrder,
+      createdAt: method.createdAt.toISOString(),
+    }));
+
   return (
-    <div className="mx-auto max-w-5xl">
+    <div className="mx-auto min-w-0 max-w-5xl space-y-8">
       <TenantSettingsForm initialSettings={serializedSettings} />
+      <div className="min-w-0 border-t border-border pt-8">
+        <PaymentMethodsManagement
+          initialPaymentMethods={serializedPaymentMethods}
+        />
+      </div>
     </div>
   );
 }

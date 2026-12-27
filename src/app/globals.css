@@ -44,6 +44,10 @@
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
   --color-card: var(--card);
+  --color-dark-panel-text: var(--dark-panel-text);
+  --color-dark-panel-muted: var(--dark-panel-muted);
+  --color-dark-panel-accent: var(--dark-panel-accent);
+  --color-dark-panel-border: var(--dark-panel-border);
   --radius-sm: 6px;
   --radius-md: 8px;
   --radius-lg: 12px;
@@ -94,6 +98,10 @@
   --sidebar-accent-foreground: #121921;
   --sidebar-border: #d8dbd7;
   --sidebar-ring: #1f3e5a;
+  --dark-panel-text: #cbd5e1;
+  --dark-panel-muted: #94a3b8;
+  --dark-panel-accent: #a8c0d6;
+  --dark-panel-border: #253240;
 }
 
 /* Reserved for future theme toggle; MVP runs fixed light-first per DESIGN.md (R-21). */

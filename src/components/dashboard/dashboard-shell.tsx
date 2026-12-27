@@ -36,6 +36,7 @@ import {
   type Permission,
 } from "@/lib/auth/permissions";
 import type { AuthenticatedSession } from "@/lib/auth/session";
+import { APP_TAGLINE } from "@/lib/constants/brand";
 import { TIMEZONE_SHORT_LABELS } from "@/lib/constants/business";
 
 interface NavItem {
@@ -371,7 +372,7 @@ export function DashboardShell({ session, children }: DashboardShellProps) {
                   {session.tenantName}
                 </p>
                 <p className="hidden text-sm font-medium text-muted-foreground lg:block">
-                  Sistem Kasir &amp; Operasional UMKM
+                  {APP_TAGLINE}
                 </p>
               </div>
             </div>

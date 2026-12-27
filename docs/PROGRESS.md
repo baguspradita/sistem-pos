@@ -1,6 +1,6 @@
 # Catatan Progress Proyek POS UMKM
 
-**Pembaruan Terakhir:** 22 Desember 2026  
+**Pembaruan Terakhir:** 27 Desember 2026  
 **Referensi Produk:** `PRD SISTEM POS.pdf` (v2.0) & `docs/PRD-ADDENDUM-UI.md`
 
 ---
@@ -276,3 +276,15 @@ Detail ukuran, anatomi per bagian, urutan fokus, spesifikasi struk, dan matriks 
 
 ### Status Selanjutnya
 - [x] **Milestone 5 (M5):** Laporan harian dan per item/kategori sesuai zona waktu bisnis, penampil log audit untuk pemilik, analitik event, panduan onboarding terpadu, serta hardening keamanan & performa (`[SEC-01]` sampai `[SEC-05]`).
+
+---
+
+## 7. Mode 1 Toko (Opsi A - Entitlement Gate & Single-Store UI) - 27 Desember 2026
+
+Implementasi penyederhanaan operasional UMKM bertoko tunggal di atas arsitektur multi-tenant yang tetap utuh:
+
+- **Fase 1 (Skema & Config):** Migrasi `drizzle/0005_tiny_toad.sql` menambahkan kolom `plan` (`enum('single','multi_outlet') DEFAULT 'single' NOT NULL`) dan `max_outlets` (`int DEFAULT 1 NOT NULL`) pada tabel `tenants` (`src/db/schema.mysql.ts`), serta helper `src/lib/config/app-mode.ts` (`TENANT_PLANS`, `TENANT_PLAN_LABELS`, `isSingleTenantMode()`).
+- **Fase 2 (Entitlement Outlet Anti-Race):** Penambahan `src/lib/validators/outlet.ts`, query locking di `src/repositories/outlet.repository.ts` (`lockTenantEntitlementForUpdate`, `countActiveOutletsByTenant`, `findTenantEntitlement`, `listActiveOutletDetailsByTenant`, `hasAnyTenant`), `src/services/outlet.service.ts`, dan route `src/app/api/outlets/route.ts` (`GET` daftar + entitlement, `POST` khusus `owner` dengan `assertSameOriginRequest`, `FOR UPDATE` pada baris `tenants`, audit log `outlet.created`, dan penolakan `403 OUTLET_LIMIT_REACHED`).
+- **Fase 3 (Single-Tenant Registration Lock & Anti Mass-Assignment):** Pembaruan `src/services/auth.service.ts` (`isRegistrationOpen()` serta `runSingleTenantRegistrationTransaction()` memakai koneksi pool khusus dengan MySQL `GET_LOCK`/`RELEASE_LOCK` hingga pasca `COMMIT`/`ROLLBACK`, `connection.destroy()` jika release gagal, respons `403 REGISTRATION_CLOSED` / `409 REGISTRATION_BUSY`), serta penguncian allowlist `nextValues` pada `src/services/tenant.service.ts` sehingga `plan` dan `maxOutlets` tidak dapat diubah lewat `PATCH /api/tenant/settings` (status entitlement tetap dikembalikan sebagai field read-only).
+- **Fase 4 (Penyederhanaan UI Mode 1 Toko):** Penyembunyian pemilih, badge, dan kolom outlet saat `outlets.length <= 1` pada `/dashboard`, `onboarding-checklist.tsx`, `/pos` & `pos-shift-dialog.tsx`, `/dashboard/stock`, `/dashboard/transactions`, `/dashboard/reports`, dan `/dashboard/users` (auto-assign `outlets[0].id`). Penambahan kartu read-only **Paket & Cabang** dengan tombol `Tambah Cabang` terkunci di `tenant-settings-form.tsx` (`/dashboard/settings`), serta penyesuaian visibilitas pendaftaran pada `/login`, `login-form.tsx`, dan `/register`.
+- **Fase 5B (Dokumentasi & Diagram Arsitektur):** Pembaruan `docs/ALGORITMA_SISTEM.md` (termasuk cakupan migrasi `0005`, `GET/POST /api/outlets`, `SINGLE_TENANT_MODE` + `GET_LOCK`, anti mass-assignment, dan UI 1 toko), pencatatan progres di `docs/PROGRESS.md`, serta render ulang diagram `docs/diagrams/01-arsitektur-sistem.png` (`3200x3048 px`) dan `docs/diagrams/02-erd-database.png` (`3840x4352 px`).

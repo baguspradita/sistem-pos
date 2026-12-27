@@ -20,6 +20,7 @@ import {
 import { canAccess } from "@/lib/auth/permissions";
 import { parseCsvRows } from "@/lib/csv/catalog-csv";
 import { isMysqlDuplicateEntryError } from "@/lib/db/errors";
+import { escapeLikePattern } from "@/lib/sql-utils";
 import {
   isSafeItemImageUrl,
   MAX_ITEM_PRICE,
@@ -246,10 +247,6 @@ function normalizeOptionalImageUrl(
     );
   }
   return trimmed;
-}
-
-function escapeLikePattern(raw: string): string {
-  return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
 function mapItemRow(row: {

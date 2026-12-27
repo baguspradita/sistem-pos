@@ -81,6 +81,10 @@ export const tenants = mysqlTable("tenants", {
     .notNull()
     .default("Asia/Jakarta"),
   currency: varchar("currency", { length: 8 }).notNull().default("IDR"),
+  plan: mysqlEnum("plan", ["single", "multi_outlet"])
+    .notNull()
+    .default("single"),
+  maxOutlets: int("max_outlets").notNull().default(1),
   phone: varchar("phone", { length: 32 }),
   address: text("address"),
   logoUrl: varchar("logo_url", { length: 512 }),

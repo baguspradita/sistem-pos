@@ -16,7 +16,11 @@ function formatCountdown(totalSeconds: number): string {
   return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 }
 
-export function LoginForm() {
+export function LoginForm({
+  registrationOpen = true,
+}: {
+  registrationOpen?: boolean;
+}) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -164,15 +168,17 @@ export function LoginForm() {
         )}
       </button>
 
-      <p className="text-center text-sm text-ink-secondary">
-        Belum punya akun usaha?{" "}
-        <Link
-          href="/register"
-          className="font-semibold text-primary underline-offset-4 hover:text-primary-hover hover:underline"
-        >
-          Daftar usaha baru
-        </Link>
-      </p>
+      {registrationOpen ? (
+        <p className="text-center text-sm text-ink-secondary">
+          Belum punya akun usaha?{" "}
+          <Link
+            href="/register"
+            className="font-semibold text-primary underline-offset-4 hover:text-primary-hover hover:underline"
+          >
+            Daftar usaha baru
+          </Link>
+        </p>
+      ) : null}
     </form>
   );
 }

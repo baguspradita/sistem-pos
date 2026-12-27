@@ -62,6 +62,7 @@ export function UsersManagementClient({
   currentUserId,
 }: UsersManagementClientProps) {
   const router = useRouter();
+  const isMultiOutlet = outlets.length > 1;
   const [usersList, setUsersList] =
     useState<SerializedStaffUser[]>(initialUsers);
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -72,7 +73,7 @@ export function UsersManagementClient({
   const [showPassword, setShowPassword] = useState(false);
   const [role, setRole] = useState<"manager" | "cashier">("cashier");
   const [selectedOutletIds, setSelectedOutletIds] = useState<string[]>(() =>
-    outlets.length > 0 ? [outlets[0].id] : [],
+    outlets[0]?.id ? [outlets[0].id] : [],
   );
 
   const [isCreating, setIsCreating] = useState(false);
@@ -96,7 +97,7 @@ export function UsersManagementClient({
     setEmail("");
     setPassword("");
     setRole("cashier");
-    setSelectedOutletIds(outlets.length > 0 ? [outlets[0].id] : []);
+    setSelectedOutletIds(outlets[0]?.id ? [outlets[0].id] : []);
     setFieldErrors({});
   }
 
@@ -107,6 +108,11 @@ export function UsersManagementClient({
     setIsCreating(true);
 
     try {
+      const defaultOutletIds = outlets[0]?.id ? [outlets[0].id] : [];
+      const resolvedOutletIds = isMultiOutlet
+        ? selectedOutletIds
+        : defaultOutletIds;
+
       const response = await fetch("/api/users", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -115,7 +121,7 @@ export function UsersManagementClient({
           email,
           password,
           role,
-          outletIds: outlets.length > 0 ? selectedOutletIds : undefined,
+          outletIds: outlets.length > 0 ? resolvedOutletIds : undefined,
         }),
       });
 
@@ -372,7 +378,7 @@ export function UsersManagementClient({
               </div>
             </div>
 
-            {outlets.length > 0 ? (
+            {isMultiOutlet ? (
               <div className="space-y-2">
                 <span className="block text-sm font-medium text-ink-secondary">
                   Akses Outlet
@@ -393,7 +399,7 @@ export function UsersManagementClient({
                           type="checkbox"
                           checked={checked}
                           onChange={() => toggleOutletSelection(outlet.id)}
-                          className="h-4 w-4 rounded accent-[#1f3e5a]"
+                          className="h-4 w-4 rounded accent-primary"
                         />
                         <span>{outlet.name}</span>
                       </label>
@@ -443,7 +449,7 @@ export function UsersManagementClient({
             <tr>
               <th className="px-5 py-3.5">Nama &amp; Email</th>
               <th className="px-5 py-3.5">Peran</th>
-              <th className="px-5 py-3.5">Outlet</th>
+              {isMultiOutlet ? <th className="px-5 py-3.5">Outlet</th> : null}
               <th className="px-5 py-3.5">Status</th>
               <th className="px-5 py-3.5 text-right">Aksi</th>
             </tr>
@@ -483,24 +489,26 @@ export function UsersManagementClient({
                       </select>
                     )}
                   </td>
-                  <td className="px-5 py-4">
-                    {user.outlets.length > 0 ? (
-                      <div className="flex flex-wrap gap-1.5">
-                        {user.outlets.map((outlet) => (
-                          <span
-                            key={outlet.id}
-                            className="rounded-md bg-secondary px-2 py-0.5 text-xs font-medium text-ink-secondary"
-                          >
-                            {outlet.name}
-                          </span>
-                        ))}
-                      </div>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">
-                        Belum ditugaskan
-                      </span>
-                    )}
-                  </td>
+                  {isMultiOutlet ? (
+                    <td className="px-5 py-4">
+                      {user.outlets.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {user.outlets.map((outlet) => (
+                            <span
+                              key={outlet.id}
+                              className="rounded-md bg-secondary px-2 py-0.5 text-xs font-medium text-ink-secondary"
+                            >
+                              {outlet.name}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">
+                          Belum ditugaskan
+                        </span>
+                      )}
+                    </td>
+                  ) : null}
                   <td className="px-5 py-4">
                     {user.isActive ? (
                       <Badge variant="success">
@@ -586,7 +594,7 @@ export function UsersManagementClient({
                 )}
               </div>
 
-              {user.outlets.length > 0 ? (
+              {isMultiOutlet && user.outlets.length > 0 ? (
                 <div className="flex flex-wrap gap-1.5">
                   {user.outlets.map((outlet) => (
                     <span

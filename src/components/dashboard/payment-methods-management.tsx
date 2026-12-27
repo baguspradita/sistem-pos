@@ -556,13 +556,19 @@ export function PaymentMethodsManagement({
   const activeCount = methods.filter((method) => method.isActive).length;
 
   return (
-    <div className="min-w-0 space-y-6">
+    <section
+      aria-labelledby="payment-methods-heading"
+      className="min-w-0 space-y-6"
+    >
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
+          <h2
+            id="payment-methods-heading"
+            className="text-xl font-bold tracking-tight text-foreground"
+          >
             Metode Pembayaran
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+          </h2>
+          <p className="mt-1 text-sm text-ink-secondary">
             Atur metode tunai dan non-tunai yang tampil saat kasir memproses
             pembayaran ({activeCount} aktif dari {methods.length} metode).
           </p>
@@ -794,6 +800,6 @@ export function PaymentMethodsManagement({
         }}
         onSaved={handleDialogSaved}
       />
-    </div>
+    </section>
   );
 }

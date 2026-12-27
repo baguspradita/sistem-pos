@@ -2,6 +2,8 @@ import { redirect } from "next/navigation";
 import { LoginForm } from "@/components/auth/login-form";
 import { BrandLogoMark } from "@/components/ui/brand-logo-mark";
 import { getSession } from "@/lib/auth/session";
+import { APP_NAME, APP_TAGLINE } from "@/lib/constants/brand";
+import { isRegistrationOpen } from "@/services/auth.service";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +19,8 @@ export default async function LoginPage() {
     redirect("/dashboard");
   }
 
+  const registrationOpen = await isRegistrationOpen();
+
   return (
     <div className="flex min-h-screen flex-col bg-background lg:grid lg:grid-cols-12">
       <header className="bg-foreground px-5 py-6 text-white lg:hidden">
@@ -26,19 +30,19 @@ export default async function LoginPage() {
             className="border border-primary-border/40"
           />
           <span className="text-base font-bold tracking-tight text-white">
-            KasirUMKM
+            {APP_NAME}
           </span>
         </div>
         <p className="mt-4 text-xl font-bold tracking-tight text-white">
           Masuk ke akun usaha
         </p>
-        <p className="mt-1 text-sm text-[#CBD5E1]">
+        <p className="mt-1 text-sm text-dark-panel-text">
           Catat penjualan cepat, pantau stok dan shift.
         </p>
       </header>
 
       <aside
-        aria-label="Ringkasan KasirUMKM"
+        aria-label={`Ringkasan ${APP_NAME}`}
         className="hidden min-w-0 bg-foreground px-10 py-12 text-white lg:col-span-5 lg:flex lg:flex-col lg:justify-between xl:px-14"
       >
         <div className="flex items-center gap-3">
@@ -47,7 +51,7 @@ export default async function LoginPage() {
             className="border border-primary-border/40"
           />
           <span className="text-lg font-bold tracking-tight text-white">
-            KasirUMKM
+            {APP_NAME}
           </span>
         </div>
 
@@ -55,20 +59,20 @@ export default async function LoginPage() {
           <p className="text-3xl font-bold leading-tight tracking-tight text-white xl:text-4xl">
             Catat penjualan cepat, pantau stok dan shift.
           </p>
-          <p className="mt-4 max-w-md text-sm leading-relaxed text-[#CBD5E1]">
+          <p className="mt-4 max-w-md text-sm leading-relaxed text-dark-panel-text">
             Kelola kasir harian, riwayat transaksi, stok outlet, dan laporan
             usaha UMKM dalam satu sistem yang rapi.
           </p>
 
-          <div className="my-8 border-t border-[#253240]" />
+          <div className="my-8 border-t border-dark-panel-border" />
 
           <dl className="grid grid-cols-3 gap-4">
             {OPERATIONAL_HIGHLIGHTS.map((item) => (
               <div key={item.value} className="min-w-0">
-                <dt className="font-mono text-sm font-bold text-[#A8C0D6]">
+                <dt className="font-mono text-sm font-bold text-dark-panel-accent">
                   {item.value}
                 </dt>
-                <dd className="mt-1 text-xs leading-snug text-[#CBD5E1]">
+                <dd className="mt-1 text-xs leading-snug text-dark-panel-text">
                   {item.label}
                 </dd>
               </div>
@@ -76,22 +80,22 @@ export default async function LoginPage() {
           </dl>
         </div>
 
-        <p className="text-xs text-[#94A3B8]">
-          KasirUMKM · Sistem POS Multi-Tenant
+        <p className="text-xs text-dark-panel-muted">
+          {APP_NAME} · {APP_TAGLINE}
         </p>
       </aside>
 
       <main className="flex min-w-0 flex-1 items-center justify-center px-4 py-8 sm:px-8 lg:col-span-7 lg:px-12">
         <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 sm:p-8">
           <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            Masuk ke KasirUMKM
+            Masuk ke {APP_NAME}
           </h1>
           <p className="mt-1.5 text-sm text-ink-secondary">
             Masukkan email dan kata sandi akun usaha Anda.
           </p>
 
           <div className="mt-6">
-            <LoginForm />
+            <LoginForm registrationOpen={registrationOpen} />
           </div>
         </div>
       </main>

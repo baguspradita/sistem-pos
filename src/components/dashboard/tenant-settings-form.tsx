@@ -2,8 +2,10 @@
 
 import {
   AlertCircle,
+  Building2,
   CheckCircle2,
   Loader2,
+  Lock,
   Receipt,
   Save,
   Sliders,
@@ -20,17 +22,25 @@ import {
   type FormEvent,
 } from "react";
 import { isSafeTenantLogoUrl } from "@/components/pos/pos-types";
+import { Badge } from "@/components/ui/badge";
 import type {
   BusinessType,
   ReceiptWidth,
   TenantTimezone,
 } from "@/db/schema.mysql";
 import {
+  TENANT_PLAN_LABELS,
+  type TenantPlan,
+} from "@/lib/config/app-mode";
+import {
   BUSINESS_TYPE_LABELS,
   TIMEZONE_SHORT_LABELS,
 } from "@/lib/constants/business";
+import {
+  MAX_TENANT_LOGO_BYTES,
+  MAX_TENANT_LOGO_KB,
+} from "@/lib/constants/limits";
 
-const MAX_LOGO_BYTES = 512 * 1024;
 const ALLOWED_LOGO_MIME_TYPES = new Set([
   "image/png",
   "image/jpeg",
@@ -43,6 +53,10 @@ export interface SerializedTenantSettings {
   businessType: BusinessType;
   timezone: TenantTimezone;
   currency: string;
+  plan: TenantPlan;
+  maxOutlets: number;
+  activeOutletCount: number;
+  isSingleStorePlan: boolean;
   phone: string | null;
   address: string | null;
   logoUrl: string | null;
@@ -217,6 +231,16 @@ export function TenantSettingsForm({
   const activePreviewLogo =
     previewLogoUrl && brokenLogoUrl !== previewLogoUrl ? previewLogoUrl : null;
   const isLogoBusy = isUploadingLogo || isDeletingLogo;
+  const remainingOutletSlots = Math.max(
+    0,
+    initialSettings.maxOutlets - initialSettings.activeOutletCount,
+  );
+  const isOutletLimitReached =
+    initialSettings.isSingleStorePlan ||
+    initialSettings.activeOutletCount >= initialSettings.maxOutlets;
+  const quotaReachedHelperText = initialSettings.isSingleStorePlan
+    ? "Mode 1 toko aktif. Hubungi admin untuk mengaktifkan paket Multi-Cabang dan menambah outlet."
+    : "Kuota cabang sudah penuh. Hubungi admin untuk menambah slot cabang pada paket Anda.";
 
   async function handleLogoFileChange(event: ChangeEvent<HTMLInputElement>) {
     const selectedFile = event.target.files?.[0];
@@ -253,10 +277,10 @@ export function TenantSettingsForm({
       return;
     }
 
-    if (selectedFile.size > MAX_LOGO_BYTES) {
+    if (selectedFile.size > MAX_TENANT_LOGO_BYTES) {
       setFeedback({
         type: "error",
-        message: "Ukuran file logo maksimal 512 KB.",
+        message: `Ukuran file logo maksimal ${MAX_TENANT_LOGO_KB} KB.`,
       });
       event.target.value = "";
       return;
@@ -487,7 +511,7 @@ export function TenantSettingsForm({
                 </p>
                 <p className="text-xs text-ink-secondary">
                   Tampil di layar kasir dan bagian atas struk thermal (PNG,
-                  JPEG, atau WebP, maks. 512 KB).
+                  JPEG, atau WebP, maks. {MAX_TENANT_LOGO_KB} KB).
                 </p>
               </div>
 
@@ -745,6 +769,64 @@ export function TenantSettingsForm({
         </div>
 
         <div className="space-y-6 lg:col-span-5">
+          {/* Paket & Cabang (read-only entitlement) */}
+          <section
+            aria-labelledby="settings-plan-heading"
+            className="space-y-4 rounded-xl border border-border bg-card p-6"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <Building2 className="h-5 w-5 shrink-0 text-primary" />
+                <h2
+                  id="settings-plan-heading"
+                  className="text-base font-bold text-foreground"
+                >
+                  Paket &amp; Cabang
+                </h2>
+              </div>
+              <Badge
+                variant={initialSettings.isSingleStorePlan ? "info" : "success"}
+              >
+                {TENANT_PLAN_LABELS[initialSettings.plan]}
+              </Badge>
+            </div>
+
+            <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-xl border border-border bg-secondary/70 px-4 py-3">
+              <span className="text-sm font-medium text-ink-secondary">
+                Kuota Outlet Aktif
+              </span>
+              <span className="text-sm font-bold text-foreground tabular-nums">
+                {initialSettings.activeOutletCount} /{" "}
+                {initialSettings.maxOutlets} toko aktif
+              </span>
+            </div>
+
+            {isOutletLimitReached ? (
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  disabled
+                  aria-describedby="settings-plan-helper"
+                  className="inline-flex min-h-11 w-full cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-border bg-secondary px-4 py-2.5 text-sm font-semibold text-ink-secondary"
+                >
+                  <Lock className="size-4 shrink-0" strokeWidth={1.75} />
+                  <span>Tambah Cabang</span>
+                </button>
+                <p
+                  id="settings-plan-helper"
+                  className="text-xs leading-relaxed text-muted-foreground"
+                >
+                  {quotaReachedHelperText}
+                </p>
+              </div>
+            ) : (
+              <p className="text-xs leading-relaxed text-ink-secondary">
+                Kuota multi-cabang tersedia ({remainingOutletSlots} slot cabang
+                tersisa).
+              </p>
+            )}
+          </section>
+
           {/* Modul Fitur */}
           <section className="rounded-2xl border border-border bg-card p-6 shadow-sm space-y-3">
             <div className="flex items-center gap-2.5 border-b border-border pb-3">

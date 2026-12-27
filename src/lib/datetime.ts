@@ -9,7 +9,7 @@ export const TIMEZONE_UTC_OFFSETS: Record<TenantTimezone, string> = {
 
 export const MAX_BUSINESS_DATE_RANGE_DAYS = 366;
 
-const DATE_ONLY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+export const DATE_ONLY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const MIN_MYSQL_YEAR = 1001;
 const MAX_MYSQL_YEAR = 9998;

@@ -83,7 +83,7 @@ export const createSaleSchema = z
     items: z
       .array(saleItemInputSchema)
       .min(1, "Minimal satu item harus dipilih")
-      .max(MAX_SALE_LINES, "Maksimal 100 baris per transaksi"),
+      .max(MAX_SALE_LINES, `Maksimal ${MAX_SALE_LINES} baris per transaksi`),
     payment: salePaymentInputSchema,
   })
   .superRefine((data, ctx) => {

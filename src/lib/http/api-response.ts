@@ -19,17 +19,54 @@ function getTrustedProxyCount(): number {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0;
 }
 
-function resolveExpectedOrigin(request: NextRequest): string {
+function readTrustedHeaderHop(
+  rawValue: string | null,
+  trustedProxyCount: number,
+): string | null {
+  if (!rawValue || trustedProxyCount <= 0) {
+    return null;
+  }
+
+  const hops = rawValue
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+
+  if (hops.length < trustedProxyCount) {
+    return null;
+  }
+
+  return hops[hops.length - trustedProxyCount] ?? null;
+}
+
+export function resolveExpectedOrigin(request: NextRequest): string {
+  const configuredOrigin = process.env.APP_ORIGIN?.trim();
+  if (configuredOrigin) {
+    try {
+      const parsed = new URL(configuredOrigin);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return parsed.origin;
+      }
+    } catch {
+      // Ignore invalid APP_ORIGIN and fall back to request headers.
+    }
+  }
+
   const trustedProxyCount = getTrustedProxyCount();
   const rawHost =
     trustedProxyCount > 0
-      ? (request.headers.get("x-forwarded-host")?.split(",")[0]?.trim() ||
-          request.headers.get("host")?.trim())
+      ? (readTrustedHeaderHop(
+          request.headers.get("x-forwarded-host"),
+          trustedProxyCount,
+        ) ?? request.headers.get("host")?.trim())
       : request.headers.get("host")?.trim();
 
   const rawProto =
     trustedProxyCount > 0
-      ? request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim()
+      ? readTrustedHeaderHop(
+          request.headers.get("x-forwarded-proto"),
+          trustedProxyCount,
+        )?.toLowerCase()
       : undefined;
 
   const protocol =

@@ -36,9 +36,9 @@ export function OnboardingChecklist({
   const steps = [
     {
       id: "account",
-      title: "Akun usaha & outlet utama dibuat",
+      title: "Akun toko & pengaturan awal dibuat",
       description:
-        "Outlet Utama, satuan dasar (pcs, porsi, kg, liter), dan metode bayar Tunai, QRIS, serta Transfer Bank telah disiapkan.",
+        "Profil toko, satuan dasar, dan metode bayar langsung siap dipakai.",
       done: status.accountCreated,
       href: null as string | null,
       ctaLabel: null as string | null,

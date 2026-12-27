@@ -11,6 +11,9 @@ if (fs.existsSync(envFilePath)) {
   loadEnvFile(envFilePath);
 }
 
+// Keep test suites deterministic even when local .env runs in SINGLE_TENANT_MODE=true.
+process.env.SINGLE_TENANT_MODE = "false";
+
 export default defineConfig({
   resolve: {
     alias: {
