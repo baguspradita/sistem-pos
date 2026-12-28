@@ -3,6 +3,7 @@
 import {
   BarChart3,
   Boxes,
+  ChevronDown,
   Home,
   LayoutDashboard,
   LogOut,
@@ -19,8 +20,15 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { clearAllPosCartStorage } from "@/components/pos/pos-types";
-import { Badge } from "@/components/ui/badge";
 import { BrandLogoMark } from "@/components/ui/brand-logo-mark";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Sheet,
   SheetClose,
@@ -29,7 +37,6 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
-import type { UserRole } from "@/db/schema.mysql";
 import {
   canAccess,
   ROLE_LABELS,
@@ -38,115 +45,11 @@ import {
 import type { AuthenticatedSession } from "@/lib/auth/session";
 import { APP_TAGLINE } from "@/lib/constants/brand";
 import { TIMEZONE_SHORT_LABELS } from "@/lib/constants/business";
-
-interface NavItem {
-  href: string;
-  label: string;
-  permission: Permission;
-  icon:
-    | "home"
-    | "cart"
-    | "receipt"
-    | "reports"
-    | "package"
-    | "boxes"
-    | "users"
-    | "audit"
-    | "settings";
-}
-
-interface NavGroup {
-  id: string;
-  label: string;
-  items: ReadonlyArray<NavItem>;
-}
-
-const NAV_GROUPS: ReadonlyArray<NavGroup> = [
-  {
-    id: "operasional",
-    label: "Operasional",
-    items: [
-      {
-        href: "/dashboard",
-        label: "Beranda",
-        permission: "dashboard:view",
-        icon: "home",
-      },
-      {
-        href: "/pos",
-        label: "Kasir",
-        permission: "pos:operate",
-        icon: "cart",
-      },
-      {
-        href: "/dashboard/transactions",
-        label: "Riwayat Transaksi",
-        permission: "sales:read",
-        icon: "receipt",
-      },
-    ],
-  },
-  {
-    id: "inventori",
-    label: "Inventori",
-    items: [
-      {
-        href: "/dashboard/catalog",
-        label: "Katalog",
-        permission: "items:view",
-        icon: "package",
-      },
-      {
-        href: "/dashboard/stock",
-        label: "Stok",
-        permission: "stock:manage",
-        icon: "boxes",
-      },
-    ],
-  },
-  {
-    id: "analisis",
-    label: "Analisis",
-    items: [
-      {
-        href: "/dashboard/reports",
-        label: "Laporan",
-        permission: "reports:view",
-        icon: "reports",
-      },
-      {
-        href: "/dashboard/audit",
-        label: "Log Audit",
-        permission: "audit:view",
-        icon: "audit",
-      },
-    ],
-  },
-  {
-    id: "sistem",
-    label: "Sistem",
-    items: [
-      {
-        href: "/dashboard/users",
-        label: "Pengguna",
-        permission: "users:view",
-        icon: "users",
-      },
-      {
-        href: "/dashboard/settings",
-        label: "Pengaturan",
-        permission: "settings:manage",
-        icon: "settings",
-      },
-    ],
-  },
-];
-
-const ROLE_BADGE_VARIANTS: Record<UserRole, "default" | "info" | "warning"> = {
-  owner: "default",
-  manager: "info",
-  cashier: "warning",
-};
+import {
+  getUserInitials,
+  getVisibleNavGroups,
+  type NavIconKey,
+} from "@/lib/constants/navigation";
 
 interface MobileNavItem {
   href: string;
@@ -195,7 +98,7 @@ function renderMobileNavIcon(icon: MobileNavItem["icon"]) {
   }
 }
 
-function renderNavIcon(icon: NavItem["icon"]) {
+function renderNavIcon(icon: NavIconKey) {
   switch (icon) {
     case "home":
       return <Home className="h-5 w-5 shrink-0" />;
@@ -228,13 +131,9 @@ export function DashboardShell({ session, children }: DashboardShellProps) {
   const router = useRouter();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const userInitials = getUserInitials(session.name);
 
-  const visibleNavGroups = NAV_GROUPS.map((group) => ({
-    ...group,
-    items: group.items.filter((item) =>
-      canAccess(session.role, item.permission),
-    ),
-  })).filter((group) => group.items.length > 0);
+  const visibleNavGroups = getVisibleNavGroups(session.role);
   const visibleMobileNavItems = MOBILE_NAV_ITEMS.filter((item) =>
     canAccess(session.role, item.permission),
   );
@@ -323,45 +222,19 @@ export function DashboardShell({ session, children }: DashboardShellProps) {
           <div className="flex-1 overflow-y-auto px-4 py-5">
             {renderNavigation("desktop")}
           </div>
-
-          <div className="border-t border-border p-4 space-y-3">
-            <div className="rounded-xl bg-secondary p-3">
-              <p className="truncate text-sm font-semibold text-foreground">
-                {session.name}
-              </p>
-              <p className="truncate text-xs text-muted-foreground">
-                {session.email}
-              </p>
-              <Badge
-                variant={ROLE_BADGE_VARIANTS[session.role]}
-                className="mt-2 px-2.5 font-semibold"
-              >
-                {ROLE_LABELS[session.role]}
-              </Badge>
-            </div>
-            <button
-              type="button"
-              onClick={handleLogout}
-              disabled={isLoggingOut}
-              className="flex w-full min-h-11 items-center justify-center gap-2 rounded-xl border border-border bg-card px-4 py-2 text-sm font-semibold text-ink-secondary transition hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-60"
-            >
-              <LogOut className="h-4 w-4" />
-              <span>{isLoggingOut ? "Keluar..." : "Keluar"}</span>
-            </button>
-          </div>
         </aside>
 
         {/* Main Column */}
         <div className="flex min-w-0 flex-1 flex-col">
           {/* Top Bar (Mobile & Desktop Context Header) */}
-          <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-border bg-card px-4 sm:px-6">
-            <div className="flex items-center gap-3 min-w-0">
+          <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-2 border-b border-border bg-card px-4 sm:gap-3 sm:px-6">
+            <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
               <SheetTrigger asChild>
                 <button
                   type="button"
                   aria-label="Buka menu navigasi"
                   aria-expanded={mobileMenuOpen}
-                  className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-control-border bg-card px-3 text-sm font-semibold text-ink-secondary transition hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary lg:hidden"
+                  className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl border border-control-border bg-card px-3 text-sm font-semibold text-ink-secondary transition hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary lg:hidden"
                 >
                   <Menu className="h-5 w-5 shrink-0" />
                   <span>Menu</span>
@@ -371,29 +244,93 @@ export function DashboardShell({ session, children }: DashboardShellProps) {
                 <p className="truncate text-base font-bold text-foreground lg:hidden">
                   {session.tenantName}
                 </p>
-                <p className="hidden text-sm font-medium text-muted-foreground lg:block">
+                <p className="hidden truncate text-sm font-medium text-muted-foreground lg:block">
                   {APP_TAGLINE}
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-3">
-              <div className="hidden text-right sm:block">
-                <p className="text-sm font-semibold text-foreground">
-                  {session.name}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {session.tenantName} •{" "}
-                  {TIMEZONE_SHORT_LABELS[session.timezone]}
-                </p>
-              </div>
-              <Badge
-                variant={ROLE_BADGE_VARIANTS[session.role]}
-                className="h-6 px-3 font-semibold"
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={`Menu akun ${session.name}`}
+                  className="group inline-flex min-h-11 max-w-[160px] shrink-0 cursor-pointer items-center gap-2.5 rounded-full py-1.5 pl-1.5 pr-3 text-left transition-all duration-150 hover:bg-secondary/80 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary data-[state=open]:bg-secondary sm:max-w-[260px]"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold tracking-wide text-primary-foreground"
+                  >
+                    {userInitials}
+                  </span>
+                  <span className="truncate text-sm font-medium text-foreground">
+                    {session.name}
+                  </span>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-data-[state=open]:rotate-180"
+                  />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                sideOffset={8}
+                className="w-64 rounded-xl p-1.5 shadow-lg"
               >
-                {ROLE_LABELS[session.role]}
-              </Badge>
-            </div>
+                <DropdownMenuLabel className="p-2.5 font-normal">
+                  <div className="flex items-center gap-3">
+                    <span
+                      aria-hidden="true"
+                      className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-semibold text-primary"
+                    >
+                      {userInitials}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <p className="truncate text-sm font-semibold text-foreground">
+                          {session.name}
+                        </p>
+                        <span className="shrink-0 rounded-full bg-primary-soft px-2 py-0.5 text-[11px] font-medium text-primary">
+                          {ROLE_LABELS[session.role]}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                        {session.email}
+                      </p>
+                    </div>
+                  </div>
+                </DropdownMenuLabel>
+                <DropdownMenuSeparator className="my-1" />
+                {canAccess(session.role, "settings:manage") ? (
+                  <>
+                    <DropdownMenuItem
+                      asChild
+                      className="cursor-pointer rounded-lg font-medium"
+                    >
+                      <Link href="/dashboard/settings">
+                        <Settings
+                          aria-hidden="true"
+                          className="size-4 shrink-0 text-muted-foreground"
+                        />
+                        <span>Pengaturan Usaha</span>
+                      </Link>
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator className="my-1" />
+                  </>
+                ) : null}
+                <DropdownMenuItem
+                  variant="destructive"
+                  disabled={isLoggingOut}
+                  onSelect={() => {
+                    void handleLogout();
+                  }}
+                  className="cursor-pointer rounded-lg font-medium"
+                >
+                  <LogOut aria-hidden="true" className="size-4 shrink-0" />
+                  <span>{isLoggingOut ? "Keluar..." : "Keluar"}</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </header>
 
           {/* Accessible Mobile Slide-Over Drawer */}
@@ -425,26 +362,6 @@ export function DashboardShell({ session, children }: DashboardShellProps) {
 
             <div className="flex-1 overflow-y-auto px-4 py-5">
               {renderNavigation("mobile")}
-            </div>
-
-            <div className="border-t border-border p-4 space-y-3">
-              <div className="rounded-xl bg-secondary p-3">
-                <p className="truncate text-sm font-semibold text-foreground">
-                  {session.name}
-                </p>
-                <p className="truncate text-xs text-muted-foreground">
-                  {session.email}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={handleLogout}
-                disabled={isLoggingOut}
-                className="flex w-full min-h-11 items-center justify-center gap-2 rounded-xl border border-border bg-card px-4 py-2 text-sm font-semibold text-ink-secondary transition hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-60"
-              >
-                <LogOut className="h-4 w-4" />
-                <span>{isLoggingOut ? "Keluar..." : "Keluar"}</span>
-              </button>
             </div>
           </SheetContent>
 

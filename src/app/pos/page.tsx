@@ -193,6 +193,7 @@ export default async function PosPage({
   return (
     <PosWorkspace
       userName={session.name}
+      userEmail={session.email}
       userRole={session.role}
       tenant={tenantInfo}
       outlets={serializedOutlets}

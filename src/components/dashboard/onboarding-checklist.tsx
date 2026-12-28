@@ -12,8 +12,8 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import type { OnboardingChecklistStatus } from "@/services/tenant.service";
 
 interface OnboardingChecklistProps {
@@ -90,7 +90,7 @@ export function OnboardingChecklist({
   const completedCount = steps.filter((step) => step.done).length;
   const progressPercentage = Math.round((completedCount / steps.length) * 100);
 
-  async function handleToggleOnboarding() {
+  async function handleCompleteOnboarding() {
     if (isUpdating) {
       return;
     }
@@ -102,7 +102,7 @@ export function OnboardingChecklist({
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          onboardingCompleted: !status.onboardingCompleted,
+          onboardingCompleted: true,
         }),
       });
 
@@ -116,6 +116,9 @@ export function OnboardingChecklist({
         return;
       }
 
+      toast.success(
+        "Persiapan usaha selesai. Panduan disembunyikan dari Beranda.",
+      );
       router.refresh();
     } catch {
       setErrorMessage("Tidak dapat terhubung ke server.");
@@ -131,17 +134,9 @@ export function OnboardingChecklist({
     >
       <div className="space-y-3 border-b border-border pb-4">
         <div className="min-w-0 space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-base font-bold text-foreground">
-              Checklist Persiapan Usaha
-            </h2>
-            {status.onboardingCompleted ? (
-              <Badge variant="success">
-                <Check className="size-3" strokeWidth={2} />
-                <span>Selesai</span>
-              </Badge>
-            ) : null}
-          </div>
+          <h2 className="text-base font-bold text-foreground">
+            Checklist Persiapan Usaha
+          </h2>
           <p className="text-sm text-ink-secondary">
             Ikuti 5 langkah berikut agar usaha Anda siap melayani transaksi.
           </p>
@@ -154,24 +149,16 @@ export function OnboardingChecklist({
           {isOwner ? (
             <button
               type="button"
-              onClick={handleToggleOnboarding}
+              onClick={handleCompleteOnboarding}
               disabled={isUpdating}
-              className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
-                status.onboardingCompleted
-                  ? "border border-control-border bg-card text-foreground hover:bg-secondary"
-                  : "bg-primary text-primary-foreground hover:bg-primary-hover"
-              } disabled:cursor-not-allowed disabled:opacity-60`}
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-primary px-3.5 py-2 text-sm font-semibold text-primary-foreground transition hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-60"
             >
               {isUpdating ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <Check className="h-4 w-4" />
               )}
-              <span>
-                {status.onboardingCompleted
-                  ? "Buka Kembali Panduan"
-                  : "Tandai Persiapan Selesai"}
-              </span>
+              <span>Tandai Persiapan Selesai</span>
             </button>
           ) : null}
         </div>
@@ -191,7 +178,7 @@ export function OnboardingChecklist({
         />
       </div>
 
-      {!status.onboardingCompleted && status.itemCount === 0 ? (
+      {status.itemCount === 0 ? (
         <Alert variant="warning" className="mt-4 min-w-0">
           <AlertTriangle className="size-4" strokeWidth={1.75} />
           <AlertTitle>Katalog masih kosong</AlertTitle>

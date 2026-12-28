@@ -132,6 +132,7 @@ interface SettingsFormSnapshot {
   moduleShift: boolean;
   moduleCustomer: boolean;
   moduleTax: boolean;
+  showOnboardingGuide: boolean;
 }
 
 function createSettingsSnapshot(
@@ -149,6 +150,7 @@ function createSettingsSnapshot(
     moduleShift: settings.moduleShift,
     moduleCustomer: settings.moduleCustomer,
     moduleTax: settings.moduleTax,
+    showOnboardingGuide: !settings.onboardingCompleted,
   };
 }
 
@@ -185,6 +187,9 @@ export function TenantSettingsForm({
     initialSettings.moduleCustomer,
   );
   const [moduleTax, setModuleTax] = useState(initialSettings.moduleTax);
+  const [showOnboardingGuide, setShowOnboardingGuide] = useState(
+    !initialSettings.onboardingCompleted,
+  );
 
   const [isSaving, setIsSaving] = useState(false);
   const [feedback, setFeedback] = useState<{
@@ -205,7 +210,8 @@ export function TenantSettingsForm({
     moduleStock !== savedValues.moduleStock ||
     moduleShift !== savedValues.moduleShift ||
     moduleCustomer !== savedValues.moduleCustomer ||
-    moduleTax !== savedValues.moduleTax;
+    moduleTax !== savedValues.moduleTax ||
+    showOnboardingGuide !== savedValues.showOnboardingGuide;
 
   useEffect(() => {
     if (!isDirty) {
@@ -400,6 +406,7 @@ export function TenantSettingsForm({
           moduleShift,
           moduleCustomer,
           moduleTax,
+          onboardingCompleted: !showOnboardingGuide,
         }),
       });
 
@@ -436,6 +443,7 @@ export function TenantSettingsForm({
         moduleShift,
         moduleCustomer,
         moduleTax,
+        showOnboardingGuide,
       });
       setBrokenLogoUrl(null);
       setFeedback({
@@ -863,6 +871,13 @@ export function TenantSettingsForm({
               description="Terapkan perhitungan pajak/PPN pada transaksi."
               checked={moduleTax}
               onToggle={() => setModuleTax((prev) => !prev)}
+            />
+            <ModuleSwitch
+              id="show-onboarding-guide"
+              label="Panduan Persiapan di Beranda"
+              description="Tampilkan checklist 5 langkah persiapan usaha di halaman Beranda."
+              checked={showOnboardingGuide}
+              onToggle={() => setShowOnboardingGuide((prev) => !prev)}
             />
           </section>
 

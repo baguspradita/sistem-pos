@@ -301,7 +301,7 @@ function PaymentFormBody({
   if (paymentMethods.length === 0) {
     return (
       <Alert variant="destructive">
-        <AlertCircle className="size-4" />
+        <AlertCircle className="size-4" strokeWidth={1.75} />
         <AlertTitle>Metode pembayaran belum tersedia</AlertTitle>
         <AlertDescription>
           Aktifkan minimal satu metode pembayaran sebelum memproses transaksi.
@@ -327,7 +327,7 @@ function PaymentFormBody({
               <TabsTrigger
                 key={method.id}
                 value={method.id}
-                className="min-h-11 rounded-lg px-3 text-sm font-medium data-active:bg-primary data-active:text-primary-foreground data-active:hover:text-primary-foreground data-active:shadow-none"
+                className="min-h-11 rounded-lg px-2 text-center text-sm leading-tight font-medium whitespace-normal data-active:bg-primary data-active:text-primary-foreground data-active:hover:text-primary-foreground data-active:shadow-none"
               >
                 {method.name}
               </TabsTrigger>
@@ -424,7 +424,7 @@ function PaymentFormBody({
                 Kurang {formatRupiah(Math.abs(cashDifference))}
               </p>
             ) : (
-              <p className="mt-0.5 text-[28px] leading-tight font-semibold tabular-nums text-emerald-700">
+              <p className="mt-0.5 text-[28px] leading-tight font-semibold tabular-nums text-emerald-800">
                 {formatRupiah(cashDifference)}
               </p>
             )}
@@ -460,7 +460,7 @@ function PaymentFormBody({
 
       {submitError ? (
         <Alert variant="destructive" role="alert" aria-live="assertive">
-          <AlertCircle className="size-4" />
+          <AlertCircle className="size-4" strokeWidth={1.75} />
           <AlertTitle>Gagal menyimpan pembayaran</AlertTitle>
           <AlertDescription>{submitError}</AlertDescription>
         </Alert>
@@ -473,7 +473,7 @@ function PaymentFormBody({
       >
         {isSubmitting ? (
           <>
-            <Loader2 className="size-4 animate-spin" />
+            <Loader2 className="size-4 animate-spin" strokeWidth={1.75} />
             <span>Menyimpan...</span>
           </>
         ) : submitError ? (

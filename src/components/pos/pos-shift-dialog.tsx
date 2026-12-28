@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertCircle, AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -25,6 +25,13 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { addMoney, formatRupiah } from "@/lib/money";
@@ -33,6 +40,7 @@ import {
   type ApiErrorPayload,
   type SerializedShift,
 } from "./pos-types";
+import { useIsDesktopModal } from "./use-pos-viewport";
 
 interface PosShiftDialogProps {
   open: boolean;
@@ -45,9 +53,29 @@ interface PosShiftDialogProps {
   onShiftClosed: () => void;
 }
 
+function ShiftModalFooter({
+  isDesktop,
+  children,
+}: {
+  isDesktop: boolean;
+  children: ReactNode;
+}) {
+  if (isDesktop) {
+    return (
+      <DialogFooter className="-mx-6 -mb-6 mt-2 px-6">{children}</DialogFooter>
+    );
+  }
+  return (
+    <div className="mt-2 flex flex-col-reverse gap-2 border-t border-border pt-4">
+      {children}
+    </div>
+  );
+}
+
 interface OpenShiftBodyProps {
   outletId: string;
   outletName?: string | null;
+  isDesktop: boolean;
   onClose: () => void;
   onShiftOpened: (shift: SerializedShift) => void;
 }
@@ -55,6 +83,7 @@ interface OpenShiftBodyProps {
 function OpenShiftBody({
   outletId,
   outletName,
+  isDesktop,
   onClose,
   onShiftOpened,
 }: OpenShiftBodyProps) {
@@ -143,13 +172,13 @@ function OpenShiftBody({
 
       {errorMessage ? (
         <Alert variant="destructive">
-          <AlertCircle className="size-4" />
+          <AlertCircle className="size-4" strokeWidth={1.75} />
           <AlertTitle>Gagal membuka kasir</AlertTitle>
           <AlertDescription>{errorMessage}</AlertDescription>
         </Alert>
       ) : null}
 
-      <DialogFooter className="-mx-6 -mb-6 mt-2 px-6">
+      <ShiftModalFooter isDesktop={isDesktop}>
         <Button
           type="button"
           variant="outline"
@@ -162,18 +191,18 @@ function OpenShiftBody({
         <Button
           type="submit"
           disabled={isSubmitting || parsedOpeningCash === null}
-          className="h-14 min-h-14 min-w-40 text-base font-semibold"
+          className="h-14 min-h-14 w-full text-base font-semibold sm:w-auto sm:min-w-40"
         >
           {isSubmitting ? (
             <>
-              <Loader2 className="size-4 animate-spin" />
+              <Loader2 className="size-4 animate-spin" strokeWidth={1.75} />
               <span>Membuka...</span>
             </>
           ) : (
             "Buka kasir"
           )}
         </Button>
-      </DialogFooter>
+      </ShiftModalFooter>
     </form>
   );
 }
@@ -182,6 +211,7 @@ interface CloseShiftBodyProps {
   outletId: string;
   outletName?: string | null;
   initialShift: SerializedShift;
+  isDesktop: boolean;
   onClose: () => void;
   onShiftClosed: () => void;
 }
@@ -216,11 +246,14 @@ function CloseShiftBody({
   outletId,
   outletName,
   initialShift,
+  isDesktop,
   onClose,
   onShiftClosed,
 }: CloseShiftBodyProps) {
   const [shiftSummary, setShiftSummary] = useState<SerializedShift>(initialShift);
-  const [isRefreshing, setIsRefreshing] = useState(true);
+  const [isRefreshingSummary, setIsRefreshingSummary] = useState(true);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [actualCashInput, setActualCashInput] = useState("");
   const [noteInput, setNoteInput] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -229,24 +262,50 @@ function CloseShiftBody({
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch(`/api/shifts/current?outletId=${encodeURIComponent(outletId)}`, {
-      signal: controller.signal,
-    })
-      .then((res) => res.json())
-      .then((payload: { shift?: SerializedShift | null }) => {
+
+    async function loadShiftSummary() {
+      try {
+        const response = await fetch(
+          `/api/shifts/current?outletId=${encodeURIComponent(outletId)}`,
+          { signal: controller.signal },
+        );
+        if (!response.ok) {
+          throw new Error("Summary refresh failed");
+        }
+        const payload = (await response.json()) as {
+          shift?: SerializedShift | null;
+        };
         if (payload?.shift) {
           setShiftSummary(payload.shift);
         }
-      })
-      .catch(() => {})
-      .finally(() => {
         if (!controller.signal.aborted) {
-          setIsRefreshing(false);
+          setRefreshError(null);
         }
-      });
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") {
+          return;
+        }
+        if (!controller.signal.aborted) {
+          setRefreshError(
+            "Ringkasan kas terbaru gagal dimuat. Data yang tampil mungkin belum mutakhir.",
+          );
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsRefreshingSummary(false);
+        }
+      }
+    }
 
+    void loadShiftSummary();
     return () => controller.abort();
-  }, [outletId]);
+  }, [outletId, refreshTrigger]);
+
+  function handleRetryRefreshSummary() {
+    setIsRefreshingSummary(true);
+    setRefreshError(null);
+    setRefreshTrigger((prev) => prev + 1);
+  }
 
   const cashSales = shiftSummary.cashSales ?? 0;
   const expectedCash =
@@ -259,7 +318,7 @@ function CloseShiftBody({
   const isNoteMissing = requiresNote && trimmedNote.length === 0;
 
   const canSubmit =
-    !isRefreshing &&
+    !isRefreshingSummary &&
     !isSubmitting &&
     parsedActualCash !== null &&
     !isNoteMissing;
@@ -324,7 +383,7 @@ function CloseShiftBody({
           <p className="mb-2 text-xs font-medium text-muted-foreground">
             {outletName ? `Ringkasan kas ${outletName}` : "Ringkasan kas toko"}
           </p>
-          {isRefreshing ? (
+          {isRefreshingSummary ? (
             <div className="space-y-2">
               <Skeleton className="h-5 w-full" />
               <Skeleton className="h-5 w-full" />
@@ -355,6 +414,32 @@ function CloseShiftBody({
             </div>
           )}
         </div>
+
+        {refreshError ? (
+          <Alert variant="warning" className="min-w-0">
+            <AlertTriangle
+              aria-hidden="true"
+              className="size-4"
+              strokeWidth={1.75}
+            />
+            <AlertTitle className="font-semibold">
+              Gagal menyegarkan ringkasan kas
+            </AlertTitle>
+            <AlertDescription className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <span>{refreshError}</span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleRetryRefreshSummary}
+                disabled={isRefreshingSummary}
+                className="min-h-11 shrink-0"
+              >
+                Coba muat ulang
+              </Button>
+            </AlertDescription>
+          </Alert>
+        ) : null}
 
         <div className="space-y-1.5">
           <Label htmlFor="pos-actual-cash">Kas fisik</Label>
@@ -442,13 +527,13 @@ function CloseShiftBody({
 
         {errorMessage ? (
           <Alert variant="destructive">
-            <AlertCircle className="size-4" />
+            <AlertCircle className="size-4" strokeWidth={1.75} />
             <AlertTitle>Gagal menutup kasir</AlertTitle>
             <AlertDescription>{errorMessage}</AlertDescription>
           </Alert>
         ) : null}
 
-        <DialogFooter className="-mx-6 -mb-6 mt-2 px-6">
+        <ShiftModalFooter isDesktop={isDesktop}>
           <Button
             type="button"
             variant="outline"
@@ -461,11 +546,11 @@ function CloseShiftBody({
           <Button
             type="submit"
             disabled={!canSubmit}
-            className="min-h-11 min-w-36 font-semibold"
+            className="min-h-11 w-full font-semibold sm:w-auto sm:min-w-36"
           >
             Tutup kasir
           </Button>
-        </DialogFooter>
+        </ShiftModalFooter>
       </form>
 
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
@@ -489,7 +574,7 @@ function CloseShiftBody({
             >
               {isSubmitting ? (
                 <>
-                  <Loader2 className="size-4 animate-spin" />
+                  <Loader2 className="size-4 animate-spin" strokeWidth={1.75} />
                   <span>Menutup...</span>
                 </>
               ) : (
@@ -513,50 +598,69 @@ export function PosShiftDialog({
   onShiftOpened,
   onShiftClosed,
 }: PosShiftDialogProps) {
+  const isDesktop = useIsDesktopModal();
   const normalizedOutletName = outletName?.trim() || null;
+  const title = mode === "close" ? "Tutup kasir" : "Buka kasir";
+  const description = `${normalizedOutletName ? `${normalizedOutletName} · ` : ""}${
+    mode === "close"
+      ? "Hitung kas fisik di laci sebelum mengakhiri shift."
+      : "Catat saldo awal laci kasir sebelum memulai transaksi."
+  }`;
+
+  const body =
+    open && mode === "open" ? (
+      <OpenShiftBody
+        key={`open-${outletId}`}
+        outletId={outletId}
+        outletName={normalizedOutletName}
+        isDesktop={isDesktop}
+        onClose={() => onOpenChange(false)}
+        onShiftOpened={onShiftOpened}
+      />
+    ) : open && mode === "close" && currentShift ? (
+      <CloseShiftBody
+        key={`close-${currentShift.id}`}
+        outletId={outletId}
+        outletName={normalizedOutletName}
+        initialShift={currentShift}
+        isDesktop={isDesktop}
+        onClose={() => onOpenChange(false)}
+        onShiftClosed={onShiftClosed}
+      />
+    ) : null;
+
+  if (isDesktop) {
+    return (
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent
+          className={
+            mode === "close"
+              ? "max-h-[92vh] overflow-y-auto p-6 sm:max-w-[520px]"
+              : "max-h-[92vh] overflow-y-auto p-6 sm:max-w-[420px]"
+          }
+        >
+          <DialogHeader>
+            <DialogTitle>{title}</DialogTitle>
+            <DialogDescription>{description}</DialogDescription>
+          </DialogHeader>
+          {body}
+        </DialogContent>
+      </Dialog>
+    );
+  }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        className={
-          mode === "close"
-            ? "max-h-[92vh] overflow-y-auto p-6 sm:max-w-[520px]"
-            : "max-h-[92vh] overflow-y-auto p-6 sm:max-w-[420px]"
-        }
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent
+        side="bottom"
+        className="max-h-[90vh] overflow-y-auto rounded-t-2xl p-5"
       >
-        <DialogHeader>
-          <DialogTitle>
-            {mode === "close" ? "Tutup kasir" : "Buka kasir"}
-          </DialogTitle>
-          <DialogDescription>
-            {normalizedOutletName ? `${normalizedOutletName} · ` : ""}
-            {mode === "close"
-              ? "Hitung kas fisik di laci sebelum mengakhiri shift."
-              : "Catat saldo awal laci kasir sebelum memulai transaksi."}
-          </DialogDescription>
-        </DialogHeader>
-
-        {open && mode === "open" ? (
-          <OpenShiftBody
-            key={`open-${outletId}`}
-            outletId={outletId}
-            outletName={normalizedOutletName}
-            onClose={() => onOpenChange(false)}
-            onShiftOpened={onShiftOpened}
-          />
-        ) : null}
-
-        {open && mode === "close" && currentShift ? (
-          <CloseShiftBody
-            key={`close-${currentShift.id}`}
-            outletId={outletId}
-            outletName={normalizedOutletName}
-            initialShift={currentShift}
-            onClose={() => onOpenChange(false)}
-            onShiftClosed={onShiftClosed}
-          />
-        ) : null}
-      </DialogContent>
-    </Dialog>
+        <SheetHeader className="p-0 pb-3">
+          <SheetTitle>{title}</SheetTitle>
+          <SheetDescription>{description}</SheetDescription>
+        </SheetHeader>
+        {body}
+      </SheetContent>
+    </Sheet>
   );
 }

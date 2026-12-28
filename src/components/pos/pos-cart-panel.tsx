@@ -22,7 +22,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Separator } from "@/components/ui/separator";
 import {
   Sheet,
   SheetContent,
@@ -66,6 +65,7 @@ interface PosCartPanelProps {
   onMobileSheetOpenChange: (open: boolean) => void;
 }
 
+const DECIMAL_STEP_MILLIS = 100;
 const ZERO_QUANTITY_PATTERN = /^0+([.,]0+)?$/;
 const DECIMAL_NUMBER_PATTERN = /^\d+\.\d+$/;
 const EXCESS_DECIMAL_PATTERN = /^\d+\.\d{4,}$/;
@@ -235,7 +235,7 @@ function CartLineRow({
                 onClick={() => onDecrementLine(line)}
                 aria-label={`Kurangi jumlah ${line.name}`}
               >
-                <Minus className="size-4" />
+                <Minus className="size-4" strokeWidth={1.75} />
               </Button>
             </TooltipTrigger>
             <TooltipContent>Kurangi</TooltipContent>
@@ -259,7 +259,7 @@ function CartLineRow({
                 onClick={() => onStepLine(line.itemId, 1)}
                 aria-label={`Tambah jumlah ${line.name}`}
               >
-                <Plus className="size-4" />
+                <Plus className="size-4" strokeWidth={1.75} />
               </Button>
             </TooltipTrigger>
             <TooltipContent>Tambah</TooltipContent>
@@ -282,7 +282,7 @@ function CartLineRow({
               aria-label={`Hapus ${line.name}`}
               className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
             >
-              <Trash2 className="size-4" />
+              <Trash2 className="size-4" strokeWidth={1.75} />
             </Button>
           </TooltipTrigger>
           <TooltipContent>Hapus baris</TooltipContent>
@@ -366,6 +366,20 @@ export function PosCartPanel({
 
   function handleDecrement(line: PosCartLine) {
     const currentMillis = quantityToMillis(line.quantity);
+    if (line.unitAllowDecimal) {
+      if (currentMillis > QUANTITY_SCALE) {
+        onStepLine(line.itemId, -1);
+        return;
+      }
+      if (currentMillis > DECIMAL_STEP_MILLIS) {
+        const nextMillis = currentMillis - DECIMAL_STEP_MILLIS;
+        onSetLineQuantity(line.itemId, millisToQuantityDecimal(nextMillis));
+        return;
+      }
+      handleQuickRemove(line);
+      return;
+    }
+
     if (currentMillis <= QUANTITY_SCALE) {
       handleQuickRemove(line);
       return;
@@ -441,7 +455,7 @@ export function PosCartPanel({
             }}
             className="mt-4 min-h-11"
           >
-            <Search className="size-4" />
+            <Search className="size-4" strokeWidth={1.75} />
             <span>Fokus ke pencarian</span>
           </Button>
         </div>
@@ -465,13 +479,15 @@ export function PosCartPanel({
       )}
 
       <div className="shrink-0 border-t border-border bg-card p-4">
-        <div className="flex items-center justify-between text-sm text-muted-foreground">
-          <span>Subtotal</span>
-          <span className="tabular-nums">{formatRupiah(totals.subtotal)}</span>
-        </div>
-        <Separator className="my-2" />
         <div className="mb-3 flex items-baseline justify-between gap-2">
-          <span className="text-sm font-semibold text-foreground">Total</span>
+          <div className="min-w-0">
+            <span className="block text-sm font-semibold text-foreground">
+              Total
+            </span>
+            <span className="block text-xs text-muted-foreground tabular-nums">
+              {countLabel}
+            </span>
+          </div>
           <span className="text-4xl font-semibold tracking-tight tabular-nums text-foreground">
             {formatRupiah(totals.total)}
           </span>

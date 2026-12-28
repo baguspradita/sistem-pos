@@ -243,6 +243,7 @@ export function PosCatalogGrid({
               >
                 <Star
                   aria-hidden="true"
+                  strokeWidth={1.75}
                   className={
                     selectedCategoryId === FAVORITES_TAB
                       ? "size-4 fill-current"
@@ -280,6 +281,7 @@ export function PosCatalogGrid({
           <div className="relative min-w-0 flex-1">
             <Search
               aria-hidden="true"
+              strokeWidth={1.75}
               className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground"
             />
             <Input
@@ -306,7 +308,7 @@ export function PosCatalogGrid({
                     aria-label="Hapus pencarian"
                     className="absolute top-1/2 right-0 -translate-y-1/2"
                   >
-                    <X className="size-4" />
+                    <X className="size-4" strokeWidth={1.75} />
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent>Hapus pencarian</TooltipContent>
@@ -317,7 +319,7 @@ export function PosCatalogGrid({
           <div
             role="group"
             aria-label="Mode tampilan menu"
-            className="inline-flex min-h-11 shrink-0 items-stretch rounded-lg border border-border bg-muted"
+            className="inline-flex min-h-11 shrink-0 items-stretch gap-1 rounded-lg border border-border bg-muted"
           >
             <button
               type="button"
@@ -329,7 +331,11 @@ export function PosCatalogGrid({
                   : "border-transparent font-medium text-ink-secondary hover:text-foreground"
               }`}
             >
-              <LayoutGrid aria-hidden="true" className="size-4 shrink-0" />
+              <LayoutGrid
+                aria-hidden="true"
+                className="size-4 shrink-0"
+                strokeWidth={1.75}
+              />
               <span>Padat</span>
             </button>
             <button
@@ -342,7 +348,11 @@ export function PosCatalogGrid({
                   : "border-transparent font-medium text-ink-secondary hover:text-foreground"
               }`}
             >
-              <ImageIcon aria-hidden="true" className="size-4 shrink-0" />
+              <ImageIcon
+                aria-hidden="true"
+                className="size-4 shrink-0"
+                strokeWidth={1.75}
+              />
               <span>Foto</span>
             </button>
           </div>
@@ -351,7 +361,7 @@ export function PosCatalogGrid({
 
       <ScrollArea className="mt-3 min-h-0 flex-1">
         {isLoading ? (
-          <div className="grid grid-cols-2 gap-3 pb-4 lg:grid-cols-3 xl:grid-cols-4 xl:gap-4">
+          <div className="grid grid-cols-2 gap-3 pb-4 md:grid-cols-3 xl:grid-cols-4 xl:gap-4">
             {Array.from({ length: 6 }).map((_, index) =>
               viewMode === "photo" ? (
                 <div
@@ -470,7 +480,7 @@ export function PosCatalogGrid({
             />
           )
         ) : (
-          <div className="grid grid-cols-2 gap-3 pb-4 lg:grid-cols-3 xl:grid-cols-4 xl:gap-4">
+          <div className="grid grid-cols-2 gap-3 pb-4 md:grid-cols-3 xl:grid-cols-4 xl:gap-4">
             {filteredItems.map((item) => {
               const outOfStock = isItemOutOfStock(item, moduleStock);
               const stockBadge = renderStockBadge(item, moduleStock);
@@ -518,12 +528,14 @@ export function PosCatalogGrid({
                           {item.type === "jasa" ? (
                             <Wrench
                               aria-hidden="true"
-                              className="size-8 stroke-[1.5]"
+                              className="size-8"
+                              strokeWidth={1.75}
                             />
                           ) : (
                             <Package
                               aria-hidden="true"
-                              className="size-8 stroke-[1.5]"
+                              className="size-8"
+                              strokeWidth={1.75}
                             />
                           )}
                         </div>
@@ -561,12 +573,16 @@ export function PosCatalogGrid({
                   onClick={() => onAddItem(item)}
                   className={`flex min-h-28 flex-col justify-between rounded-xl border p-3 text-left transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     outOfStock
-                      ? "cursor-not-allowed border-border bg-muted/60 opacity-60"
+                      ? "cursor-not-allowed border-border bg-secondary/50"
                       : "cursor-pointer border-border bg-card hover:border-primary-border hover:bg-primary-soft/60 active:bg-primary-soft"
                   }`}
                 >
                   <div className="min-w-0 space-y-1">
-                    <p className="line-clamp-2 text-sm leading-[18px] font-medium text-foreground">
+                    <p
+                      className={`line-clamp-2 text-sm leading-[18px] font-medium ${
+                        outOfStock ? "text-muted-foreground" : "text-foreground"
+                      }`}
+                    >
                       {item.name}
                     </p>
                     {item.unitAllowDecimal ? (
@@ -576,8 +592,12 @@ export function PosCatalogGrid({
                     ) : null}
                   </div>
 
-                  <div className="mt-3 flex items-end justify-between gap-2">
-                    <span className="text-lg font-semibold tabular-nums text-foreground">
+                  <div className="mt-3 flex flex-wrap items-end justify-between gap-2">
+                    <span
+                      className={`text-lg font-semibold tabular-nums ${
+                        outOfStock ? "text-muted-foreground" : "text-foreground"
+                      }`}
+                    >
                       {formatRupiah(item.price)}
                     </span>
                     {stockBadge}

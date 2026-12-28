@@ -82,6 +82,8 @@ function ReceiptPaper({
           <img
             src={activeLogoUrl}
             alt={`Logo ${tenant.name}`}
+            width={140}
+            height={48}
             onError={() => setBrokenLogoUrl(activeLogoUrl)}
             className="mx-auto mb-1.5 max-h-12 max-w-[140px] object-contain grayscale"
           />
@@ -248,7 +250,7 @@ export function PosReceiptDialog({
 
       {sale.hasPriceDiscrepancy ? (
         <Alert>
-          <AlertTriangle className="size-4" />
+          <AlertTriangle className="size-4" strokeWidth={1.75} />
           <AlertTitle>Harga disesuaikan</AlertTitle>
           <AlertDescription>
             Harga produk di server berbeda dari tampilan awal, total struk memakai
@@ -276,7 +278,7 @@ export function PosReceiptDialog({
         onClick={handlePrint}
         className="min-h-11 flex-1 sm:flex-none"
       >
-        <Printer className="size-4" />
+        <Printer className="size-4" strokeWidth={1.75} />
         <span>Cetak struk</span>
       </Button>
       <Button

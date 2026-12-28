@@ -86,6 +86,7 @@ interface ApiStockOverviewPayload {
 
 interface PosWorkspaceProps {
   userName: string;
+  userEmail: string;
   userRole: UserRole;
   tenant: PosTenantInfo;
   outlets: PosOutletOption[];
@@ -161,6 +162,7 @@ function getCartTotalAmount(lines: PosCartLine[]): number {
 
 export function PosWorkspace({
   userName,
+  userEmail,
   userRole,
   tenant,
   outlets,
@@ -395,6 +397,10 @@ export function PosWorkspace({
         if (!itemsRes.ok || !stockRes.ok || !shiftRes.ok) {
           if (showLoadingSkeleton) {
             setCatalogError("Katalog gagal dimuat. Periksa koneksi.");
+          } else {
+            toast.warning(
+              "Stok terbaru gagal disinkronkan. Muat ulang halaman jika saldo stok tampak belum berubah.",
+            );
           }
           return;
         }
@@ -462,6 +468,10 @@ export function PosWorkspace({
         }
         if (showLoadingSkeleton) {
           setCatalogError("Katalog gagal dimuat. Periksa koneksi.");
+        } else {
+          toast.warning(
+            "Stok terbaru gagal disinkronkan. Muat ulang halaman jika saldo stok tampak belum berubah.",
+          );
         }
       } finally {
         if (!controller.signal.aborted && showLoadingSkeleton) {
@@ -828,6 +838,7 @@ export function PosWorkspace({
       return;
     }
     if (tenant.moduleShift && !currentShift) {
+      setMobileCartOpen(false);
       toast.info("Buka kasir dulu sebelum menyelesaikan pembayaran");
       setShiftDialogState({ open: true, mode: "open" });
       return;
@@ -835,6 +846,7 @@ export function PosWorkspace({
     if (!checkoutIdempotencyKey) {
       setCheckoutIdempotencyKey(uuidv7());
     }
+    setMobileCartOpen(false);
     setPaymentOpen(true);
   }, [
     cartLines.length,
@@ -863,6 +875,7 @@ export function PosWorkspace({
   useEffect(() => {
     function onGlobalKeyDown(event: globalThis.KeyboardEvent) {
       const modalActive =
+        mobileCartOpen ||
         paymentOpen ||
         receiptOpen ||
         shiftDialogState.open ||
@@ -870,7 +883,12 @@ export function PosWorkspace({
         pendingOutletId !== null;
 
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-        if (!paymentOpen && !receiptOpen && !shiftDialogState.open) {
+        if (
+          !mobileCartOpen &&
+          !paymentOpen &&
+          !receiptOpen &&
+          !shiftDialogState.open
+        ) {
           event.preventDefault();
           setCommandOpen((prev) => !prev);
         }
@@ -904,6 +922,7 @@ export function PosWorkspace({
   }, [
     commandOpen,
     handleOpenPayment,
+    mobileCartOpen,
     paymentOpen,
     pendingOutletId,
     receiptOpen,
@@ -915,6 +934,7 @@ export function PosWorkspace({
   return (
     <TooltipProvider delayDuration={300}>
       <div className="flex h-dvh flex-col overflow-hidden bg-background">
+        <h1 className="sr-only">Layar Kasir POS {tenant.name}</h1>
         <div
           role="status"
           aria-live="polite"
@@ -928,6 +948,7 @@ export function PosWorkspace({
           tenantLogoUrl={tenant.logoUrl}
           timezone={tenant.timezone}
           userName={userName}
+          userEmail={userEmail}
           userRole={userRole}
           outlets={outlets}
           selectedOutletId={selectedOutletId}
