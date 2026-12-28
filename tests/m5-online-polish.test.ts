@@ -171,8 +171,10 @@ describe("Online Mode Polish: logoUrl validator & secure local storage", () => {
 
   it("enforces magic bytes, size limit, replacement cleanup, and deletion in isolated storage", async () => {
     const previousDir = process.env.TENANT_LOGO_DIR;
+    const previousDriver = process.env.STORAGE_DRIVER;
     const tempDir = mkdtempSync(path.join(tmpdir(), "pos-logo-test-"));
     process.env.TENANT_LOGO_DIR = tempDir;
+    process.env.STORAGE_DRIVER = "local";
 
     const tenantId = uuidv7();
     const pngBuf = Buffer.from([
@@ -227,6 +229,11 @@ describe("Online Mode Polish: logoUrl validator & secure local storage", () => {
         delete process.env.TENANT_LOGO_DIR;
       } else {
         process.env.TENANT_LOGO_DIR = previousDir;
+      }
+      if (previousDriver === undefined) {
+        delete process.env.STORAGE_DRIVER;
+      } else {
+        process.env.STORAGE_DRIVER = previousDriver;
       }
       rmSync(tempDir, { recursive: true, force: true });
     }

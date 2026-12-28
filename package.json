@@ -14,7 +14,8 @@
     "db:seed": "tsx scripts/db-seed.ts",
     "db:fresh": "tsx scripts/db-fresh.ts",
     "check:storage": "tsx scripts/check-storage.ts",
-    "cleanup:storage": "tsx scripts/cleanup-storage.ts"
+    "cleanup:storage": "tsx scripts/cleanup-storage.ts",
+    "migrate:item-images": "tsx scripts/migrate-item-images.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1197.0",

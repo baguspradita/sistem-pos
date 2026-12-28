@@ -13,6 +13,8 @@ if (fs.existsSync(envFilePath)) {
 
 // Keep test suites deterministic even when local .env runs in SINGLE_TENANT_MODE=true.
 process.env.SINGLE_TENANT_MODE = "false";
+// Keep automated tests isolated on local temp dirs instead of live S3/R2/B2 from .env.
+process.env.STORAGE_DRIVER = "local";
 
 export default defineConfig({
   resolve: {

@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, promises as fs } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { PaymentMethodType, UserRole } from "@/db/schema.mysql";
@@ -24,6 +24,8 @@ const CASHIER_EMAIL = "kasir@demo.id";
 const OPENING_CASH = 200_000;
 const VOID_REASON = "Salah input pesanan pelanggan";
 const STOCK_IN_REASON = "Stok awal data demo";
+const BYTES_PER_KB = 1024;
+const MENU_IMAGE_FILE_NAME_PATTERN = /^[a-z0-9-]+\.(?:jpg|jpeg|png|webp)$/i;
 
 interface DemoCategorySeed {
   name: string;
@@ -44,7 +46,7 @@ interface DemoItemSeed {
   unitName: string;
   price: number;
   isFavorite: boolean;
-  imageUrl: string;
+  imageFileName: string;
   initialStock: number;
 }
 
@@ -104,7 +106,7 @@ const DEMO_ITEMS: readonly DemoItemSeed[] = [
     unitName: "porsi",
     price: 28_000,
     isFavorite: true,
-    imageUrl: "/images/menu/nasi-goreng.jpg",
+    imageFileName: "nasi-goreng.jpg",
     initialStock: 34,
   },
   {
@@ -114,7 +116,7 @@ const DEMO_ITEMS: readonly DemoItemSeed[] = [
     unitName: "porsi",
     price: 32_000,
     isFavorite: true,
-    imageUrl: "/images/menu/ayam-bakar.jpg",
+    imageFileName: "ayam-bakar.jpg",
     initialStock: 6,
   },
   {
@@ -124,7 +126,7 @@ const DEMO_ITEMS: readonly DemoItemSeed[] = [
     unitName: "porsi",
     price: 24_000,
     isFavorite: false,
-    imageUrl: "/images/menu/mie-tek-tek.jpg",
+    imageFileName: "mie-tek-tek.jpg",
     initialStock: 27,
   },
   {
@@ -134,7 +136,7 @@ const DEMO_ITEMS: readonly DemoItemSeed[] = [
     unitName: "pcs",
     price: 17_000,
     isFavorite: true,
-    imageUrl: "/images/menu/kopi-susu.jpg",
+    imageFileName: "kopi-susu.jpg",
     initialStock: 38,
   },
   {
@@ -144,7 +146,7 @@ const DEMO_ITEMS: readonly DemoItemSeed[] = [
     unitName: "pcs",
     price: 8_000,
     isFavorite: true,
-    imageUrl: "/images/menu/es-teh.jpg",
+    imageFileName: "es-teh.jpg",
     initialStock: 43,
   },
   {
@@ -154,7 +156,7 @@ const DEMO_ITEMS: readonly DemoItemSeed[] = [
     unitName: "pcs",
     price: 14_000,
     isFavorite: false,
-    imageUrl: "/images/menu/teh-tarik.jpg",
+    imageFileName: "teh-tarik.jpg",
     initialStock: 30,
   },
   {
@@ -164,7 +166,7 @@ const DEMO_ITEMS: readonly DemoItemSeed[] = [
     unitName: "pcs",
     price: 16_000,
     isFavorite: false,
-    imageUrl: "/images/menu/kentang-goreng.jpg",
+    imageFileName: "kentang-goreng.jpg",
     initialStock: 24,
   },
   {
@@ -174,7 +176,7 @@ const DEMO_ITEMS: readonly DemoItemSeed[] = [
     unitName: "pcs",
     price: 18_000,
     isFavorite: false,
-    imageUrl: "/images/menu/roti-bakar.jpg",
+    imageFileName: "roti-bakar.jpg",
     initialStock: 21,
   },
   {
@@ -184,7 +186,7 @@ const DEMO_ITEMS: readonly DemoItemSeed[] = [
     unitName: "pcs",
     price: 18_000,
     isFavorite: false,
-    imageUrl: "/images/menu/brownies.jpg",
+    imageFileName: "brownies.jpg",
     initialStock: 5,
   },
 ];
@@ -292,6 +294,36 @@ function formatQuantityDecimal(quantity: number): string {
   return `${quantity}.000`;
 }
 
+function normalizePathForCompare(targetPath: string): string {
+  const resolved = path.resolve(targetPath);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+async function readDemoMenuImage(
+  menuRealDir: string,
+  fileName: string,
+): Promise<Buffer> {
+  if (!MENU_IMAGE_FILE_NAME_PATTERN.test(fileName)) {
+    throw new Error(`Nama file gambar menu demo tidak valid: "${fileName}".`);
+  }
+  const candidatePath = path.resolve(menuRealDir, fileName);
+  const realTarget = await fs.realpath(/*turbopackIgnore: true*/ candidatePath);
+  const baseNormalized = normalizePathForCompare(menuRealDir);
+  const prefix = baseNormalized.endsWith(path.sep)
+    ? baseNormalized
+    : `${baseNormalized}${path.sep}`;
+  if (!normalizePathForCompare(realTarget).startsWith(prefix)) {
+    throw new Error(
+      `File gambar menu demo berada di luar direktori sumber: "${fileName}".`,
+    );
+  }
+  const stat = await fs.stat(realTarget);
+  if (!stat.isFile()) {
+    throw new Error(`Sumber gambar menu demo bukan file: "${fileName}".`);
+  }
+  return fs.readFile(realTarget);
+}
+
 function toTenantContext(
   tenantId: string,
   userId: string,
@@ -389,7 +421,11 @@ export async function runDemoSeed(): Promise<void> {
     { updateTenantSettings },
     { createUser, listTenantOutlets },
     { createPaymentMethod, listPaymentMethods, updatePaymentMethod },
-    { createCategory, createItem, listUnits },
+    { createCategory, createItem, listUnits, updateItemImageUrl },
+    { optimizeItemImage },
+    { deleteItemImage, saveItemImage },
+    { getStorageDriver },
+    { MAX_ITEM_IMAGE_URL_LENGTH },
     { adjustStock, listStockOverview },
     { closeShift, getCurrentShift, openShift },
     { createSale },
@@ -406,6 +442,10 @@ export async function runDemoSeed(): Promise<void> {
     import("@/services/user.service"),
     import("@/services/payment-method.service"),
     import("@/services/catalog.service"),
+    import("@/lib/storage/image-optimizer"),
+    import("@/lib/storage/item-image"),
+    import("@/lib/storage/object-storage"),
+    import("@/lib/validators/catalog"),
     import("@/services/stock.service"),
     import("@/services/shift.service"),
     import("@/services/checkout.service"),
@@ -517,6 +557,13 @@ export async function runDemoSeed(): Promise<void> {
     tenantUnits.map((unit) => [unit.name.toLowerCase(), unit.id]),
   );
 
+  const menuImageDir = path.resolve(process.cwd(), "public", "images", "menu");
+  const menuRealDir = await fs.realpath(/*turbopackIgnore: true*/ menuImageDir);
+  const storageDriver = getStorageDriver();
+  let uploadedPhotoCount = 0;
+  let totalOriginalBytes = 0;
+  let totalOptimizedBytes = 0;
+
   const itemBySku = new Map<string, { id: string; name: string; price: number }>();
   for (const itemSeed of DEMO_ITEMS) {
     const categoryId = categoryIdByKey.get(itemSeed.categoryName.toLowerCase());
@@ -537,8 +584,38 @@ export async function runDemoSeed(): Promise<void> {
       price: itemSeed.price,
       trackStock: true,
       isFavorite: itemSeed.isFavorite,
-      imageUrl: itemSeed.imageUrl,
+      imageUrl: null,
     });
+
+    const rawBuffer = await readDemoMenuImage(menuRealDir, itemSeed.imageFileName);
+    const optimized = await optimizeItemImage(rawBuffer);
+    const saved = await saveItemImage(tenantId, createdItem.id, optimized.buffer);
+
+    const version = Date.now();
+    let imageUrl: string;
+    if (saved.publicUrl !== null) {
+      const versioned = `${saved.publicUrl}?v=${version}`;
+      if (versioned.length > MAX_ITEM_IMAGE_URL_LENGTH) {
+        await deleteItemImage(tenantId, createdItem.id).catch(() => undefined);
+        throw new Error(
+          `URL publik foto item "${itemSeed.name}" melebihi batas maksimal ${MAX_ITEM_IMAGE_URL_LENGTH} karakter.`,
+        );
+      }
+      imageUrl = versioned;
+    } else {
+      imageUrl = `/api/items/${createdItem.id}/image?v=${version}`;
+    }
+
+    try {
+      await updateItemImageUrl(ownerCtx, createdItem.id, imageUrl);
+    } catch (error) {
+      await deleteItemImage(tenantId, createdItem.id).catch(() => undefined);
+      throw error;
+    }
+
+    uploadedPhotoCount += 1;
+    totalOriginalBytes += optimized.originalSize;
+    totalOptimizedBytes += optimized.optimizedSize;
 
     await adjustStock(ownerCtx, {
       outletId,
@@ -554,6 +631,10 @@ export async function runDemoSeed(): Promise<void> {
       price: createdItem.price,
     });
   }
+
+  console.log(
+    `Foto menu diunggah: ${uploadedPhotoCount}/${DEMO_ITEMS.length} gambar dioptimasi (${(totalOriginalBytes / BYTES_PER_KB).toFixed(1)} KB -> ${(totalOptimizedBytes / BYTES_PER_KB).toFixed(1)} KB) ke storage "${storageDriver}".`,
+  );
 
   await openShift(cashierCtx, {
     outletId,

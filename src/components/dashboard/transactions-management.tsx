@@ -90,6 +90,39 @@ export interface TransactionsManagementProps {
 
 const SKELETON_ROWS = [0, 1, 2, 3, 4] as const;
 
+function renderStatusBadges(sale: SerializedSaleListItem) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {sale.status === "completed" ? (
+        <Badge variant="success">
+          <CheckCircle2
+            className="size-3"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+          <span>Lunas</span>
+        </Badge>
+      ) : (
+        <Badge variant="danger">
+          <Ban className="size-3" strokeWidth={1.75} aria-hidden="true" />
+          <span>Dibatalkan</span>
+        </Badge>
+      )}
+
+      {sale.hasPriceDiscrepancy ? (
+        <Badge variant="warning">
+          <AlertTriangle
+            className="size-3"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+          <span>Selisih Harga</span>
+        </Badge>
+      ) : null}
+    </div>
+  );
+}
+
 interface VoidSaleDialogProps {
   sale: SerializedSaleListItem | null;
   onOpenChange: (open: boolean) => void;
@@ -220,7 +253,11 @@ function VoidSaleAlertDialog({
 
         {errorMessage ? (
           <Alert variant="destructive">
-            <AlertCircle className="size-4" />
+            <AlertCircle
+              className="size-4"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
             <AlertTitle>Pembatalan gagal</AlertTitle>
             <AlertDescription>{errorMessage}</AlertDescription>
           </Alert>
@@ -241,7 +278,11 @@ function VoidSaleAlertDialog({
           >
             {isSubmitting ? (
               <>
-                <Loader2 className="size-4 animate-spin" />
+                <Loader2
+                  className="size-4 animate-spin"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
                 <span>Membatalkan...</span>
               </>
             ) : (
@@ -452,7 +493,11 @@ export function TransactionsManagement({
 
           <Button variant="outline" asChild className="min-h-11 self-start">
             <Link href="/pos">
-              <Receipt className="size-4" />
+              <Receipt
+                className="size-4"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
               <span>Buka Kasir</span>
             </Link>
           </Button>
@@ -460,7 +505,11 @@ export function TransactionsManagement({
 
         {noOutletsAssigned ? (
           <Alert variant="destructive">
-            <AlertCircle className="size-4" />
+            <AlertCircle
+              className="size-4"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
             <AlertTitle>Belum ada akses outlet aktif</AlertTitle>
             <AlertDescription>
               Akun belum terdaftar di outlet aktif mana pun. Hubungi Pemilik
@@ -470,21 +519,33 @@ export function TransactionsManagement({
         ) : null}
 
         <Card>
-          <CardContent className="p-4">
+          <CardContent className="px-4 py-0">
             <form
               onSubmit={handleApplyFilters}
-              className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-end"
+              className={
+                isMultiOutlet
+                  ? "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
+                  : "grid grid-cols-1 gap-3 sm:grid-cols-3 xl:grid-cols-[repeat(3,minmax(0,1fr))_auto] xl:items-end"
+              }
               noValidate
             >
               {isMultiOutlet ? (
-                <div className="min-w-0 space-y-1.5 lg:w-52">
-                  <Label htmlFor="tx-outlet-filter">Outlet</Label>
+                <div className="flex min-w-0 flex-col gap-1.5">
+                  <Label
+                    htmlFor="tx-outlet-filter"
+                    className="text-xs font-semibold leading-none text-ink-secondary"
+                  >
+                    Outlet
+                  </Label>
                   <Select
                     value={selectedOutletId}
                     onValueChange={handleOutletChange}
                     disabled={isLoading}
                   >
-                    <SelectTrigger id="tx-outlet-filter" className="w-full">
+                    <SelectTrigger
+                      id="tx-outlet-filter"
+                      className="h-11 w-full text-sm"
+                    >
                       <SelectValue placeholder="Pilih outlet" />
                     </SelectTrigger>
                     <SelectContent>
@@ -498,37 +559,55 @@ export function TransactionsManagement({
                 </div>
               ) : null}
 
-              <div className="min-w-0 space-y-1.5 lg:w-44">
-                <Label htmlFor="tx-date-from">Dari Tanggal</Label>
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <Label
+                  htmlFor="tx-date-from"
+                  className="text-xs font-semibold leading-none text-ink-secondary"
+                >
+                  Dari Tanggal
+                </Label>
                 <Input
                   id="tx-date-from"
                   type="date"
                   value={dateFrom}
                   onChange={(event) => setDateFrom(event.target.value)}
-                  className="min-h-11"
+                  className="h-11 w-full text-sm leading-normal"
                 />
               </div>
 
-              <div className="min-w-0 space-y-1.5 lg:w-44">
-                <Label htmlFor="tx-date-to">Sampai Tanggal</Label>
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <Label
+                  htmlFor="tx-date-to"
+                  className="text-xs font-semibold leading-none text-ink-secondary"
+                >
+                  Sampai Tanggal
+                </Label>
                 <Input
                   id="tx-date-to"
                   type="date"
                   value={dateTo}
                   onChange={(event) => setDateTo(event.target.value)}
-                  className="min-h-11"
+                  className="h-11 w-full text-sm leading-normal"
                 />
               </div>
 
-              <div className="min-w-0 space-y-1.5 lg:w-44">
-                <Label htmlFor="tx-status-filter">Status</Label>
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <Label
+                  htmlFor="tx-status-filter"
+                  className="text-xs font-semibold leading-none text-ink-secondary"
+                >
+                  Status
+                </Label>
                 <Select
                   value={statusFilter}
                   onValueChange={(value) =>
                     setStatusFilter(value as TransactionStatusFilter)
                   }
                 >
-                  <SelectTrigger id="tx-status-filter" className="w-full">
+                  <SelectTrigger
+                    id="tx-status-filter"
+                    className="h-11 w-full text-sm"
+                  >
                     <SelectValue placeholder="Pilih status" />
                   </SelectTrigger>
                   <SelectContent>
@@ -539,11 +618,17 @@ export function TransactionsManagement({
                 </Select>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 sm:col-span-2 lg:ml-auto lg:flex-nowrap">
+              <div
+                className={
+                  isMultiOutlet
+                    ? "grid grid-cols-2 gap-2 sm:col-span-2 sm:flex sm:flex-wrap sm:items-center sm:justify-end lg:col-span-4"
+                    : "grid grid-cols-2 gap-2 sm:col-span-3 sm:flex sm:flex-wrap sm:items-center sm:justify-end xl:col-span-1 xl:flex-nowrap"
+                }
+              >
                 <Button
                   type="submit"
                   disabled={isLoading || noOutletsAssigned}
-                  className="min-h-11 flex-1 sm:flex-none"
+                  className="h-11"
                 >
                   Terapkan
                 </Button>
@@ -560,10 +645,12 @@ export function TransactionsManagement({
                     })
                   }
                   aria-label="Muat ulang riwayat transaksi"
-                  className="min-h-11 min-w-11 gap-1.5"
+                  className="h-11 min-w-11 gap-1.5"
                 >
                   <RefreshCw
                     className={`size-4 ${isLoading ? "animate-spin" : ""}`}
+                    strokeWidth={1.75}
+                    aria-hidden="true"
                   />
                   <span>Muat ulang</span>
                 </Button>
@@ -573,9 +660,13 @@ export function TransactionsManagement({
                     variant="ghost"
                     disabled={isLoading}
                     onClick={handleResetFilters}
-                    className="min-h-11 gap-1.5"
+                    className="col-span-2 h-11 gap-1.5 sm:col-span-1"
                   >
-                    <RotateCcw className="size-4" />
+                    <RotateCcw
+                      className="size-4"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
                     <span>Reset filter</span>
                   </Button>
                 ) : null}
@@ -586,7 +677,11 @@ export function TransactionsManagement({
 
         {fetchError ? (
           <Alert variant="destructive">
-            <AlertCircle className="size-4" />
+            <AlertCircle
+              className="size-4"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
             <AlertTitle>Gagal memuat riwayat transaksi</AlertTitle>
             <AlertDescription className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <span>{fetchError}</span>
@@ -623,7 +718,11 @@ export function TransactionsManagement({
             ) : sales.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-3 px-6 py-12 text-center">
                 <div className="inline-flex size-10 items-center justify-center rounded-[10px] bg-secondary text-ink-secondary">
-                  <Receipt className="size-5" strokeWidth={1.75} />
+                  <Receipt
+                    className="size-5"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
                 </div>
                 <div className="space-y-1">
                   <p className="text-base font-semibold text-foreground">
@@ -653,137 +752,224 @@ export function TransactionsManagement({
                 )}
               </div>
             ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>No. Struk</TableHead>
-                    <TableHead>Waktu</TableHead>
-                    <TableHead>Kasir</TableHead>
-                    <TableHead>Metode</TableHead>
-                    <TableHead className="text-right">Total</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Aksi</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
+              <>
+                <div className="divide-y divide-border md:hidden">
                   {sales.map((sale) => {
                     const primaryRef = sale.payments[0]?.referenceNumber;
                     return (
-                      <TableRow key={sale.id}>
-                        <TableCell className="font-mono text-xs font-semibold tabular-nums sm:text-sm">
-                          {sale.receiptNumber}
-                        </TableCell>
-                        <TableCell className="tabular-nums text-muted-foreground">
-                          {formatReceiptDateTime(sale.soldAt, tenant.timezone)}
-                        </TableCell>
-                        <TableCell className="font-medium text-foreground">
-                          {sale.cashierName}
-                        </TableCell>
-                        <TableCell>
-                          <div className="min-w-0">
-                            <span className="font-medium text-foreground">
-                              {sale.paymentMethodName ?? "-"}
+                      <article key={sale.id} className="p-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 space-y-1.5">
+                            <p className="font-mono text-xs font-semibold tabular-nums text-foreground">
+                              {sale.receiptNumber}
+                            </p>
+                            {renderStatusBadges(sale)}
+                          </div>
+                          <p
+                            className={
+                              sale.status === "voided"
+                                ? "shrink-0 font-mono text-sm font-bold tabular-nums text-muted-foreground line-through"
+                                : "shrink-0 font-mono text-sm font-bold tabular-nums text-foreground"
+                            }
+                          >
+                            {formatRupiah(sale.total)}
+                          </p>
+                        </div>
+
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                          <span className="tabular-nums">
+                            {formatReceiptDateTime(
+                              sale.soldAt,
+                              tenant.timezone,
+                            )}
+                          </span>
+                          <span aria-hidden="true">&middot;</span>
+                          <span>{sale.cashierName}</span>
+                          <span aria-hidden="true">&middot;</span>
+                          <span>
+                            {sale.paymentMethodName ?? "-"}
+                            {primaryRef ? ` (Ref: ${primaryRef})` : ""}
+                          </span>
+                          {sale.status === "voided" && sale.voidReason ? (
+                            <span className="w-full break-words text-xs text-muted-foreground">
+                              Alasan: {sale.voidReason}
                             </span>
-                            {primaryRef ? (
-                              <span className="block text-xs text-muted-foreground">
-                                Ref: {primaryRef}
-                              </span>
-                            ) : null}
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-right font-semibold tabular-nums">
-                          {formatRupiah(sale.total)}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex flex-col items-start gap-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {sale.status === "completed" ? (
-                                <Badge
-                                  variant="outline"
-                                  className="border-emerald-200 bg-emerald-50 text-emerald-800"
-                                >
-                                  <CheckCircle2 className="size-3.5" />
-                                  <span>Selesai</span>
-                                </Badge>
-                              ) : (
-                                <Badge variant="destructive">
-                                  <Ban className="size-3.5" />
-                                  <span>Dibatalkan</span>
-                                </Badge>
-                              )}
+                          ) : null}
+                        </div>
 
-                              {sale.hasPriceDiscrepancy ? (
-                                <Badge
-                                  variant="outline"
-                                  className="border-amber-200 bg-amber-50 text-amber-900"
-                                >
-                                  <AlertTriangle className="size-3.5" />
-                                  <span>Selisih harga</span>
-                                </Badge>
-                              ) : null}
-                            </div>
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => void handleOpenReceipt(sale.id)}
+                            disabled={loadingDetailId === sale.id}
+                            aria-label={`Detail dan cetak ulang ${sale.receiptNumber}`}
+                            className="min-h-11 flex-1 gap-1.5"
+                          >
+                            {loadingDetailId === sale.id ? (
+                              <Loader2
+                                className="size-4 animate-spin"
+                                strokeWidth={1.75}
+                                aria-hidden="true"
+                              />
+                            ) : (
+                              <Printer
+                                className="size-4"
+                                strokeWidth={1.75}
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span>Detail / Cetak</span>
+                          </Button>
 
-                            {sale.status === "voided" && sale.voidReason ? (
-                              <p
-                                className="max-w-52 truncate text-xs text-muted-foreground"
-                                title={sale.voidReason}
-                              >
-                                {sale.voidReason}
-                              </p>
-                            ) : null}
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <div className="flex items-center justify-end gap-2">
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  onClick={() => void handleOpenReceipt(sale.id)}
-                                  disabled={loadingDetailId === sale.id}
-                                  aria-label={`Detail dan cetak ulang ${sale.receiptNumber}`}
-                                  className="min-h-11 min-w-11 gap-1.5 px-3"
-                                >
-                                  {loadingDetailId === sale.id ? (
-                                    <Loader2 className="size-4 animate-spin" />
-                                  ) : (
-                                    <Printer className="size-4" />
-                                  )}
-                                  <span>Cetak ulang</span>
-                                </Button>
-                              </TooltipTrigger>
-                              <TooltipContent>
-                                Lihat detail &amp; cetak ulang struk
-                              </TooltipContent>
-                            </Tooltip>
-
-                            {canVoid && sale.status === "completed" ? (
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <Button
-                                    type="button"
-                                    variant="destructive"
-                                    onClick={() => setVoidTarget(sale)}
-                                    aria-label={`Batalkan transaksi ${sale.receiptNumber}`}
-                                    className="min-h-11 min-w-11 gap-1.5 px-3"
-                                  >
-                                    <Ban className="size-4" />
-                                    <span>Batalkan</span>
-                                  </Button>
-                                </TooltipTrigger>
-                                <TooltipContent>
-                                  Batalkan transaksi &amp; kembalikan stok
-                                </TooltipContent>
-                              </Tooltip>
-                            ) : null}
-                          </div>
-                        </TableCell>
-                      </TableRow>
+                          {canVoid && sale.status === "completed" ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              onClick={() => setVoidTarget(sale)}
+                              aria-label={`Batalkan transaksi ${sale.receiptNumber}`}
+                              className="min-h-11 gap-1.5 border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                            >
+                              <Ban
+                                className="size-4"
+                                strokeWidth={1.75}
+                                aria-hidden="true"
+                              />
+                              <span>Batalkan</span>
+                            </Button>
+                          ) : null}
+                        </div>
+                      </article>
                     );
                   })}
-                </TableBody>
-              </Table>
+                </div>
+
+                <div className="hidden md:block">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>No. Struk</TableHead>
+                        <TableHead>Waktu</TableHead>
+                        <TableHead>Kasir</TableHead>
+                        <TableHead>Metode</TableHead>
+                        <TableHead className="text-right">Total</TableHead>
+                        <TableHead>Status</TableHead>
+                        <TableHead className="text-right">Aksi</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {sales.map((sale) => {
+                        const primaryRef = sale.payments[0]?.referenceNumber;
+                        return (
+                          <TableRow key={sale.id}>
+                            <TableCell className="font-mono text-xs font-semibold tabular-nums sm:text-sm">
+                              {sale.receiptNumber}
+                            </TableCell>
+                            <TableCell className="tabular-nums text-muted-foreground">
+                              {formatReceiptDateTime(
+                                sale.soldAt,
+                                tenant.timezone,
+                              )}
+                            </TableCell>
+                            <TableCell className="font-medium text-foreground">
+                              {sale.cashierName}
+                            </TableCell>
+                            <TableCell>
+                              <div className="min-w-0">
+                                <span className="font-medium text-foreground">
+                                  {sale.paymentMethodName ?? "-"}
+                                </span>
+                                {primaryRef ? (
+                                  <span className="block text-xs text-muted-foreground">
+                                    Ref: {primaryRef}
+                                  </span>
+                                ) : null}
+                              </div>
+                            </TableCell>
+                            <TableCell className="text-right font-semibold tabular-nums">
+                              {formatRupiah(sale.total)}
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex flex-col items-start gap-1">
+                                {renderStatusBadges(sale)}
+
+                                {sale.status === "voided" && sale.voidReason ? (
+                                  <p
+                                    className="max-w-52 truncate text-xs text-muted-foreground"
+                                    title={sale.voidReason}
+                                  >
+                                    {sale.voidReason}
+                                  </p>
+                                ) : null}
+                              </div>
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <div className="flex items-center justify-end gap-2">
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      onClick={() =>
+                                        void handleOpenReceipt(sale.id)
+                                      }
+                                      disabled={loadingDetailId === sale.id}
+                                      aria-label={`Detail dan cetak ulang ${sale.receiptNumber}`}
+                                      className="min-h-11 min-w-11 gap-1.5 px-3"
+                                    >
+                                      {loadingDetailId === sale.id ? (
+                                        <Loader2
+                                          className="size-4 animate-spin"
+                                          strokeWidth={1.75}
+                                          aria-hidden="true"
+                                        />
+                                      ) : (
+                                        <Printer
+                                          className="size-4"
+                                          strokeWidth={1.75}
+                                          aria-hidden="true"
+                                        />
+                                      )}
+                                      <span>Cetak ulang</span>
+                                    </Button>
+                                  </TooltipTrigger>
+                                  <TooltipContent>
+                                    Lihat detail &amp; cetak ulang struk
+                                  </TooltipContent>
+                                </Tooltip>
+
+                                {canVoid && sale.status === "completed" ? (
+                                  <Tooltip>
+                                    <TooltipTrigger asChild>
+                                      <Button
+                                        type="button"
+                                        variant="destructive"
+                                        onClick={() => setVoidTarget(sale)}
+                                        aria-label={`Batalkan transaksi ${sale.receiptNumber}`}
+                                        className="min-h-11 min-w-11 gap-1.5 px-3"
+                                      >
+                                        <Ban
+                                          className="size-4"
+                                          strokeWidth={1.75}
+                                          aria-hidden="true"
+                                        />
+                                        <span>Batalkan</span>
+                                      </Button>
+                                    </TooltipTrigger>
+                                    <TooltipContent>
+                                      Batalkan transaksi &amp; kembalikan stok
+                                    </TooltipContent>
+                                  </Tooltip>
+                                ) : null}
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                </div>
+              </>
             )}
           </CardContent>
         </Card>

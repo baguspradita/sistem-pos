@@ -204,9 +204,9 @@ export function DashboardShell({ session, children }: DashboardShellProps) {
 
   return (
     <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
-      <div className="min-h-screen bg-background lg:flex">
+      <div className="min-h-screen bg-background lg:flex lg:h-dvh lg:overflow-hidden">
         {/* Desktop Sidebar */}
-        <aside className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col lg:border-r lg:border-border lg:bg-sidebar">
+        <aside className="hidden lg:flex lg:h-full lg:w-64 lg:shrink-0 lg:flex-col lg:border-r lg:border-border lg:bg-sidebar">
           <div className="flex h-16 items-center gap-3 border-b border-border px-5">
             <BrandLogoMark size="md" />
             <div className="min-w-0">
@@ -225,9 +225,9 @@ export function DashboardShell({ session, children }: DashboardShellProps) {
         </aside>
 
         {/* Main Column */}
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-w-0 flex-1 flex-col lg:h-full lg:overflow-hidden">
           {/* Top Bar (Mobile & Desktop Context Header) */}
-          <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-2 border-b border-border bg-card px-4 sm:gap-3 sm:px-6">
+          <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-4 sm:gap-3 sm:px-6">
             <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
               <SheetTrigger asChild>
                 <button
@@ -365,7 +365,7 @@ export function DashboardShell({ session, children }: DashboardShellProps) {
             </div>
           </SheetContent>
 
-          <main className="min-w-0 flex-1 px-4 pt-6 pb-24 sm:px-6 lg:px-8 lg:pb-8">
+          <main className="min-w-0 flex-1 px-4 pt-6 pb-24 sm:px-6 lg:overflow-y-auto lg:px-8 lg:pb-8">
             {children}
           </main>
 

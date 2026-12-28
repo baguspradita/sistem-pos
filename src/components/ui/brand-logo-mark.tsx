@@ -9,10 +9,16 @@ const CONTAINER_SIZES: Record<BrandLogoMarkSize, string> = {
   lg: "size-12 rounded-xl",
 }
 
+const ICON_PIXELS: Record<BrandLogoMarkSize, number> = {
+  sm: 16,
+  md: 22,
+  lg: 28,
+}
+
 const ICON_SIZES: Record<BrandLogoMarkSize, string> = {
   sm: "size-4",
-  md: "size-5",
-  lg: "size-6",
+  md: "size-[22px]",
+  lg: "size-7",
 }
 
 interface BrandLogoMarkProps {
@@ -31,20 +37,15 @@ function BrandLogoMark({ size = "md", className }: BrandLogoMarkProps) {
         className
       )}
     >
-      <svg
-        viewBox="0 0 20 20"
-        fill="none"
-        className={ICON_SIZES[size]}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src="/icon-bagita.png"
+        alt=""
         aria-hidden="true"
-      >
-        <path
-          d="M5 3V17M5 10L14 3M8.5 7.8L15 17"
-          stroke="currentColor"
-          strokeWidth="2.1"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
+        width={ICON_PIXELS[size]}
+        height={ICON_PIXELS[size]}
+        className={cn("object-contain select-none", ICON_SIZES[size])}
+      />
     </span>
   )
 }
