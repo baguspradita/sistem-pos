@@ -392,11 +392,7 @@ describe("M3.1 repository penjualan, stok, pembayaran, dan shift", () => {
     const auth = await registerTrackedTenant("metode");
     const methods = await listActivePaymentMethods(db, auth.tenant.id);
 
-    expect(methods.map((method) => method.name)).toEqual([
-      "Tunai",
-      "QRIS",
-      "Transfer Bank",
-    ]);
+    expect(methods.map((method) => method.name)).toEqual(["Tunai", "QRIS"]);
 
     const cash = methods[0];
     await expect(

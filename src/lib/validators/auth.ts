@@ -1,15 +1,34 @@
 import { z } from "zod";
 import { BUSINESS_TYPES, TENANT_TIMEZONES } from "@/db/schema.mysql";
-import { INTERNAL_LOGO_URL_PATTERN } from "@/lib/constants/limits";
+import {
+  INTERNAL_LOGO_URL_PATTERN,
+  INTERNAL_QRIS_URL_PATTERN,
+} from "@/lib/constants/limits";
 
 export const STAFF_ROLES = ["manager", "cashier"] as const;
 export const RECEIPT_WIDTHS = [58, 80] as const;
 const MAX_PASSWORD_UTF8_BYTES = 72;
 const MAX_LOGO_URL_LENGTH = 512;
+const MAX_QRIS_URL_LENGTH = 512;
 const utf8Encoder = new TextEncoder();
 
 function isValidLogoUrl(value: string): boolean {
   if (INTERNAL_LOGO_URL_PATTERN.test(value)) {
+    return true;
+  }
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export function isValidQrisUrl(value: string): boolean {
+  if (value.length > MAX_QRIS_URL_LENGTH) {
+    return false;
+  }
+  if (INTERNAL_QRIS_URL_PATTERN.test(value)) {
     return true;
   }
   try {
@@ -33,6 +52,22 @@ const optionalNullableLogoUrl = z
   .refine(
     (value) => value === null || isValidLogoUrl(value),
     "URL logo harus berupa tautan https:// atau path logo internal yang valid",
+  )
+  .optional();
+
+const optionalNullableQrisUrl = z
+  .union([
+    z.string({ error: "URL gambar QRIS harus berupa teks" }).trim(),
+    z.null(),
+  ])
+  .transform((value) => (value === "" ? null : value))
+  .refine(
+    (value) => value === null || value.length <= MAX_QRIS_URL_LENGTH,
+    `URL gambar QRIS maksimal ${MAX_QRIS_URL_LENGTH} karakter`,
+  )
+  .refine(
+    (value) => value === null || isValidQrisUrl(value),
+    "URL gambar QRIS harus berupa tautan https:// atau path QRIS internal yang valid",
   )
   .optional();
 
@@ -145,6 +180,7 @@ export const updateTenantSettingsSchema = z
     phone: optionalNullableText(32, "Nomor telepon maksimal 32 karakter"),
     address: optionalNullableText(1000, "Alamat usaha maksimal 1000 karakter"),
     logoUrl: optionalNullableLogoUrl,
+    qrisImageUrl: optionalNullableQrisUrl,
     receiptWidth: z
       .union([z.literal(58), z.literal(80)], {
         error: "Lebar struk harus 58 atau 80 mm",

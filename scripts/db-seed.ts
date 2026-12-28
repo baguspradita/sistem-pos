@@ -81,18 +81,6 @@ const DEMO_CATEGORIES: readonly DemoCategorySeed[] = [
 const DEMO_PAYMENT_METHODS: readonly DemoPaymentMethodSeed[] = [
   { name: "Tunai", type: "cash", requiresReference: false, sortOrder: 1 },
   { name: "QRIS", type: "non_cash", requiresReference: true, sortOrder: 2 },
-  {
-    name: "Transfer Bank",
-    type: "non_cash",
-    requiresReference: true,
-    sortOrder: 3,
-  },
-  {
-    name: "Debit / EDC",
-    type: "non_cash",
-    requiresReference: true,
-    sortOrder: 4,
-  },
 ];
 
 // Initial stock is calibrated so after the 5 completed sales (and 1 voided
@@ -224,9 +212,9 @@ const DEMO_SALES: readonly DemoSaleSeed[] = [
     voided: false,
   },
   {
-    idempotencyKey: "seed-sale-000004-transfer-order",
-    paymentMethodName: "Transfer Bank",
-    referenceNumber: "TRF-DEMO-0001",
+    idempotencyKey: "seed-sale-000004-qris-order",
+    paymentMethodName: "QRIS",
+    referenceNumber: "QRIS-DEMO-0003",
     lines: [
       { sku: "MKN-001", quantity: 2 },
       { sku: "CML-002", quantity: 1 },

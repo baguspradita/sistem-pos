@@ -447,7 +447,7 @@ describe("M1 Zod validation schemas", () => {
 });
 
 describe("M1 registerOwnerAndTenant()", () => {
-  it("atomically creates tenant, Outlet Utama, owner, userOutlets, 4 units, 3 paymentMethods, and analytics event", async () => {
+  it("atomically creates tenant, Outlet Utama, owner, userOutlets, 4 units, 2 paymentMethods, and analytics event", async () => {
     const email = makeTestEmail("register-atomic");
     const rawPassword = "OwnerPassword123!";
     const result = await registerOwnerAndTenant({
@@ -565,13 +565,6 @@ describe("M1 registerOwnerAndTenant()", () => {
         isActive: true,
         requiresReference: true,
         sortOrder: 2,
-      },
-      {
-        name: "Transfer Bank",
-        type: "non_cash",
-        isActive: true,
-        requiresReference: true,
-        sortOrder: 3,
       },
     ]);
 

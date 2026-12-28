@@ -9,6 +9,7 @@ import type {
 import { TIMEZONE_SHORT_LABELS } from "@/lib/constants/business";
 import {
   INTERNAL_LOGO_URL_PATTERN,
+  INTERNAL_QRIS_URL_PATTERN,
   LOW_STOCK_THRESHOLD_MILLIS,
 } from "@/lib/constants/limits";
 import {
@@ -83,6 +84,7 @@ export interface PosTenantInfo {
   address: string | null;
   phone: string | null;
   logoUrl: string | null;
+  qrisImageUrl: string | null;
   timezone: TenantTimezone;
   receiptWidth: ReceiptWidth;
   receiptHeader: string | null;
@@ -268,6 +270,27 @@ export function isSafeTenantLogoUrl(
     return false;
   }
   if (INTERNAL_LOGO_URL_PATTERN.test(trimmed)) {
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export function isSafeTenantQrisUrl(
+  value: string | null | undefined,
+): value is string {
+  if (!value) {
+    return false;
+  }
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    return false;
+  }
+  if (INTERNAL_QRIS_URL_PATTERN.test(trimmed)) {
     return true;
   }
   try {

@@ -1,0 +1,1 @@
+ALTER TABLE `tenants` ADD `qris_image_url` varchar(512);

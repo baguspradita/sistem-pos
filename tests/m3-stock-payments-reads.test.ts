@@ -805,7 +805,7 @@ describe("FR-PAY-02 & FR-SET-05 Metode Pembayaran CRUD", () => {
     const allMethods = await listPaymentMethods(fixture.ownerCtx, {
       includeInactive: true,
     });
-    expect(allMethods).toHaveLength(4);
+    expect(allMethods).toHaveLength(3);
 
     for (let i = 0; i < allMethods.length - 1; i++) {
       const deactivated = await updatePaymentMethod(
@@ -877,7 +877,7 @@ describe("FR-PAY-02 & FR-SET-05 Metode Pembayaran CRUD", () => {
     );
     expect(listRes.status).toBe(200);
     const listBody = await listRes.json();
-    expect(listBody.paymentMethods).toHaveLength(3);
+    expect(listBody.paymentMethods).toHaveLength(2);
 
     const forbiddenCreateRes = await postPaymentMethodsRoute(
       makeMutationRequest(

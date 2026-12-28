@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertCircle, Loader2 } from "lucide-react";
+import { AlertCircle, Loader2, QrCode } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
@@ -25,6 +25,7 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatRupiah, MAX_MONEY_AMOUNT } from "@/lib/money";
 import {
+  isSafeTenantQrisUrl,
   parseRupiahIntegerInput,
   type ApiErrorPayload,
   type PosCartLine,
@@ -41,6 +42,7 @@ interface PosPaymentDialogProps {
   cartLines: PosCartLine[];
   totalAmount: number;
   paymentMethods: PosPaymentMethod[];
+  qrisImageUrl?: string | null;
   onSaleCreated: (sale: SerializedCheckoutSale) => void;
 }
 
@@ -155,6 +157,7 @@ interface PaymentFormBodyProps {
   cartLines: PosCartLine[];
   totalAmount: number;
   paymentMethods: PosPaymentMethod[];
+  qrisImageUrl?: string | null;
   onSaleCreated: (sale: SerializedCheckoutSale) => void;
   onSessionExpired: () => void;
 }
@@ -165,6 +168,7 @@ function PaymentFormBody({
   cartLines,
   totalAmount,
   paymentMethods,
+  qrisImageUrl,
   onSaleCreated,
   onSessionExpired,
 }: PaymentFormBodyProps) {
@@ -178,6 +182,7 @@ function PaymentFormBody({
   );
   const [cashInput, setCashInput] = useState<string>("");
   const [referenceInput, setReferenceInput] = useState<string>("");
+  const [brokenQrisUrl, setBrokenQrisUrl] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const cashInputRef = useRef<HTMLInputElement | null>(null);
@@ -204,6 +209,15 @@ function PaymentFormBody({
     defaultMethod;
 
   const isCash = selectedMethod?.type === "cash";
+  const isQrisMethod = Boolean(
+    selectedMethod && !isCash && /qris/i.test(selectedMethod.name),
+  );
+  const safeQrisUrl = isSafeTenantQrisUrl(qrisImageUrl)
+    ? qrisImageUrl.trim()
+    : null;
+  const isQrisBroken = safeQrisUrl !== null && brokenQrisUrl === safeQrisUrl;
+  const activeQrisUrl =
+    safeQrisUrl !== null && !isQrisBroken ? safeQrisUrl : null;
   const parsedCash = parseRupiahIntegerInput(cashInput);
   const cashDifference =
     isCash && parsedCash !== null ? parsedCash - totalAmount : null;
@@ -431,30 +445,70 @@ function PaymentFormBody({
           </div>
         </div>
       ) : (
-        <div className="space-y-1.5">
-          <Label htmlFor="pos-reference-number">
-            {selectedMethod?.requiresReference
-              ? "Nomor referensi (wajib, min. 4 karakter)"
-              : "Nomor referensi (opsional)"}
-          </Label>
-          <Input
-            id="pos-reference-number"
-            type="text"
-            autoFocus
-            value={referenceInput}
-            onChange={(event) => {
-              setReferenceInput(event.target.value);
-              setSubmitError(null);
-            }}
-            maxLength={128}
-            placeholder="Masukkan nomor referensi"
-            className="h-12 min-h-12 text-base"
-          />
-          {isReferenceInvalid ? (
-            <p className="text-xs font-medium text-destructive">
-              Nomor referensi minimal 4 karakter
-            </p>
+        <div className="space-y-3">
+          {isQrisMethod ? (
+            activeQrisUrl ? (
+              <div className="rounded-xl border border-border bg-white p-3.5 text-center">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={activeQrisUrl}
+                  alt="QRIS Statis toko"
+                  width={224}
+                  height={224}
+                  onError={() => setBrokenQrisUrl(activeQrisUrl)}
+                  className="mx-auto aspect-square w-52 max-w-full rounded-lg object-contain sm:w-56"
+                />
+                <p className="mt-3 text-sm font-medium text-ink-secondary">
+                  Bayar tepat{" "}
+                  <span className="font-mono font-bold tabular-nums text-foreground">
+                    {formatRupiah(totalAmount)}
+                  </span>
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                  Pindai kode QRIS di atas, pastikan nominal sesuai, lalu masukkan nomor referensi.
+                </p>
+              </div>
+            ) : (
+              <div className="flex items-start gap-2.5 rounded-xl border border-border bg-secondary/60 px-3.5 py-3 text-xs leading-relaxed text-ink-secondary">
+                <QrCode
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                  className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                />
+                <p className="min-w-0">
+                  {isQrisBroken
+                    ? "Gambar QRIS gagal dimuat. Periksa kembali unggahan di Pengaturan Usaha."
+                    : "Gambar QRIS belum diunggah. Pemilik dapat mengunggahnya di Pengaturan Usaha."}
+                </p>
+              </div>
+            )
           ) : null}
+
+          <div className="space-y-1.5">
+            <Label htmlFor="pos-reference-number">
+              {selectedMethod?.requiresReference
+                ? "Nomor referensi (wajib, min. 4 karakter)"
+                : "Nomor referensi (opsional)"}
+            </Label>
+            <Input
+              id="pos-reference-number"
+              type="text"
+              autoFocus
+              value={referenceInput}
+              onChange={(event) => {
+                setReferenceInput(event.target.value);
+                setSubmitError(null);
+              }}
+              maxLength={128}
+              placeholder="Masukkan nomor referensi"
+              className="h-12 min-h-12 text-base"
+            />
+            {isReferenceInvalid ? (
+              <p className="text-xs font-medium text-destructive">
+                Nomor referensi minimal 4 karakter
+              </p>
+            ) : null}
+          </div>
         </div>
       )}
 
@@ -494,6 +548,7 @@ export function PosPaymentDialog({
   cartLines,
   totalAmount,
   paymentMethods,
+  qrisImageUrl,
   onSaleCreated,
 }: PosPaymentDialogProps) {
   const router = useRouter();
@@ -536,6 +591,7 @@ export function PosPaymentDialog({
               cartLines={cartLines}
               totalAmount={totalAmount}
               paymentMethods={paymentMethods}
+              qrisImageUrl={qrisImageUrl}
               onSaleCreated={onSaleCreated}
               onSessionExpired={handleSessionExpired}
             />
@@ -565,6 +621,7 @@ export function PosPaymentDialog({
             cartLines={cartLines}
             totalAmount={totalAmount}
             paymentMethods={paymentMethods}
+            qrisImageUrl={qrisImageUrl}
             onSaleCreated={onSaleCreated}
             onSessionExpired={handleSessionExpired}
           />

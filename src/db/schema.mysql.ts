@@ -88,6 +88,7 @@ export const tenants = mysqlTable("tenants", {
   phone: varchar("phone", { length: 32 }),
   address: text("address"),
   logoUrl: varchar("logo_url", { length: 512 }),
+  qrisImageUrl: varchar("qris_image_url", { length: 512 }),
   receiptWidth: int("receipt_width").$type<ReceiptWidth>().notNull().default(58),
   receiptHeader: text("receipt_header"),
   receiptFooter: text("receipt_footer"),

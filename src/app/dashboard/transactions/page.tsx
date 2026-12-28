@@ -84,6 +84,7 @@ export default async function TransactionsPage({
     address: tenantSettings.address,
     phone: tenantSettings.phone,
     logoUrl: tenantSettings.logoUrl,
+    qrisImageUrl: tenantSettings.qrisImageUrl,
     timezone: tenantSettings.timezone,
     receiptWidth: tenantSettings.receiptWidth,
     receiptHeader: tenantSettings.receiptHeader,

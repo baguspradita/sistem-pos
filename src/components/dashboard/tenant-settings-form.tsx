@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Loader2,
   Lock,
+  QrCode,
   Receipt,
   Save,
   Sliders,
@@ -21,6 +22,7 @@ import {
   type ChangeEvent,
   type FormEvent,
 } from "react";
+import { toast } from "sonner";
 import { isSafeTenantLogoUrl } from "@/components/pos/pos-types";
 import { Badge } from "@/components/ui/badge";
 import type {
@@ -37,15 +39,63 @@ import {
   TIMEZONE_SHORT_LABELS,
 } from "@/lib/constants/business";
 import {
+  INTERNAL_QRIS_URL_PATTERN,
   MAX_TENANT_LOGO_BYTES,
   MAX_TENANT_LOGO_KB,
+  MAX_TENANT_QRIS_BYTES,
+  MAX_TENANT_QRIS_MB,
 } from "@/lib/constants/limits";
 
-const ALLOWED_LOGO_MIME_TYPES = new Set([
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
   "image/png",
   "image/jpeg",
   "image/webp",
 ]);
+const ALLOWED_QRIS_EXTENSION_PATTERN = /\.(png|jpe?g|webp)$/i;
+const MAX_QRIS_URL_LENGTH = 512;
+
+// Keep this client-side instead of importing from validators/auth, which imports schema.mysql at runtime.
+function isSafeTenantQrisUrl(
+  value: string | null | undefined,
+): value is string {
+  if (!value) {
+    return false;
+  }
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_QRIS_URL_LENGTH) {
+    return false;
+  }
+  if (INTERNAL_QRIS_URL_PATTERN.test(trimmed)) {
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function validateQrisFile(file: File): string | null {
+  const normalizedType = file.type.trim().toLowerCase();
+  if (normalizedType.length > 0) {
+    if (!ALLOWED_IMAGE_MIME_TYPES.has(normalizedType)) {
+      return "Format gambar QRIS harus berupa PNG, JPEG, atau WebP.";
+    }
+  } else if (!ALLOWED_QRIS_EXTENSION_PATTERN.test(file.name)) {
+    return "Format gambar QRIS harus berupa PNG, JPEG, atau WebP.";
+  }
+
+  if (file.size === 0) {
+    return "File gambar QRIS tidak boleh kosong.";
+  }
+
+  if (file.size > MAX_TENANT_QRIS_BYTES) {
+    return `Ukuran file gambar QRIS maksimal ${MAX_TENANT_QRIS_MB} MB.`;
+  }
+
+  return null;
+}
 
 export interface SerializedTenantSettings {
   id: string;
@@ -60,6 +110,7 @@ export interface SerializedTenantSettings {
   phone: string | null;
   address: string | null;
   logoUrl: string | null;
+  qrisImageUrl: string | null;
   receiptWidth: ReceiptWidth;
   receiptHeader: string | null;
   receiptFooter: string | null;
@@ -163,6 +214,12 @@ export function TenantSettingsForm({
   const [brokenLogoUrl, setBrokenLogoUrl] = useState<string | null>(null);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [isDeletingLogo, setIsDeletingLogo] = useState(false);
+  const [qrisImageUrl, setQrisImageUrl] = useState(
+    initialSettings.qrisImageUrl ?? "",
+  );
+  const [brokenQrisUrl, setBrokenQrisUrl] = useState<string | null>(null);
+  const [isUploadingQris, setIsUploadingQris] = useState(false);
+  const [isDeletingQris, setIsDeletingQris] = useState(false);
   const [receiptWidth, setReceiptWidth] = useState<ReceiptWidth>(
     initialSettings.receiptWidth,
   );
@@ -182,6 +239,7 @@ export function TenantSettingsForm({
   } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
   const logoFileInputRef = useRef<HTMLInputElement | null>(null);
+  const qrisFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const isDirty =
     name !== savedValues.name ||
@@ -218,6 +276,13 @@ export function TenantSettingsForm({
   const activePreviewLogo =
     previewLogoUrl && brokenLogoUrl !== previewLogoUrl ? previewLogoUrl : null;
   const isLogoBusy = isUploadingLogo || isDeletingLogo;
+  const trimmedQrisUrl = qrisImageUrl.trim();
+  const previewQrisUrl = isSafeTenantQrisUrl(trimmedQrisUrl)
+    ? trimmedQrisUrl
+    : null;
+  const activePreviewQris =
+    previewQrisUrl && brokenQrisUrl !== previewQrisUrl ? previewQrisUrl : null;
+  const isQrisBusy = isUploadingQris || isDeletingQris;
   const remainingOutletSlots = Math.max(
     0,
     initialSettings.maxOutlets - initialSettings.activeOutletCount,
@@ -245,7 +310,7 @@ export function TenantSettingsForm({
 
     if (
       selectedFile.type &&
-      !ALLOWED_LOGO_MIME_TYPES.has(selectedFile.type.toLowerCase())
+      !ALLOWED_IMAGE_MIME_TYPES.has(selectedFile.type.toLowerCase())
     ) {
       setFeedback({
         type: "error",
@@ -358,6 +423,82 @@ export function TenantSettingsForm({
       });
     } finally {
       setIsDeletingLogo(false);
+    }
+  }
+
+  async function handleQrisFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const selectedFile = event.target.files?.[0];
+    if (!selectedFile || isQrisBusy) {
+      return;
+    }
+
+    const validationError = validateQrisFile(selectedFile);
+    if (validationError) {
+      toast.error(validationError);
+      event.target.value = "";
+      return;
+    }
+
+    setIsUploadingQris(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", selectedFile);
+
+      const response = await fetch("/api/tenant/qris", {
+        method: "POST",
+        body: formData,
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as {
+        qrisImageUrl?: string | null;
+        error?: string;
+      };
+
+      if (!response.ok || !payload.qrisImageUrl) {
+        toast.error(payload.error ?? "Gagal mengunggah gambar QRIS.");
+        return;
+      }
+
+      setQrisImageUrl(payload.qrisImageUrl);
+      setBrokenQrisUrl(null);
+      toast.success("Gambar QRIS statis berhasil diunggah.");
+      router.refresh();
+    } catch {
+      toast.error("Tidak dapat terhubung ke server.");
+    } finally {
+      setIsUploadingQris(false);
+      event.target.value = "";
+    }
+  }
+
+  async function handleDeleteQris() {
+    if (isQrisBusy) {
+      return;
+    }
+
+    setIsDeletingQris(true);
+    try {
+      const response = await fetch("/api/tenant/qris", {
+        method: "DELETE",
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as {
+        error?: string;
+      };
+
+      if (!response.ok) {
+        toast.error(payload.error ?? "Gagal menghapus gambar QRIS.");
+        return;
+      }
+
+      setQrisImageUrl("");
+      setBrokenQrisUrl(null);
+      toast.success("Gambar QRIS statis berhasil dihapus.");
+      router.refresh();
+    } catch {
+      toast.error("Tidak dapat terhubung ke server.");
+    } finally {
+      setIsDeletingQris(false);
     }
   }
 
@@ -477,7 +618,7 @@ export function TenantSettingsForm({
       ) : null}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="space-y-6 lg:col-span-7">
+        <div className="min-w-0 space-y-6 lg:col-span-7">
           {/* Profil Usaha */}
           <section className="rounded-2xl border border-border bg-card p-6 shadow-sm space-y-4">
             <div className="flex items-center gap-2.5 border-b border-border pb-3">
@@ -661,6 +802,129 @@ export function TenantSettingsForm({
                   {fieldErrors.address[0]}
                 </p>
               ) : null}
+            </div>
+          </section>
+
+          {/* QRIS Statis */}
+          <section
+            aria-labelledby="settings-qris-heading"
+            className="min-w-0 space-y-4 rounded-2xl border border-border bg-card p-6 shadow-sm"
+          >
+            <div className="flex items-center gap-2.5 border-b border-border pb-3">
+              <QrCode
+                strokeWidth={1.75}
+                className="size-5 shrink-0 text-primary"
+                aria-hidden="true"
+              />
+              <h2
+                id="settings-qris-heading"
+                className="text-base font-bold text-foreground"
+              >
+                QRIS Statis
+              </h2>
+            </div>
+
+            <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-start">
+              <div className="flex aspect-square w-36 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-white p-2">
+                {activePreviewQris ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={activePreviewQris}
+                    alt={`QRIS Statis ${name || "Usaha"}`}
+                    width={128}
+                    height={128}
+                    onError={() => setBrokenQrisUrl(activePreviewQris)}
+                    className="h-full w-full object-contain"
+                  />
+                ) : (
+                  <div className="flex flex-col items-center justify-center gap-1.5 text-center text-muted-foreground">
+                    <QrCode
+                      strokeWidth={1.75}
+                      className="size-8"
+                      aria-hidden="true"
+                    />
+                    <span className="text-xs font-medium">Belum ada QRIS</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex min-w-0 flex-1 flex-col gap-3">
+                <p className="text-xs leading-relaxed text-ink-secondary">
+                  Tampil otomatis di layar Kasir saat metode bayar QRIS dipilih.
+                  Gambar dioptimasi agar tetap tajam saat dipindai (PNG, JPEG,
+                  atau WebP, maks. {MAX_TENANT_QRIS_MB} MB).
+                </p>
+
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <input
+                    ref={qrisFileInputRef}
+                    id="tenant-qris-file"
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(event) => void handleQrisFileChange(event)}
+                    disabled={isQrisBusy}
+                    aria-label="Pilih file gambar QRIS statis"
+                    className="sr-only"
+                  />
+                  <button
+                    type="button"
+                    disabled={isQrisBusy}
+                    onClick={() => qrisFileInputRef.current?.click()}
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-control-border bg-card px-4 py-2 text-sm font-semibold text-foreground transition hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:opacity-60"
+                  >
+                    {isUploadingQris ? (
+                      <>
+                        <Loader2
+                          strokeWidth={1.75}
+                          className="size-4 shrink-0 animate-spin"
+                          aria-hidden="true"
+                        />
+                        <span>Mengunggah...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Upload
+                          strokeWidth={1.75}
+                          className="size-4 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span>
+                          {trimmedQrisUrl ? "Ganti QRIS" : "Unggah QRIS"}
+                        </span>
+                      </>
+                    )}
+                  </button>
+
+                  {trimmedQrisUrl ? (
+                    <button
+                      type="button"
+                      disabled={isQrisBusy}
+                      onClick={() => void handleDeleteQris()}
+                      className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-rose-200 bg-card px-4 py-2 text-sm font-semibold text-rose-700 transition hover:bg-rose-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2 disabled:opacity-60"
+                    >
+                      {isDeletingQris ? (
+                        <>
+                          <Loader2
+                            strokeWidth={1.75}
+                            className="size-4 shrink-0 animate-spin"
+                            aria-hidden="true"
+                          />
+                          <span>Menghapus...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Trash2
+                            strokeWidth={1.75}
+                            className="size-4 shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span>Hapus</span>
+                        </>
+                      )}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
             </div>
           </section>
 

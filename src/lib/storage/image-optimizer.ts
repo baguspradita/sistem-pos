@@ -5,6 +5,8 @@ import {
   MAX_ITEM_IMAGE_MB,
   MAX_TENANT_LOGO_BYTES,
   MAX_TENANT_LOGO_KB,
+  MAX_TENANT_QRIS_BYTES,
+  MAX_TENANT_QRIS_MB,
 } from "@/lib/constants/limits";
 import {
   IMAGE_MIME_BY_EXT,
@@ -16,6 +18,9 @@ import {
 export const MAX_OPTIMIZER_INPUT_PIXELS = 16_000_000;
 export const TENANT_LOGO_MAX_DIMENSION = 512;
 export const TENANT_LOGO_WEBP_QUALITY = 85;
+// Keep QR modules crisp and high-contrast for reliable phone camera scanning.
+export const TENANT_QRIS_MAX_DIMENSION = 1200;
+export const TENANT_QRIS_WEBP_QUALITY = 95;
 export const ITEM_IMAGE_MAX_DIMENSION = 800;
 export const ITEM_IMAGE_WEBP_QUALITY = 82;
 const WEBP_EFFORT = 4;
@@ -126,6 +131,17 @@ export async function optimizeTenantLogoImage(
     maxLabel: `${MAX_TENANT_LOGO_KB} KB`,
     maxDimension: TENANT_LOGO_MAX_DIMENSION,
     webpQuality: TENANT_LOGO_WEBP_QUALITY,
+  });
+}
+
+export async function optimizeTenantQrisImage(
+  buffer: Buffer,
+): Promise<OptimizedImageResult> {
+  return optimizeUploadedImage(buffer, {
+    maxBytes: MAX_TENANT_QRIS_BYTES,
+    maxLabel: `${MAX_TENANT_QRIS_MB} MB`,
+    maxDimension: TENANT_QRIS_MAX_DIMENSION,
+    webpQuality: TENANT_QRIS_WEBP_QUALITY,
   });
 }
 

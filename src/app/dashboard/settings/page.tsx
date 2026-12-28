@@ -49,6 +49,7 @@ export default async function SettingsPage() {
     phone: settings.phone,
     address: settings.address,
     logoUrl: settings.logoUrl,
+    qrisImageUrl: settings.qrisImageUrl,
     receiptWidth: settings.receiptWidth,
     receiptHeader: settings.receiptHeader,
     receiptFooter: settings.receiptFooter,

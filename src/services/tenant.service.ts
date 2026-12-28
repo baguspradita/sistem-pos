@@ -31,6 +31,7 @@ export interface TenantSettingsDto {
   phone: string | null;
   address: string | null;
   logoUrl: string | null;
+  qrisImageUrl: string | null;
   receiptWidth: ReceiptWidth;
   receiptHeader: string | null;
   receiptFooter: string | null;
@@ -72,6 +73,7 @@ export async function getTenantSettings(
         phone: tenants.phone,
         address: tenants.address,
         logoUrl: tenants.logoUrl,
+        qrisImageUrl: tenants.qrisImageUrl,
         receiptWidth: tenants.receiptWidth,
         receiptHeader: tenants.receiptHeader,
         receiptFooter: tenants.receiptFooter,
@@ -138,6 +140,10 @@ export async function updateTenantSettings(
       phone: input.phone !== undefined ? input.phone : existing.phone,
       address: input.address !== undefined ? input.address : existing.address,
       logoUrl: input.logoUrl !== undefined ? input.logoUrl : existing.logoUrl,
+      qrisImageUrl:
+        input.qrisImageUrl !== undefined
+          ? input.qrisImageUrl
+          : existing.qrisImageUrl,
       receiptWidth:
         input.receiptWidth !== undefined
           ? input.receiptWidth
@@ -195,6 +201,7 @@ export async function updateTenantSettings(
         phone: existing.phone,
         address: existing.address,
         logoUrl: existing.logoUrl,
+        qrisImageUrl: existing.qrisImageUrl,
         receiptWidth: existing.receiptWidth,
         receiptHeader: existing.receiptHeader,
         receiptFooter: existing.receiptFooter,

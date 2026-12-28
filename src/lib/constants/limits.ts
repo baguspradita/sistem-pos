@@ -7,6 +7,9 @@ export const SEARCH_DEBOUNCE_MS = 250;
 export const MAX_TENANT_LOGO_BYTES = 512 * 1024;
 export const MAX_TENANT_LOGO_KB = MAX_TENANT_LOGO_BYTES / 1024;
 export const INTERNAL_LOGO_URL_PATTERN = /^\/api\/tenant\/logo(\?v=\d+)?$/;
+export const MAX_TENANT_QRIS_BYTES = 2 * 1024 * 1024;
+export const MAX_TENANT_QRIS_MB = MAX_TENANT_QRIS_BYTES / (1024 * 1024);
+export const INTERNAL_QRIS_URL_PATTERN = /^\/api\/tenant\/qris(\?v=\d+)?$/;
 export const MAX_ITEM_IMAGE_BYTES = 2 * 1024 * 1024;
 export const MAX_ITEM_IMAGE_MB = MAX_ITEM_IMAGE_BYTES / (1024 * 1024);
 export const INTERNAL_ITEM_IMAGE_URL_PATTERN =

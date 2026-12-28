@@ -65,12 +65,6 @@ const DEFAULT_PAYMENT_METHODS = [
     requiresReference: true,
     sortOrder: 2,
   },
-  {
-    name: "Transfer Bank",
-    type: "non_cash" as const,
-    requiresReference: true,
-    sortOrder: 3,
-  },
 ] as const;
 
 export interface AuthUserSummary {

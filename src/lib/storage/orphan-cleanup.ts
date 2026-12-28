@@ -9,6 +9,7 @@ import {
   type StoredObjectEntry,
 } from "@/lib/storage/object-storage";
 import { resolveTenantLogoDir } from "@/lib/storage/tenant-logo";
+import { resolveTenantQrisDir } from "@/lib/storage/tenant-qris";
 
 export const DEFAULT_ORPHAN_MIN_AGE_MINUTES = 60;
 const MS_PER_MINUTE = 60_000;
@@ -21,7 +22,11 @@ const TENANT_LOGO_KEY_PATTERN = new RegExp(
   `^tenants/(${UUID_PATTERN_SOURCE})/logo\\.${IMAGE_EXT_SOURCE}$`,
   "i",
 );
-const LOCAL_LOGO_KEY_PATTERN = new RegExp(
+const TENANT_QRIS_KEY_PATTERN = new RegExp(
+  `^tenants/(${UUID_PATTERN_SOURCE})/qris\\.${IMAGE_EXT_SOURCE}$`,
+  "i",
+);
+const LOCAL_TENANT_IMAGE_KEY_PATTERN = new RegExp(
   `^(${UUID_PATTERN_SOURCE})\\.${IMAGE_EXT_SOURCE}$`,
   "i",
 );
@@ -33,6 +38,7 @@ const ITEM_IMAGE_KEY_PATTERN = new RegExp(
 export type TenantLogoReference = {
   id: string;
   logoUrl: string | null;
+  qrisImageUrl?: string | null;
 };
 
 export type ItemImageReference = {
@@ -42,7 +48,7 @@ export type ItemImageReference = {
 };
 
 export type StorageObjectCandidate = StoredObjectEntry & {
-  source: "s3" | "local-root" | "local-logos";
+  source: "s3" | "local-root" | "local-logos" | "local-qris";
   localBaseDir?: string;
   localRelativePath?: string;
 };
@@ -50,6 +56,7 @@ export type StorageObjectCandidate = StoredObjectEntry & {
 export type OrphanReason =
   | "missing_tenant"
   | "cleared_logo"
+  | "cleared_qris"
   | "missing_item"
   | "cleared_item_image";
 
@@ -76,13 +83,14 @@ export type OrphanCleanupExecutionResult = OrphanCleanupPlan & {
 
 type ParsedManagedKey =
   | { kind: "tenant_logo"; tenantId: string }
+  | { kind: "tenant_qris"; tenantId: string }
   | { kind: "item_image"; tenantId: string; itemId: string };
 
 function buildItemCompositeKey(tenantId: string, itemId: string): string {
   return `${tenantId.toLowerCase()}:${itemId.toLowerCase()}`;
 }
 
-function hasActiveUrl(value: string | null): boolean {
+function hasActiveUrl(value: string | null | undefined): boolean {
   return typeof value === "string" && value.trim().length > 0;
 }
 
@@ -97,12 +105,30 @@ function parseManagedObjectKey(
     };
   }
 
+  const tenantQrisMatch = TENANT_QRIS_KEY_PATTERN.exec(candidate.key);
+  if (tenantQrisMatch) {
+    return {
+      kind: "tenant_qris",
+      tenantId: tenantQrisMatch[1].toLowerCase(),
+    };
+  }
+
   if (candidate.source === "local-logos") {
-    const localLogoMatch = LOCAL_LOGO_KEY_PATTERN.exec(candidate.key);
+    const localLogoMatch = LOCAL_TENANT_IMAGE_KEY_PATTERN.exec(candidate.key);
     if (localLogoMatch) {
       return {
         kind: "tenant_logo",
         tenantId: localLogoMatch[1].toLowerCase(),
+      };
+    }
+  }
+
+  if (candidate.source === "local-qris") {
+    const localQrisMatch = LOCAL_TENANT_IMAGE_KEY_PATTERN.exec(candidate.key);
+    if (localQrisMatch) {
+      return {
+        kind: "tenant_qris",
+        tenantId: localQrisMatch[1].toLowerCase(),
       };
     }
   }
@@ -140,6 +166,14 @@ function evaluateManagedObject(
       return "missing_tenant";
     }
     return hasActiveUrl(tenant.logoUrl) ? null : "cleared_logo";
+  }
+
+  if (parsed.kind === "tenant_qris") {
+    const tenant = tenantById.get(parsed.tenantId);
+    if (!tenant) {
+      return "missing_tenant";
+    }
+    return hasActiveUrl(tenant.qrisImageUrl) ? null : "cleared_qris";
   }
 
   const item = itemByCompositeKey.get(
@@ -248,13 +282,22 @@ export async function collectManagedStorageObjects(): Promise<
 
   const localRootDir = resolveLocalStorageRoot();
   const localLogosDir = resolveTenantLogoDir();
-  const [normalizedRootDir, normalizedLogosDir, rootEntries, logoEntries] =
-    await Promise.all([
-      normalizeDirForCompare(localRootDir),
-      normalizeDirForCompare(localLogosDir),
-      listStorageObjects({ prefix: "tenants/", localBaseDir: localRootDir }),
-      listStorageObjects({ localBaseDir: localLogosDir }),
-    ]);
+  const localQrisDir = resolveTenantQrisDir();
+  const [
+    normalizedRootDir,
+    normalizedLogosDir,
+    normalizedQrisDir,
+    rootEntries,
+    logoEntries,
+    qrisEntries,
+  ] = await Promise.all([
+    normalizeDirForCompare(localRootDir),
+    normalizeDirForCompare(localLogosDir),
+    normalizeDirForCompare(localQrisDir),
+    listStorageObjects({ prefix: "tenants/", localBaseDir: localRootDir }),
+    listStorageObjects({ localBaseDir: localLogosDir }),
+    listStorageObjects({ localBaseDir: localQrisDir }),
+  ]);
 
   const candidates: StorageObjectCandidate[] = [];
   const seenAbsolutePaths = new Set<string>();
@@ -284,6 +327,23 @@ export async function collectManagedStorageObjects(): Promise<
       ...entry,
       source: "local-logos",
       localBaseDir: localLogosDir,
+      localRelativePath: entry.key,
+    });
+  }
+
+  for (const entry of qrisEntries) {
+    const entryAbsPath = normalizeEntryPathForCompare(
+      normalizedQrisDir,
+      entry.key,
+    );
+    if (seenAbsolutePaths.has(entryAbsPath)) {
+      continue;
+    }
+    seenAbsolutePaths.add(entryAbsPath);
+    candidates.push({
+      ...entry,
+      source: "local-qris",
+      localBaseDir: localQrisDir,
       localRelativePath: entry.key,
     });
   }
@@ -348,7 +408,13 @@ export async function runDatabaseOrphanCleanup(options?: {
   ]);
 
   const [tenantRows, itemRows, objects] = await Promise.all([
-    db.select({ id: tenants.id, logoUrl: tenants.logoUrl }).from(tenants),
+    db
+      .select({
+        id: tenants.id,
+        logoUrl: tenants.logoUrl,
+        qrisImageUrl: tenants.qrisImageUrl,
+      })
+      .from(tenants),
     db
       .select({
         id: items.id,
