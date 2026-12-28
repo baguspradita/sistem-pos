@@ -65,9 +65,6 @@ export interface SerializedTenantSettings {
   receiptFooter: string | null;
   moduleStock: boolean;
   moduleShift: boolean;
-  moduleCustomer: boolean;
-  moduleTax: boolean;
-  onboardingCompleted: boolean;
 }
 
 interface TenantSettingsFormProps {
@@ -130,9 +127,6 @@ interface SettingsFormSnapshot {
   receiptFooter: string;
   moduleStock: boolean;
   moduleShift: boolean;
-  moduleCustomer: boolean;
-  moduleTax: boolean;
-  showOnboardingGuide: boolean;
 }
 
 function createSettingsSnapshot(
@@ -148,9 +142,6 @@ function createSettingsSnapshot(
     receiptFooter: settings.receiptFooter ?? "",
     moduleStock: settings.moduleStock,
     moduleShift: settings.moduleShift,
-    moduleCustomer: settings.moduleCustomer,
-    moduleTax: settings.moduleTax,
-    showOnboardingGuide: !settings.onboardingCompleted,
   };
 }
 
@@ -183,13 +174,6 @@ export function TenantSettingsForm({
   );
   const [moduleStock, setModuleStock] = useState(initialSettings.moduleStock);
   const [moduleShift, setModuleShift] = useState(initialSettings.moduleShift);
-  const [moduleCustomer, setModuleCustomer] = useState(
-    initialSettings.moduleCustomer,
-  );
-  const [moduleTax, setModuleTax] = useState(initialSettings.moduleTax);
-  const [showOnboardingGuide, setShowOnboardingGuide] = useState(
-    !initialSettings.onboardingCompleted,
-  );
 
   const [isSaving, setIsSaving] = useState(false);
   const [feedback, setFeedback] = useState<{
@@ -208,10 +192,7 @@ export function TenantSettingsForm({
     receiptHeader !== savedValues.receiptHeader ||
     receiptFooter !== savedValues.receiptFooter ||
     moduleStock !== savedValues.moduleStock ||
-    moduleShift !== savedValues.moduleShift ||
-    moduleCustomer !== savedValues.moduleCustomer ||
-    moduleTax !== savedValues.moduleTax ||
-    showOnboardingGuide !== savedValues.showOnboardingGuide;
+    moduleShift !== savedValues.moduleShift;
 
   useEffect(() => {
     if (!isDirty) {
@@ -404,9 +385,6 @@ export function TenantSettingsForm({
             receiptFooter.trim() === "" ? null : receiptFooter.trim(),
           moduleStock,
           moduleShift,
-          moduleCustomer,
-          moduleTax,
-          onboardingCompleted: !showOnboardingGuide,
         }),
       });
 
@@ -441,9 +419,6 @@ export function TenantSettingsForm({
         receiptFooter,
         moduleStock,
         moduleShift,
-        moduleCustomer,
-        moduleTax,
-        showOnboardingGuide,
       });
       setBrokenLogoUrl(null);
       setFeedback({
@@ -857,27 +832,6 @@ export function TenantSettingsForm({
               description="Wajibkan buka/tutup shift dan hitung selisih kas laci."
               checked={moduleShift}
               onToggle={() => setModuleShift((prev) => !prev)}
-            />
-            <ModuleSwitch
-              id="module-customer"
-              label="Modul Pelanggan"
-              description="Simpan profil dan riwayat transaksi pelanggan setia."
-              checked={moduleCustomer}
-              onToggle={() => setModuleCustomer((prev) => !prev)}
-            />
-            <ModuleSwitch
-              id="module-tax"
-              label="Modul Pajak"
-              description="Terapkan perhitungan pajak/PPN pada transaksi."
-              checked={moduleTax}
-              onToggle={() => setModuleTax((prev) => !prev)}
-            />
-            <ModuleSwitch
-              id="show-onboarding-guide"
-              label="Panduan Persiapan di Beranda"
-              description="Tampilkan checklist 5 langkah persiapan usaha di halaman Beranda."
-              checked={showOnboardingGuide}
-              onToggle={() => setShowOnboardingGuide((prev) => !prev)}
             />
           </section>
 

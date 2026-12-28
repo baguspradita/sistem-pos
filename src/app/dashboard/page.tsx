@@ -19,7 +19,6 @@ import {
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
-import { OnboardingChecklist } from "@/components/dashboard/onboarding-checklist";
 import { formatQuantityDisplay } from "@/components/pos/pos-types";
 import { Badge } from "@/components/ui/badge";
 import type { TenantTimezone } from "@/db/schema.mysql";
@@ -664,7 +663,6 @@ export default async function DashboardPage() {
   const canOperatePos = canAccess(session.role, "pos:operate");
   const canManageStock = canAccess(session.role, "stock:manage");
   const canViewItems = canAccess(session.role, "items:view");
-  const isOwner = session.role === "owner";
 
   const [settings, onboardingStatus] = await Promise.all([
     getTenantSettings(ctx),
@@ -677,7 +675,6 @@ export default async function DashboardPage() {
     moduleShift: settings.moduleShift,
   });
 
-  const showOnboardingChecklist = !onboardingStatus.onboardingCompleted;
   const showOutletName = dashboardData.scopedOutletCount > 1;
   const todaySummary = dashboardData.todaySummary;
   const yesterdaySummary = dashboardData.yesterdaySummary;
@@ -931,15 +928,6 @@ export default async function DashboardPage() {
           })}
         </div>
       )}
-
-      {showOnboardingChecklist ? (
-        <OnboardingChecklist
-          status={onboardingStatus}
-          isOwner={isOwner}
-          canManageCatalog={canAccess(session.role, "items:manage")}
-          canOperatePos={canOperatePos}
-        />
-      ) : null}
     </div>
   );
 }

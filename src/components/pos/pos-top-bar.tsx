@@ -348,16 +348,16 @@ export function PosTopBar({
                 </span>
               </Badge>
 
-              <Button
-                type="button"
-                variant={currentShift ? "outline" : "default"}
-                onClick={() =>
-                  onOpenShiftDialog(currentShift ? "close" : "open")
-                }
-                className="min-h-11 px-2.5 text-xs font-semibold sm:px-3 sm:text-sm"
-              >
-                {currentShift ? "Tutup kasir" : "Buka kasir"}
-              </Button>
+              {currentShift ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => onOpenShiftDialog("close")}
+                  className="min-h-11 px-2.5 text-xs font-semibold sm:px-3 sm:text-sm"
+                >
+                  Tutup kasir
+                </Button>
+              ) : null}
             </div>
           ) : null}
 

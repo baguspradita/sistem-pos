@@ -54,9 +54,6 @@ export default async function SettingsPage() {
     receiptFooter: settings.receiptFooter,
     moduleStock: settings.moduleStock,
     moduleShift: settings.moduleShift,
-    moduleCustomer: settings.moduleCustomer,
-    moduleTax: settings.moduleTax,
-    onboardingCompleted: settings.onboardingCompleted,
   };
 
   const serializedPaymentMethods: SerializedPaymentMethod[] =

@@ -70,6 +70,7 @@ interface CatalogItemDialogProps {
 }
 
 const NO_CATEGORY_VALUE = "none";
+const DEFAULT_ITEM_TYPE: ItemType = "barang";
 const ALLOWED_ITEM_IMAGE_MIME_TYPES = new Set([
   "image/png",
   "image/jpeg",
@@ -192,9 +193,10 @@ function CatalogItemFormBody({
   onSaved,
 }: CatalogItemFormBodyProps) {
   const isEdit = editingItem !== null;
+  const itemType: ItemType = editingItem?.type ?? DEFAULT_ITEM_TYPE;
+  const isServiceItem = itemType === "jasa";
 
   const [initialSnapshot] = useState(() => ({
-    type: editingItem?.type ?? ("barang" as ItemType),
     name: editingItem?.name ?? "",
     sku: editingItem?.sku ?? "",
     barcode: editingItem?.barcode ?? "",
@@ -203,14 +205,13 @@ function CatalogItemFormBody({
     unitId: resolveDefaultUnitId(editingItem, units),
     priceInput: editingItem ? String(editingItem.price) : "",
     trackStock: editingItem
-      ? editingItem.type === "jasa"
+      ? isServiceItem
         ? false
         : editingItem.trackStock
       : true,
     isFavorite: editingItem?.isFavorite ?? false,
   }));
 
-  const [type, setType] = useState<ItemType>(initialSnapshot.type);
   const [name, setName] = useState(initialSnapshot.name);
   const [sku, setSku] = useState(initialSnapshot.sku);
   const [barcode, setBarcode] = useState(initialSnapshot.barcode);
@@ -243,7 +244,6 @@ function CatalogItemFormBody({
   const pendingPreviewUrlRef = useRef<string | null>(null);
 
   const isDirty =
-    type !== initialSnapshot.type ||
     name !== initialSnapshot.name ||
     sku !== initialSnapshot.sku ||
     barcode !== initialSnapshot.barcode ||
@@ -433,19 +433,6 @@ function CatalogItemFormBody({
     }
   }
 
-  function handleTypeChange(nextType: ItemType) {
-    setType(nextType);
-    if (nextType === "jasa") {
-      setTrackStock(false);
-      return;
-    }
-    setTrackStock(
-      editingItem && editingItem.type === "barang"
-        ? editingItem.trackStock
-        : true,
-    );
-  }
-
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setFormError(null);
@@ -464,7 +451,7 @@ function CatalogItemFormBody({
     const isImageUrlInvalid =
       normalizedImageUrl !== null && !isSafeItemImageUrl(normalizedImageUrl);
     const candidatePayload = {
-      type,
+      type: itemType,
       name: name.trim(),
       sku: sku.trim() === "" ? null : sku.trim(),
       barcode: barcode.trim() === "" ? null : barcode.trim(),
@@ -472,7 +459,7 @@ function CatalogItemFormBody({
       categoryId: categoryId === NO_CATEGORY_VALUE ? null : categoryId,
       unitId,
       price: parsedPrice === null ? Number.NaN : parsedPrice,
-      trackStock: type === "jasa" ? false : trackStock,
+      trackStock: isServiceItem ? false : trackStock,
       isFavorite,
     };
 
@@ -595,48 +582,27 @@ function CatalogItemFormBody({
         </Alert>
       ) : null}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="space-y-1.5">
-          <Label htmlFor="item-type">Tipe Item</Label>
-          <Select
-            value={type}
-            onValueChange={(value) => handleTypeChange(value as ItemType)}
-          >
-            <SelectTrigger id="item-type" className="w-full">
-              <SelectValue placeholder="Pilih tipe item" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="barang">Barang (Produk Fisik)</SelectItem>
-              <SelectItem value="jasa">Jasa / Layanan</SelectItem>
-            </SelectContent>
-          </Select>
-          {fieldErrors.type?.[0] ? (
-            <p className="text-xs text-destructive">{fieldErrors.type[0]}</p>
-          ) : null}
-        </div>
-
-        <div className="space-y-1.5">
-          <Label htmlFor="item-unit">Satuan</Label>
-          <Select
-            value={unitId}
-            onValueChange={setUnitId}
-            disabled={units.length === 0}
-          >
-            <SelectTrigger id="item-unit" className="w-full">
-              <SelectValue placeholder="Pilih satuan" />
-            </SelectTrigger>
-            <SelectContent>
-              {units.map((unit) => (
-                <SelectItem key={unit.id} value={unit.id}>
-                  {unit.name} ({unit.symbol})
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {fieldErrors.unitId?.[0] ? (
-            <p className="text-xs text-destructive">{fieldErrors.unitId[0]}</p>
-          ) : null}
-        </div>
+      <div className="space-y-1.5">
+        <Label htmlFor="item-unit">Satuan</Label>
+        <Select
+          value={unitId}
+          onValueChange={setUnitId}
+          disabled={units.length === 0}
+        >
+          <SelectTrigger id="item-unit" className="w-full">
+            <SelectValue placeholder="Pilih satuan" />
+          </SelectTrigger>
+          <SelectContent>
+            {units.map((unit) => (
+              <SelectItem key={unit.id} value={unit.id}>
+                {unit.name} ({unit.symbol})
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {fieldErrors.unitId?.[0] ? (
+          <p className="text-xs text-destructive">{fieldErrors.unitId[0]}</p>
+        ) : null}
       </div>
 
       <div className="space-y-1.5">
@@ -925,7 +891,7 @@ function CatalogItemFormBody({
               Lacak Stok Barang
             </Label>
             <p className="text-xs text-muted-foreground">
-              {type === "jasa"
+              {isServiceItem
                 ? "Item bertipe Jasa otomatis tidak melacak stok."
                 : moduleStock
                   ? "Catat saldo dan mutasi stok saat item dijual."
@@ -934,8 +900,8 @@ function CatalogItemFormBody({
           </div>
           <Switch
             id="item-track-stock"
-            checked={type === "jasa" ? false : trackStock}
-            disabled={type === "jasa"}
+            checked={isServiceItem ? false : trackStock}
+            disabled={isServiceItem}
             onCheckedChange={setTrackStock}
           />
         </div>
