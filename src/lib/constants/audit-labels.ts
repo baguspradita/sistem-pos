@@ -1,3 +1,13 @@
+/**
+ * @file audit-labels.ts
+ * Label Bahasa Indonesia, varian badge, dan utilitas perbandingan perubahan log audit.
+ *
+ * File ini menerjemahkan kode teknis dari tabel `audit_logs` (misalnya `sale.voided`
+ * atau `stock_level`) menjadi teks yang mudah dibaca pemilik usaha, serta menghitung
+ * daftar field yang berubah antara kondisi `before` dan `after`.
+ */
+
+/** Varian warna badge status yang dipakai saat menampilkan aksi audit di UI. */
 export type AuditActionBadgeVariant =
   | "default"
   | "success"
@@ -5,12 +15,14 @@ export type AuditActionBadgeVariant =
   | "danger"
   | "info";
 
+/** Satu baris perbedaan nilai field sebelum dan sesudah perubahan data. */
 export interface AuditFieldChange {
   field: string;
   before: string;
   after: string;
 }
 
+/** Pemetaan kode aksi audit ke label Bahasa Indonesia yang ramah pengguna. */
 export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "auth.registered": "Registrasi Usaha",
   "auth.login_succeeded": "Login Berhasil",
@@ -39,6 +51,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   user_updated: "Ubah Akun Staf",
 };
 
+/** Pemetaan nama entitas database ke label Bahasa Indonesia di tabel log audit. */
 export const AUDIT_ENTITY_LABELS: Record<string, string> = {
   user: "Pengguna / Staf",
   sale: "Transaksi Penjualan",
@@ -52,6 +65,7 @@ export const AUDIT_ENTITY_LABELS: Record<string, string> = {
   tenant: "Pengaturan Usaha",
 };
 
+// Pengelompokan warna badge berdasarkan dampak aksi (risiko tinggi, berhasil, perubahan penting, atau info).
 const AUDIT_ACTION_BADGE_VARIANTS: Record<string, AuditActionBadgeVariant> = {
   "sale.voided": "danger",
   "auth.login_failed": "danger",
@@ -67,6 +81,14 @@ const AUDIT_ACTION_BADGE_VARIANTS: Record<string, AuditActionBadgeVariant> = {
   "shift.closed": "info",
 };
 
+/**
+ * Mengambil label Bahasa Indonesia untuk kode aksi audit.
+ * Menggunakan `Object.hasOwn` agar nama properti bawaan objek (misalnya `toString`)
+ * tidak salah terbaca sebagai label valid.
+ *
+ * @param action Kode aksi audit dari database.
+ * @returns Label terjemahan, atau kode asli bila belum terdaftar.
+ */
 export function getAuditActionLabel(action: string): string {
   if (Object.hasOwn(AUDIT_ACTION_LABELS, action)) {
     return AUDIT_ACTION_LABELS[action];
@@ -74,6 +96,12 @@ export function getAuditActionLabel(action: string): string {
   return action;
 }
 
+/**
+ * Mengambil label Bahasa Indonesia untuk jenis entitas audit.
+ *
+ * @param entityType Kode entitas (misalnya `item`, `sale`, `tenant`).
+ * @returns Label entitas yang mudah dibaca, atau nilai asli bila belum terdaftar.
+ */
 export function getAuditEntityLabel(entityType: string): string {
   if (Object.hasOwn(AUDIT_ENTITY_LABELS, entityType)) {
     return AUDIT_ENTITY_LABELS[entityType];
@@ -81,6 +109,12 @@ export function getAuditEntityLabel(entityType: string): string {
   return entityType;
 }
 
+/**
+ * Menentukan varian warna badge yang sesuai untuk suatu aksi audit.
+ *
+ * @param action Kode aksi audit.
+ * @returns Nama varian badge; default ke `"default"` jika aksi tidak dipetakan khusus.
+ */
 export function getAuditActionBadgeVariant(
   action: string,
 ): AuditActionBadgeVariant {
@@ -90,6 +124,14 @@ export function getAuditActionBadgeVariant(
   return "default";
 }
 
+/**
+ * Mengubah nilai apa pun menjadi string JSON deterministik dengan urutan kunci objek yang diurutkan.
+ * `WeakSet` melacak objek yang sedang dikunjungi untuk mencegah rekursi tak hingga pada referensi siklik.
+ *
+ * @param value Nilai sembarang yang akan diserialisasi.
+ * @param seen Kumpulan objek aktif pada jalur rekursi saat ini.
+ * @returns Representasi string stabil untuk perbandingan kesetaraan mendalam.
+ */
 function stableSerialize(value: unknown, seen: WeakSet<object>): string {
   if (value === null) {
     return "null";
@@ -111,6 +153,7 @@ function stableSerialize(value: unknown, seen: WeakSet<object>): string {
     if (Array.isArray(value)) {
       return `[${value.map((entry) => stableSerialize(entry, seen)).join(",")}]`;
     }
+    // Urutkan nama kunci agar dua objek dengan properti sama tetap setara meski urutan kuncinya berbeda.
     const keys = Object.keys(value).sort((left, right) =>
       left.localeCompare(right),
     );
@@ -120,10 +163,18 @@ function stableSerialize(value: unknown, seen: WeakSet<object>): string {
     );
     return `{${entries.join(",")}}`;
   } finally {
+    // Hapus dari `seen` setelah selesai agar objek bersama (bukan siklik) tetap diserialisasi penuh.
     seen.delete(value);
   }
 }
 
+/**
+ * Membandingkan dua nilai audit secara mendalam untuk menghindari false-positive perubahan.
+ *
+ * @param left Nilai sebelum perubahan.
+ * @param right Nilai sesudah perubahan.
+ * @returns `true` jika keduanya identik secara nilai maupun struktur.
+ */
 function areAuditValuesEqual(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) {
     return true;
@@ -146,6 +197,12 @@ function areAuditValuesEqual(left: unknown, right: unknown): boolean {
   }
 }
 
+/**
+ * Memformat satu nilai field audit agar ringkas dan jelas saat ditampilkan di UI.
+ *
+ * @param value Nilai mentah field dari snapshot `before` atau `after`.
+ * @returns String tampilan (`"-"`, `"Ya"`, `"Tidak"`, `"(kosong)"`, atau hasil JSON).
+ */
 function formatAuditFieldValue(value: unknown): string {
   if (value === null || value === undefined) {
     return "-";
@@ -166,6 +223,14 @@ function formatAuditFieldValue(value: unknown): string {
   }
 }
 
+/**
+ * Menghitung daftar field yang benar-benar berubah antara snapshot `beforeValue` dan `afterValue`.
+ * Pasangan `null` dengan `undefined` dianggap sama-sama kosong sehingga tidak memenuhi layar audit.
+ *
+ * @param beforeValue Objek data sebelum aksi dijalankan.
+ * @param afterValue Objek data sesudah aksi dijalankan.
+ * @returns Array perbedaan field siap dirender pada tabel detail log audit.
+ */
 export function computeAuditFieldChanges(
   beforeValue: Record<string, unknown> | null | undefined,
   afterValue: Record<string, unknown> | null | undefined,
@@ -187,6 +252,7 @@ export function computeAuditFieldChanges(
       ? afterRecord[field]
       : undefined;
 
+    // Abaikan perbedaan teknis antara `null` dan properti yang tidak ada (`undefined`).
     if (beforeRaw == null && afterRaw == null) {
       continue;
     }

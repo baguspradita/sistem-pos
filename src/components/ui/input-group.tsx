@@ -1,5 +1,13 @@
 "use client"
 
+/**
+ * @file Kumpulan komponen gabungan input `InputGroup` bergaya shadcn/ui.
+ *
+ * Memungkinkan ikon, teks awalan/akhiran (seperti `"Rp"`), atau tombol aksi
+ * ditempatkan menyatu di dalam satu bingkai batas yang sama dengan `<input>`
+ * atau `<textarea>`. Wajib `"use client"` karena `InputGroupAddon` memiliki
+ * event handler `onClick` untuk meneruskan fokus ke kolom input.
+ */
 import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
@@ -8,6 +16,16 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 
+/**
+ * Wadah luar berkontur tunggal yang mengelilingi kontrol input dan addon-nya.
+ *
+ * Mengelola warna batas dan cincin fokus (`focus-visible`) terpadu melalui
+ * selektor CSS `has-*` sehingga fokus maupun status `aria-invalid` pada input
+ * di dalamnya tercermin di seluruh bingkai grup.
+ *
+ * @param props - Props standar elemen `<div>`.
+ * @returns Elemen `<div>` dengan `role="group"` dan `data-slot="input-group"`.
+ */
 function InputGroup({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
@@ -22,6 +40,12 @@ function InputGroup({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
+/**
+ * Variasi posisi tata letak untuk komponen {@link InputGroupAddon}.
+ *
+ * - `inline-start` / `inline-end`: menempel di kiri/kanan baris input.
+ * - `block-start` / `block-end`: membentang penuh di atas/bawah kontrol.
+ */
 const inputGroupAddonVariants = cva(
   "flex h-auto cursor-text items-center justify-center gap-2 py-1.5 text-sm font-medium text-muted-foreground select-none group-data-[disabled=true]/input-group:opacity-50 [&>kbd]:rounded-[calc(var(--radius)-5px)] [&>svg:not([class*='size-'])]:size-4",
   {
@@ -43,6 +67,17 @@ const inputGroupAddonVariants = cva(
   }
 )
 
+/**
+ * Wadah elemen tambahan (ikon, teks prefiks/sufiks, atau tombol) di dalam `InputGroup`.
+ *
+ * Klik pada area non-tombol di addon otomatis memfokuskan elemen `<input>` di
+ * dalam grup yang sama agar terasa seperti satu kesatuan area input.
+ *
+ * @param props - Props standar `<div>` ditambah opsi `align`.
+ * @param props.className - Kelas CSS tambahan yang digabung lewat `cn()`.
+ * @param props.align - Posisi addon terhadap kontrol (bawaan: `"inline-start"`).
+ * @returns Elemen `<div>` addon dengan `data-slot="input-group-addon"`.
+ */
 function InputGroupAddon({
   className,
   align = "inline-start",
@@ -55,9 +90,11 @@ function InputGroupAddon({
       data-align={align}
       className={cn(inputGroupAddonVariants({ align }), className)}
       onClick={(e) => {
+        // Biarkan klik tombol di dalam addon berjalan normal tanpa mengalihkan fokus.
         if ((e.target as HTMLElement).closest("button")) {
           return
         }
+        // Klik pada teks/ikon di sekitar input akan memfokuskan `<input>` saudara.
         e.currentTarget.parentElement?.querySelector("input")?.focus()
       }}
       {...props}
@@ -65,6 +102,9 @@ function InputGroupAddon({
   )
 }
 
+/**
+ * Variasi ukuran ringkas untuk {@link InputGroupButton} agar pas di dalam kolom input.
+ */
 const inputGroupButtonVariants = cva(
   "flex items-center gap-2 text-sm shadow-none",
   {
@@ -83,6 +123,19 @@ const inputGroupButtonVariants = cva(
   }
 )
 
+/**
+ * Tombol kecil khusus di dalam {@link InputGroupAddon} (misalnya hapus pencarian
+ * atau tampil/sembunyi kata sandi).
+ *
+ * Menggunakan `type="button"` sebagai bawaan agar tidak memicu submit `<form>`
+ * secara tidak sengaja.
+ *
+ * @param props - Props `Button` (kecuali `size`) ditambah ukuran `inputGroupButtonVariants`.
+ * @param props.type - Tipe tombol HTML (bawaan: `"button"`).
+ * @param props.variant - Varian warna tombol (bawaan: `"ghost"`).
+ * @param props.size - Ukuran kompak tombol: `"xs"`, `"sm"`, `"icon-xs"`, atau `"icon-sm"`.
+ * @returns Elemen `Button` dengan gaya tanpa bayangan (`shadow-none`).
+ */
 function InputGroupButton({
   className,
   type = "button",
@@ -102,6 +155,12 @@ function InputGroupButton({
   )
 }
 
+/**
+ * Pembungkus teks atau ikon statis (misalnya simbol mata uang `"Rp"`) di dalam addon.
+ *
+ * @param props - Props standar elemen `<span>`.
+ * @returns Elemen `<span>` berwarna `text-muted-foreground`.
+ */
 function InputGroupText({ className, ...props }: React.ComponentProps<"span">) {
   return (
     <span
@@ -114,6 +173,15 @@ function InputGroupText({ className, ...props }: React.ComponentProps<"span">) {
   )
 }
 
+/**
+ * Versi {@link Input} tanpa batas dan latar sendiri untuk dipakai di dalam `InputGroup`.
+ *
+ * Atribut `data-slot="input-group-control"` dipakai oleh CSS `InputGroup` untuk
+ * memindahkan indikator fokus dan error ke bingkai luar.
+ *
+ * @param props - Props standar elemen `<input>`.
+ * @returns Elemen `Input` transparan yang mengisi sisa lebar fleksibel (`flex-1`).
+ */
 function InputGroupInput({
   className,
   ...props
@@ -130,6 +198,12 @@ function InputGroupInput({
   )
 }
 
+/**
+ * Versi {@link Textarea} tanpa batas dan latar sendiri untuk dipakai di dalam `InputGroup`.
+ *
+ * @param props - Props standar elemen `<textarea>`.
+ * @returns Elemen `Textarea` transparan tanpa handle resize (`resize-none`).
+ */
 function InputGroupTextarea({
   className,
   ...props

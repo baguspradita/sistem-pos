@@ -1,3 +1,14 @@
+/**
+ * Skema validasi Zod untuk autentikasi, pendaftaran usaha (tenant), manajemen
+ * staf kasir, dan pengaturan profil serta struk toko.
+ *
+ * Peran Zod di aplikasi ini:
+ * Setiap data dari formulir atau request API divalidasi di sini sebelum masuk
+ * ke logika bisnis atau database. Selain menolak input tidak sah, Zod juga
+ * menormalkan data (mis. trim spasi, huruf kecil untuk email, string kosong
+ * diubah ke null) serta menghasilkan tipe TypeScript otomatis lewat z.infer.
+ */
+
 import { z } from "zod";
 import { BUSINESS_TYPES, TENANT_TIMEZONES } from "@/db/schema.mysql";
 import {
@@ -5,13 +16,23 @@ import {
   INTERNAL_QRIS_URL_PATTERN,
 } from "@/lib/constants/limits";
 
+/** Daftar peran staf yang boleh dibuat pemilik usaha melalui API pengguna. */
 export const STAFF_ROLES = ["cashier"] as const;
+/** Pilihan lebar kertas printer thermal struk dalam satuan milimeter. */
 export const RECEIPT_WIDTHS = [58, 80] as const;
+// bcrypt memotong kata sandi setelah 72 byte UTF-8 (karakter non-ASCII bisa > 1 byte).
 const MAX_PASSWORD_UTF8_BYTES = 72;
 const MAX_LOGO_URL_LENGTH = 512;
 const MAX_QRIS_URL_LENGTH = 512;
 const utf8Encoder = new TextEncoder();
 
+/**
+ * Memeriksa apakah URL logo toko aman: path internal "/api/tenant/logo" atau
+ * tautan eksternal berprotokol HTTPS (menolak http:, javascript:, atau data:).
+ *
+ * @param value String URL yang sudah di-trim.
+ * @returns True jika URL logo valid dan aman disimpan.
+ */
 function isValidLogoUrl(value: string): boolean {
   if (INTERNAL_LOGO_URL_PATTERN.test(value)) {
     return true;
@@ -24,6 +45,13 @@ function isValidLogoUrl(value: string): boolean {
   }
 }
 
+/**
+ * Memeriksa apakah URL gambar QRIS aman dan tidak melebihi batas panjang kolom DB.
+ * Mengizinkan path internal "/api/tenant/qris" (opsional query ?v=<angka>) atau HTTPS.
+ *
+ * @param value String URL gambar QRIS.
+ * @returns True jika panjang dan protokol/polanya valid.
+ */
 export function isValidQrisUrl(value: string): boolean {
   if (value.length > MAX_QRIS_URL_LENGTH) {
     return false;
@@ -39,11 +67,16 @@ export function isValidQrisUrl(value: string): boolean {
   }
 }
 
+/**
+ * Helper skema untuk URL logo opsional yang boleh bernilai null.
+ * String kosong "" diubah menjadi null agar nilai logo lama bisa dihapus.
+ */
 const optionalNullableLogoUrl = z
   .union([
     z.string({ error: "URL logo harus berupa teks" }).trim(),
     z.null(),
   ])
+  // String kosong berarti pengguna ingin mengosongkan URL logo di database.
   .transform((value) => (value === "" ? null : value))
   .refine(
     (value) => value === null || value.length <= MAX_LOGO_URL_LENGTH,
@@ -55,6 +88,10 @@ const optionalNullableLogoUrl = z
   )
   .optional();
 
+/**
+ * Helper skema untuk URL gambar QRIS opsional yang boleh bernilai null.
+ * String kosong "" dinormalkan menjadi null untuk menghapus gambar tersimpan.
+ */
 const optionalNullableQrisUrl = z
   .union([
     z.string({ error: "URL gambar QRIS harus berupa teks" }).trim(),
@@ -71,7 +108,12 @@ const optionalNullableQrisUrl = z
   )
   .optional();
 
+/**
+ * Skema email bersama: merapikan spasi dan mengubah huruf kecil sebelum validasi
+ * agar "Owner@Toko.ID " konsisten dengan data akun di database.
+ */
 const emailSchema = z.preprocess(
+  // preprocess berjalan sebelum validasi tipe agar string bisa dinormalkan lebih dulu.
   (value) => (typeof value === "string" ? value.trim().toLowerCase() : value),
   z
     .string({ error: "Email wajib diisi" })
@@ -80,20 +122,35 @@ const emailSchema = z.preprocess(
     .pipe(z.email({ error: "Format email tidak valid" })),
 );
 
+/**
+ * Skema kata sandi baru (pendaftaran & tambah staf): minimal 8 karakter dan
+ * maksimal 72 byte UTF-8 sesuai batas aman algoritma hash bcrypt.
+ */
 const passwordCreateSchema = z
   .string({ error: "Kata sandi wajib diisi" })
   .min(8, "Kata sandi minimal 8 karakter")
   .refine(
+    // Diukur dengan TextEncoder (byte UTF-8), bukan .length (jumlah unit UTF-16).
     (value) => utf8Encoder.encode(value).length <= MAX_PASSWORD_UTF8_BYTES,
     "Kata sandi maksimal 72 byte UTF-8",
   );
 
+/**
+ * Membuat skema teks opsional yang boleh null: undefined tetap undefined
+ * (kolom tidak disentuh saat update parsial), sedangkan "" berubah jadi null.
+ *
+ * @param maxLength Panjang maksimum teks setelah di-trim.
+ * @param maxMessage Pesan error saat panjang melebihi batas.
+ * @returns Skema Zod opsional dan nullable.
+ */
 const optionalNullableText = (maxLength: number, maxMessage: string) =>
   z
     .union([z.string().trim().max(maxLength, maxMessage), z.null()])
+    // .optional() dipasang sebelum .transform() agar undefined tidak ikut diproses.
     .optional()
     .transform((value) => (value === "" ? null : value));
 
+/** Skema validasi pendaftaran tenant baru beserta akun pemiliknya. */
 export const registerSchema = z.object({
   businessName: z
     .string({ error: "Nama usaha wajib diisi" })
@@ -115,6 +172,7 @@ export const registerSchema = z.object({
   password: passwordCreateSchema,
 });
 
+/** Skema validasi login pengguna menggunakan email dan kata sandi. */
 export const loginSchema = z.object({
   email: emailSchema,
   password: z
@@ -126,6 +184,7 @@ export const loginSchema = z.object({
     ),
 });
 
+/** Skema validasi penambahan staf kasir baru dan penugasan outlet opsional. */
 export const createUserSchema = z.object({
   name: z
     .string({ error: "Nama pengguna wajib diisi" })
@@ -142,6 +201,10 @@ export const createUserSchema = z.object({
     .optional(),
 });
 
+/**
+ * Skema pembaruan parsial data staf. Menolak objek kosong supaya setidaknya
+ * satu kolom benar-benar dikirim untuk diperbarui.
+ */
 export const updateUserSchema = z
   .object({
     name: z
@@ -159,6 +222,7 @@ export const updateUserSchema = z
       .boolean({ error: "Status aktif harus berupa boolean" })
       .optional(),
   })
+  // Mencegah request PATCH kosong yang tidak mengubah data apa pun.
   .refine(
     (data) =>
       data.name !== undefined ||
@@ -169,6 +233,10 @@ export const updateUserSchema = z
     },
   );
 
+/**
+ * Skema pembaruan parsial pengaturan usaha, struk thermal, logo, QRIS,
+ * toggle modul fitur, dan status onboarding.
+ */
 export const updateTenantSettingsSchema = z
   .object({
     name: z
@@ -210,6 +278,7 @@ export const updateTenantSettingsSchema = z
       .boolean({ error: "Status onboarding tidak valid" })
       .optional(),
   })
+  // Tolak payload kosong agar tidak menjalankan update tanpa perubahan.
   .refine(
     (data) => Object.values(data).some((value) => value !== undefined),
     {
@@ -217,10 +286,15 @@ export const updateTenantSettingsSchema = z
     },
   );
 
+/** Tipe hasil validasi pendaftaran tenant baru. */
 export type RegisterInput = z.infer<typeof registerSchema>;
+/** Tipe hasil validasi input login. */
 export type LoginInput = z.infer<typeof loginSchema>;
+/** Tipe hasil validasi pembuatan akun staf kasir. */
 export type CreateUserInput = z.infer<typeof createUserSchema>;
+/** Tipe hasil validasi pembaruan data staf. */
 export type UpdateUserInput = z.infer<typeof updateUserSchema>;
+/** Tipe hasil validasi pembaruan pengaturan tenant. */
 export type UpdateTenantSettingsInput = z.infer<
   typeof updateTenantSettingsSchema
 >;

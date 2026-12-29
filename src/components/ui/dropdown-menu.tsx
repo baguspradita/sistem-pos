@@ -1,16 +1,35 @@
 "use client"
 
+/**
+ * @file Komponen menu tarik-turun `DropdownMenu` (shadcn/ui di atas Radix UI).
+ *
+ * Menyediakan menu aksi melayang dengan navigasi keyboard lengkap, dukungan
+ * checkbox, radio, serta submenu bertingkat. Item menu memakai tinggi minimal
+ * `min-h-11` (44px) agar tetap mudah ditekan di layar sentuh. Wajib `"use client"`.
+ */
 import * as React from "react"
 import { cn } from "cn"
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui"
 import { CheckIcon, ChevronRightIcon } from "lucide-react"
 
+/**
+ * Wadah akar pengelola status buka/tutup menu dropdown.
+ *
+ * @param props - Props bawaan `DropdownMenuPrimitive.Root`.
+ * @returns Elemen root Radix `DropdownMenu`.
+ */
 function DropdownMenu({
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
   return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />
 }
 
+/**
+ * Portal untuk merender panel dropdown di luar hierarki DOM induk.
+ *
+ * @param props - Props bawaan `DropdownMenuPrimitive.Portal`.
+ * @returns Elemen portal Radix dropdown.
+ */
 function DropdownMenuPortal({
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Portal>) {
@@ -19,6 +38,12 @@ function DropdownMenuPortal({
   )
 }
 
+/**
+ * Tombol atau elemen pemicu pembuka {@link DropdownMenu}.
+ *
+ * @param props - Props bawaan `DropdownMenuPrimitive.Trigger`.
+ * @returns Elemen trigger Radix dropdown.
+ */
 function DropdownMenuTrigger({
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Trigger>) {
@@ -30,6 +55,18 @@ function DropdownMenuTrigger({
   )
 }
 
+/**
+ * Panel melayang tempat menaruh item, label, atau pemisah menu.
+ *
+ * Dirender melalui portal dengan batas tinggi otomatis mengikuti ruang layar
+ * yang tersedia (`--radix-dropdown-menu-content-available-height`).
+ *
+ * @param props - Props bawaan `DropdownMenuPrimitive.Content`.
+ * @param props.className - Kelas CSS tambahan untuk panel menu.
+ * @param props.align - Perataan terhadap pemicu (bawaan: `"start"`).
+ * @param props.sideOffset - Jarak piksel dari elemen pemicu (bawaan: `4`).
+ * @returns Portal berisi panel konten dropdown.
+ */
 function DropdownMenuContent({
   className,
   align = "start",
@@ -49,6 +86,12 @@ function DropdownMenuContent({
   )
 }
 
+/**
+ * Mengelompokkan beberapa item menu yang saling berkaitan secara semantik.
+ *
+ * @param props - Props bawaan `DropdownMenuPrimitive.Group`.
+ * @returns Elemen grup Radix dropdown.
+ */
 function DropdownMenuGroup({
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Group>) {
@@ -57,6 +100,14 @@ function DropdownMenuGroup({
   )
 }
 
+/**
+ * Satu baris tindakan di dalam menu dropdown.
+ *
+ * @param props - Props bawaan `DropdownMenuPrimitive.Item` ditambah `inset` dan `variant`.
+ * @param props.inset - Jika `true`, tambah padding kiri agar sejajar dengan item berikon.
+ * @param props.variant - Gunakan `"destructive"` untuk aksi berisiko seperti hapus/logout.
+ * @returns Elemen item menu dengan target sentuh minimal 44px.
+ */
 function DropdownMenuItem({
   className,
   inset,
@@ -80,6 +131,14 @@ function DropdownMenuItem({
   )
 }
 
+/**
+ * Item menu dengan status centang (aktif/nonaktif) di sisi kanan.
+ *
+ * @param props - Props bawaan `DropdownMenuPrimitive.CheckboxItem` ditambah `inset`.
+ * @param props.checked - Status centang saat ini.
+ * @param props.inset - Jika `true`, tambah padding kiri agar teks sejajar.
+ * @returns Elemen item checkbox beserta indikator `CheckIcon`.
+ */
 function DropdownMenuCheckboxItem({
   className,
   children,
@@ -114,6 +173,12 @@ function DropdownMenuCheckboxItem({
   )
 }
 
+/**
+ * Wadah pengelompokan untuk beberapa {@link DropdownMenuRadioItem} yang eksklusif.
+ *
+ * @param props - Props bawaan `DropdownMenuPrimitive.RadioGroup`.
+ * @returns Elemen radio group Radix dropdown.
+ */
 function DropdownMenuRadioGroup({
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.RadioGroup>) {
@@ -125,6 +190,13 @@ function DropdownMenuRadioGroup({
   )
 }
 
+/**
+ * Item menu pilihan tunggal di dalam {@link DropdownMenuRadioGroup}.
+ *
+ * @param props - Props bawaan `DropdownMenuPrimitive.RadioItem` ditambah `inset`.
+ * @param props.inset - Jika `true`, tambah padding kiri agar teks sejajar.
+ * @returns Elemen radio item beserta indikator `CheckIcon` saat terpilih.
+ */
 function DropdownMenuRadioItem({
   className,
   children,
@@ -157,6 +229,13 @@ function DropdownMenuRadioItem({
   )
 }
 
+/**
+ * Judul bagian non-interaktif untuk memberi konteks kelompok item menu.
+ *
+ * @param props - Props bawaan `DropdownMenuPrimitive.Label` ditambah `inset`.
+ * @param props.inset - Jika `true`, tambah padding kiri agar sejajar dengan item lain.
+ * @returns Elemen label grup menu.
+ */
 function DropdownMenuLabel({
   className,
   inset,
@@ -177,6 +256,12 @@ function DropdownMenuLabel({
   )
 }
 
+/**
+ * Garis pemisah horizontal tipis di antara kelompok item menu.
+ *
+ * @param props - Props bawaan `DropdownMenuPrimitive.Separator`.
+ * @returns Elemen pemisah `1px`.
+ */
 function DropdownMenuSeparator({
   className,
   ...props
@@ -190,6 +275,12 @@ function DropdownMenuSeparator({
   )
 }
 
+/**
+ * Teks pintasan keyboard di sisi kanan baris item menu.
+ *
+ * @param props - Props standar elemen `<span>`.
+ * @returns Elemen `<span>` pintasan rata kanan.
+ */
 function DropdownMenuShortcut({
   className,
   ...props
@@ -206,12 +297,25 @@ function DropdownMenuShortcut({
   )
 }
 
+/**
+ * Wadah akar untuk submenu bersarang di dalam dropdown utama.
+ *
+ * @param props - Props bawaan `DropdownMenuPrimitive.Sub`.
+ * @returns Elemen submenu Radix.
+ */
 function DropdownMenuSub({
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Sub>) {
   return <DropdownMenuPrimitive.Sub data-slot="dropdown-menu-sub" {...props} />
 }
 
+/**
+ * Baris pemicu untuk membuka submenu dengan ikon panah kanan (`ChevronRightIcon`).
+ *
+ * @param props - Props bawaan `DropdownMenuPrimitive.SubTrigger` ditambah `inset`.
+ * @param props.inset - Jika `true`, tambah padding kiri agar sejajar.
+ * @returns Elemen pemicu submenu dengan target sentuh minimal 44px.
+ */
 function DropdownMenuSubTrigger({
   className,
   inset,
@@ -236,6 +340,12 @@ function DropdownMenuSubTrigger({
   )
 }
 
+/**
+ * Panel konten melayang milik submenu yang muncul di samping {@link DropdownMenuSubTrigger}.
+ *
+ * @param props - Props bawaan `DropdownMenuPrimitive.SubContent`.
+ * @returns Elemen panel submenu dengan animasi masuk/keluar.
+ */
 function DropdownMenuSubContent({
   className,
   ...props

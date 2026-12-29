@@ -1,6 +1,20 @@
+/**
+ * @file Komponen input teks multi-baris (`Textarea`) bergaya shadcn/ui.
+ *
+ * File ini tidak memakai `"use client"`, sehingga dapat digunakan di Server
+ * Component maupun Client Component. Kelas `field-sizing-content` membuat tinggi
+ * otomatis mengikuti isi teks pada browser yang mendukung, sedangkan ukuran
+ * font `text-base md:text-sm` mencegah zoom otomatis pada input di iOS Safari.
+ */
 import * as React from "react"
 import { cn } from "cn"
 
+/**
+ * Merender elemen `<textarea>` dengan styling fokus, nonaktif, dan validasi (`aria-invalid`).
+ *
+ * @param props - Props standar elemen HTML `<textarea>`.
+ * @returns Elemen input multi-baris siap pakai.
+ */
 function Textarea({ className, ...props }: React.ComponentProps<"textarea">) {
   return (
     <textarea

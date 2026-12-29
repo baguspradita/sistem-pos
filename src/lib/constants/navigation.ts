@@ -1,6 +1,15 @@
+/**
+ * @file navigation.ts
+ * Konfigurasi struktur menu sidebar dashboard yang terhubung langsung dengan RBAC.
+ *
+ * Setiap item menu menyimpan `permission` yang sama dengan guard server di backend,
+ * sehingga tampilan menu disaring otomatis lewat `canAccess()` agar pengguna hanya
+ * melihat halaman yang memang boleh diakses perannya.
+ */
 import type { UserRole } from "@/db/schema.mysql";
 import { canAccess, type Permission } from "@/lib/auth/permissions";
 
+/** Kunci ikon abstrak yang dipetakan ke komponen ikon di sidebar UI. */
 export type NavIconKey =
   | "home"
   | "cart"
@@ -12,6 +21,7 @@ export type NavIconKey =
   | "audit"
   | "settings";
 
+/** Definisi satu tautan menu navigasi beserta izin RBAC yang dibutuhkan. */
 export interface NavItem {
   href: string;
   label: string;
@@ -19,12 +29,14 @@ export interface NavItem {
   icon: NavIconKey;
 }
 
+/** Definisi satu kelompok menu pada sidebar dashboard. */
 export interface NavGroup {
   id: string;
   label: string;
   items: ReadonlyArray<NavItem>;
 }
 
+/** Daftar lengkap kelompok dan tautan menu aplikasi sebelum disaring berdasarkan peran. */
 export const NAV_GROUPS: ReadonlyArray<NavGroup> = [
   {
     id: "operasional",
@@ -106,6 +118,13 @@ export const NAV_GROUPS: ReadonlyArray<NavGroup> = [
   },
 ];
 
+/**
+ * Menyaring kelompok menu navigasi agar hanya berisi tautan yang diizinkan bagi peran aktif.
+ * Kelompok yang seluruh itemnya tersaring habis ikut dihapus dari hasil.
+ *
+ * @param role Peran pengguna saat ini (`owner` atau `cashier`).
+ * @returns Daftar grup menu siap dirender di sidebar atau drawer mobile.
+ */
 export function getVisibleNavGroups(role: UserRole): NavGroup[] {
   return NAV_GROUPS.map((group) => ({
     ...group,
@@ -113,6 +132,15 @@ export function getVisibleNavGroups(role: UserRole): NavGroup[] {
   })).filter((group) => group.items.length > 0);
 }
 
+/**
+ * Membentuk inisial singkat (maksimal 2 huruf kapital) untuk avatar profil pengguna.
+ * - Nama kosong menghasilkan `"U"`.
+ * - Satu kata mengambil 2 huruf pertama.
+ * - Lebih dari satu kata mengambil huruf awal kata pertama dan kata terakhir.
+ *
+ * @param name Nama lengkap pengguna.
+ * @returns Inisial huruf besar 1 sampai 2 karakter.
+ */
 export function getUserInitials(name: string): string {
   const words = name.trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) {

@@ -1,9 +1,26 @@
+/**
+ * @file Komponen area gulir kustom (`ScrollArea`) bergaya shadcn/ui.
+ *
+ * File ini memakai `"use client"` karena membungkus primitif interaktif
+ * `ScrollArea` dari Radix UI untuk mengatur tampilan scrollbar yang konsisten
+ * di berbagai browser sekaligus tetap mendukung gulir native dan aksesibilitas.
+ */
 "use client"
 
 import * as React from "react"
 import { cn } from "cn"
 import { ScrollArea as ScrollAreaPrimitive } from "radix-ui"
 
+/**
+ * Pembungkus konten yang menampilkan area gulir dengan scrollbar kustom.
+ *
+ * Komponen ini otomatis merender `Viewport` (area konten yang bisa digulir
+ * dengan fokus keyboard `focus-visible`), komponen {@link ScrollBar}, dan
+ * `Corner` (sudut pertemuan scrollbar vertikal dan horizontal).
+ *
+ * @param props - Props standar `ScrollAreaPrimitive.Root` seperti `className` dan `children`.
+ * @returns Elemen area gulir kustom berbasis Radix UI.
+ */
 function ScrollArea({
   className,
   children,
@@ -27,6 +44,16 @@ function ScrollArea({
   )
 }
 
+/**
+ * Bilah scrollbar kustom untuk {@link ScrollArea}.
+ *
+ * Tinggi atau lebar bilah menyesuaikan nilai `orientation` melalui atribut
+ * `data-horizontal` dan `data-vertical`, lalu menampilkan pegangan (`Thumb`).
+ *
+ * @param props - Props standar `ScrollAreaPrimitive.ScrollAreaScrollbar`.
+ * @param props.orientation - Arah scrollbar: `"vertical"` (bawaan) atau `"horizontal"`.
+ * @returns Elemen scrollbar beserta thumb penggesernya.
+ */
 function ScrollBar({
   className,
   orientation = "vertical",

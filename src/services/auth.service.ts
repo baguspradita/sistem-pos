@@ -1,3 +1,26 @@
+/**
+ * @file auth.service.ts
+ * Layanan autentikasi inti untuk pendaftaran usaha baru (tenant + pemilik) dan
+ * verifikasi login pengguna.
+ *
+ * Catatan arsitektur penting:
+ * Service ini TIDAK membuat cookie/token sesi JWT secara langsung. Ia memvalidasi
+ * kredensial atau mendaftarkan data awal secara atomik, lalu mengembalikan `AuthResult`
+ * (`user` dan `tenant`) ke layer Route Handler / Server Action untuk membuat sesi.
+ *
+ * Jaminan keamanan dan concurrency:
+ * 1. Mode 1 toko (*single-tenant*): registrasi dilindungi MySQL advisory lock
+ *    (`GET_LOCK` / `RELEASE_LOCK`) pada satu koneksi khusus selama transaksi
+ *    berlangsung hingga `COMMIT`/`ROLLBACK` selesai, agar dua pendaftaran paralel
+ *    tidak lolos pengecekan `hasAnyTenant()`.
+ * 2. Proteksi brute-force login: slot percobaan dipesan secara atomik lewat
+ *    `consumeLoginAttemptSlot()` SEBELUM proses `bcrypt` yang berat dijalankan.
+ * 3. Proteksi enumerasi email / timing attack: jika email tidak ditemukan, server
+ *    tetap menjalankan `verifyPassword()` terhadap `DUMMY_PASSWORD_HASH` agar waktu
+ *    respons serupa dengan kasus password salah.
+ * 4. Audit trail non-blokir: login gagal, diblokir, dan berhasil dicatat lewat
+ *    `recordAuthAuditLogSafe()` sehingga gangguan pencatatan audit tidak memutus login.
+ */
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import type { RowDataPacket } from "mysql2/promise";
@@ -34,18 +57,25 @@ import { hasAnyTenant } from "@/repositories/outlet.repository";
 import type { DbExecutor } from "@/repositories/types";
 import { recordAuditLog, type AuditLogInput } from "./audit.service";
 
+/** Nama dasar MySQL advisory lock untuk registrasi mode 1 toko. */
 const SINGLE_TENANT_REGISTER_LOCK = "pos_single_tenant_register";
+/** Ekspresi SQL untuk memberi prefix nama database pada lock agar tidak bentrok antar DB. */
 const SINGLE_TENANT_REGISTER_LOCK_SQL =
   "CONCAT(COALESCE(DATABASE(), 'default'), ':', ?)";
+/** Batas waktu tunggu perolehan advisory lock (detik) sebelum mengembalikan HTTP 409. */
 const SINGLE_TENANT_LOCK_TIMEOUT_SECONDS = 5;
+/** Pesan error ketika registrasi ditutup pada instalasi mode 1 toko. */
 const REGISTRATION_CLOSED_MESSAGE =
   "Pendaftaran usaha baru ditutup karena sistem berjalan pada mode 1 toko.";
 
-// Precomputed valid bcrypt hash used to keep response timing consistent
-// when an email address is not found during login.
+/**
+ * Hash bcrypt valid yang dihitung sebelumnya agar waktu verifikasi tetap seragam
+ * ketika alamat email tidak ditemukan saat login (mencegah user enumeration via timing).
+ */
 const DUMMY_PASSWORD_HASH =
   "$2b$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy";
 
+/** Satuan ukur bawaan yang otomatis dibuat saat usaha baru mendaftar. */
 const DEFAULT_UNITS = [
   { name: "pcs", symbol: "pcs", allowDecimal: false },
   { name: "porsi", symbol: "porsi", allowDecimal: false },
@@ -53,6 +83,7 @@ const DEFAULT_UNITS = [
   { name: "liter", symbol: "liter", allowDecimal: true },
 ] as const;
 
+/** Metode pembayaran bawaan (Tunai dan QRIS) untuk mempercepat kesiapan kasir. */
 const DEFAULT_PAYMENT_METHODS = [
   {
     name: "Tunai",
@@ -68,31 +99,60 @@ const DEFAULT_PAYMENT_METHODS = [
   },
 ] as const;
 
+/**
+ * Ringkasan profil pengguna yang dikembalikan setelah login atau registrasi sukses
+ * (tanpa menyertakan `passwordHash`).
+ */
 export interface AuthUserSummary {
+  /** ID unik pengguna (UUIDv7). */
   id: string;
+  /** ID tenant pemilik akun pengguna. */
   tenantId: string;
+  /** Nama lengkap pengguna. */
   name: string;
+  /** Alamat email yang sudah dinormalisasi (huruf kecil). */
   email: string;
+  /** Peran akses (`owner` atau `cashier`). */
   role: UserRole;
 }
 
+/**
+ * Ringkasan profil usaha (tenant) yang dikembalikan bersama data autentikasi.
+ */
 export interface AuthTenantSummary {
+  /** ID unik tenant (UUIDv7). */
   id: string;
+  /** Nama usaha. */
   name: string;
+  /** Jenis usaha (mis. F&B, retail, jasa). */
   businessType: BusinessType;
+  /** Zona waktu bisnis untuk laporan dan filter tanggal. */
   timezone: TenantTimezone;
 }
 
+/**
+ * Hasil autentikasi berhasil yang dipakai caller untuk menerbitkan sesi login.
+ */
 export interface AuthResult {
+  /** Data ringkas pengguna yang lolos autentikasi atau baru terdaftar. */
   user: AuthUserSummary;
+  /** Data ringkas usaha milik pengguna tersebut. */
   tenant: AuthTenantSummary;
 }
 
+/**
+ * Metadata jaringan/perangkat opsional untuk memperkaya jejak audit autentikasi.
+ */
 export interface AuthAuditMeta {
+  /** Alamat IP klien asal request. */
   ipAddress?: string | null;
+  /** String User-Agent perangkat/browser klien. */
   userAgent?: string | null;
 }
 
+/**
+ * Parameter internal untuk menyisipkan data awal tenant dalam satu transaksi DB.
+ */
 interface InitialTenantInsertParams {
   tenantId: string;
   outletId: string;
@@ -103,6 +163,12 @@ interface InitialTenantInsertParams {
   auditMeta?: AuthAuditMeta;
 }
 
+/**
+ * Mencatat audit log autentikasi secara aman (*best-effort*).
+ * Kegagalan tulis audit dicatat ke `console.error` tanpa menggagalkan alur respons login.
+ *
+ * @param input Payload audit log autentikasi.
+ */
 async function recordAuthAuditLogSafe(input: AuditLogInput): Promise<void> {
   try {
     await recordAuditLog(db, input);
@@ -111,6 +177,12 @@ async function recordAuthAuditLogSafe(input: AuditLogInput): Promise<void> {
   }
 }
 
+/**
+ * Mengecek apakah pendaftaran usaha baru masih dibuka.
+ * Pada mode multi-tenant selalu `true`; pada mode 1 toko hanya terbuka selama belum ada tenant.
+ *
+ * @returns `true` jika registrasi usaha baru diperbolehkan.
+ */
 export async function isRegistrationOpen(): Promise<boolean> {
   if (!isSingleTenantMode()) {
     return true;
@@ -118,6 +190,14 @@ export async function isRegistrationOpen(): Promise<boolean> {
   return !(await hasAnyTenant(db));
 }
 
+/**
+ * Mengisi seluruh data awal bagi tenant baru di dalam satu transaksi database:
+ * tenant, Outlet Utama, akun `owner`, relasi `user_outlets`, log audit registrasi,
+ * satuan default, metode pembayaran default, dan event analitik `signup_completed`.
+ *
+ * @param tx Executor transaksi database aktif.
+ * @param params ID yang sudah dibangkitkan serta payload registrasi yang siap disimpan.
+ */
 async function insertInitialTenantData(
   tx: DbExecutor,
   params: InitialTenantInsertParams,
@@ -221,11 +301,18 @@ async function insertInitialTenantData(
   });
 }
 
+/**
+ * Menjalankan transaksi registrasi khusus mode 1 toko dengan perlindungan
+ * MySQL advisory lock pada satu koneksi pool khusus.
+ *
+ * @param params Data awal tenant, outlet, dan pemilik usaha.
+ * @throws {AppError} Kode `REGISTRATION_BUSY` (409) bila lock gagal didapat, atau `REGISTRATION_CLOSED` (403) bila tenant sudah terisi.
+ */
 async function runSingleTenantRegistrationTransaction(
   params: InitialTenantInsertParams,
 ): Promise<void> {
-  // Hold the MySQL advisory lock on a dedicated connection through COMMIT/ROLLBACK
-  // so concurrent registrations cannot pass hasAnyTenant() before commit visibility.
+  // Tahan MySQL advisory lock pada satu koneksi khusus sampai COMMIT/ROLLBACK selesai
+  // agar dua registrasi paralel tidak sama-sama lolos cek hasAnyTenant().
   const connection = await pool.getConnection();
   let advisoryLockAcquired = false;
   let releaseFailed = false;
@@ -247,6 +334,7 @@ async function runSingleTenantRegistrationTransaction(
 
     const lockedDb = drizzle(connection, { schema, mode: "default" });
     await lockedDb.transaction(async (tx) => {
+      // Cek ulang di dalam lock dan transaksi untuk mencegah kondisi balapan (race condition).
       if (await hasAnyTenant(tx)) {
         throw new AppError(
           REGISTRATION_CLOSED_MESSAGE,
@@ -265,6 +353,7 @@ async function runSingleTenantRegistrationTransaction(
           [SINGLE_TENANT_REGISTER_LOCK],
         );
       } catch {
+        // Tandai kegagalan agar koneksi dihancurkan (bukan dikembalikan ke pool dengan lock menggantung).
         releaseFailed = true;
       }
     }
@@ -277,18 +366,31 @@ async function runSingleTenantRegistrationTransaction(
   }
 }
 
+/**
+ * Mendaftarkan usaha (tenant) baru beserta akun pemilik (`owner`), outlet utama,
+ * satuan default, metode pembayaran default, dan jejak audit/analitik awal.
+ * Hasilnya dikembalikan kepada pemanggil untuk pembuatan sesi login.
+ *
+ * @param input Payload registrasi yang sudah divalidasi Zod.
+ * @param auditMeta Metadata IP dan User-Agent opsional untuk audit log.
+ * @returns Ringkasan `user` dan `tenant` baru.
+ * @throws {AppError} Bila registrasi ditutup pada mode 1 toko atau sedang diproses request lain.
+ * @throws {ConflictError} Bila email sudah terdaftar (baik pre-check maupun error duplikat DB).
+ */
 export async function registerOwnerAndTenant(
   input: RegisterInput,
   auditMeta?: AuthAuditMeta,
 ): Promise<AuthResult> {
   const singleTenantMode = isSingleTenantMode();
 
+  // Cek cepat di luar lock agar request saat mode 1 toko sudah terisi langsung ditolak.
   if (singleTenantMode && (await hasAnyTenant(db))) {
     throw new AppError(REGISTRATION_CLOSED_MESSAGE, 403, "REGISTRATION_CLOSED");
   }
 
   const normalizedEmail = input.email.trim().toLowerCase();
 
+  // Pre-check email sebelum melakukan hashing bcrypt yang memakan CPU.
   const existing = await db
     .select({ id: users.id })
     .from(users)
@@ -322,6 +424,7 @@ export async function registerOwnerAndTenant(
       });
     }
   } catch (error) {
+    // Tangani balapan dua registrasi paralel dengan email sama yang memicu ER_DUP_ENTRY.
     if (isMysqlDuplicateEntryError(error)) {
       throw new ConflictError("Email sudah terdaftar");
     }
@@ -345,6 +448,19 @@ export async function registerOwnerAndTenant(
   };
 }
 
+/**
+ * Memverifikasi kredensial login pengguna dengan proteksi rate-limiting,
+ * mitigasi timing attack, pengecekan status aktif akun, dan pencatatan audit log.
+ * Setelah berhasil, pemanggil (route/action) bertugas membuat sesi autentikasi.
+ *
+ * @param input Email dan kata sandi dari form login.
+ * @param ipAddress Alamat IP klien yang dipakai sebagai kunci rate limiter.
+ * @param auditMeta Metadata IP/User-Agent opsional untuk audit log.
+ * @returns Ringkasan `user` dan `tenant` untuk pembuatan sesi login.
+ * @throws {RateLimitError} Bila kuota percobaan login habis (default fallback tunggu 900 detik).
+ * @throws {AuthError} Bila email tidak terdaftar atau kata sandi tidak cocok.
+ * @throws {ForbiddenError} Bila akun pengguna telah dinonaktifkan oleh pemilik usaha.
+ */
 export async function authenticateUser(
   input: LoginInput,
   ipAddress: string,
@@ -354,7 +470,8 @@ export async function authenticateUser(
   const auditIpAddress =
     auditMeta?.ipAddress !== undefined ? auditMeta.ipAddress : ipAddress;
 
-  // Atomically reserve an attempt slot before bcrypt to prevent burst/proxy bypasses.
+  // Pesan slot percobaan login secara atomik sebelum menjalankan bcrypt
+  // guna mencegah bypass lewat serangan burst paralel atau rotasi proxy.
   const rateLimit = await consumeLoginAttemptSlot(normalizedEmail, ipAddress);
   if (!rateLimit.allowed) {
     throw new RateLimitError(rateLimit.retryAfterSeconds ?? 900);
@@ -380,6 +497,7 @@ export async function authenticateUser(
 
   const account = rows[0];
   if (!account) {
+    // Tetap jalankan verifyPassword dengan hash dummy untuk menyamakan durasi respons.
     await verifyPassword(input.password, DUMMY_PASSWORD_HASH);
     throw new AuthError("Email atau kata sandi salah");
   }
@@ -428,6 +546,7 @@ export async function authenticateUser(
     );
   }
 
+  // Bersihkan penghitung percobaan gagal setelah login berhasil.
   await resetLoginRateLimit(normalizedEmail, ipAddress);
 
   await recordAuthAuditLogSafe({

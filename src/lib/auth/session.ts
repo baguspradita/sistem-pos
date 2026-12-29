@@ -1,3 +1,13 @@
+/**
+ * @file session.ts
+ * Pengelolaan sesi autentikasi berbasis cookie HTTP-only + JWT HS256 + tabel DB `user_sessions`.
+ *
+ * Mengapa menggabungkan JWT dan database?
+ * - JWT yang ditandatangani (`jose`) memastikan cookie tidak dapat dipalsukan klien
+ *   dan memverifikasi klaim standar (`iss`, `aud`, `jti`, `iat`, `exp`).
+ * - Pencatatan `jti` di tabel `user_sessions` memungkinkan sesi langsung dicabut
+ *   (logout, blokir akun, atau rotasi sesi) tanpa harus menunggu masa aktif JWT habis.
+ */
 import { and, eq, gt, isNull } from "drizzle-orm";
 import { jwtVerify, SignJWT } from "jose";
 import { cookies } from "next/headers";
@@ -12,26 +22,35 @@ import {
   type UserRole,
 } from "@/db/schema.mysql";
 
+/** Nama cookie HTTP-only penyimpan token sesi JWT. */
 export const SESSION_COOKIE_NAME = "pos_session";
-export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7; // 7 days
+/** Masa berlaku sesi selama 7 hari dalam satuan detik. */
+export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7; // 7 hari
+/** Klaim `iss` (issuer) JWT untuk memastikan token diterbitkan oleh aplikasi ini. */
 export const SESSION_ISSUER = "kasirumkm";
+/** Klaim `aud` (audience) JWT untuk mencegah token lintas tujuan dipakai sebagai sesi POS. */
 export const SESSION_AUDIENCE = "pos-session";
+// Nilai contoh bawaan dari template `.env` yang wajib ditolak agar produksi tidak memakai rahasia lemah.
 const INSECURE_PLACEHOLDER_SECRETS = new Set([
   "replace-with-64-char-hex-secret",
   "isi_dengan_hasil_acak_minimal_32_byte",
 ]);
+/** Panjang minimum `AUTH_SECRET` (256 bit / 32 byte UTF-8) sesuai rekomendasi HMAC-SHA256. */
 const MIN_AUTH_SECRET_BYTES = 32;
 
+/** Data identitas minimum yang disimpan di dalam payload token JWT sesi. */
 export interface SessionPayload {
   userId: string;
   tenantId: string;
   role: UserRole;
 }
 
+/** Payload JWT yang sudah lolos verifikasi tanda tangan serta memiliki ID sesi (`jti`). */
 export interface VerifiedSessionPayload extends SessionPayload {
   jti: string;
 }
 
+/** Data sesi lengkap hasil penggabungan token valid dengan data terbaru pengguna dan tenant di DB. */
 export interface AuthenticatedSession {
   userId: string;
   tenantId: string;
@@ -42,6 +61,13 @@ export interface AuthenticatedSession {
   timezone: TenantTimezone;
 }
 
+/**
+ * Menentukan apakah flag `Secure` harus dipasang pada cookie sesi.
+ * Flag ini dapat di-override lewat env `SESSION_COOKIE_SECURE` (misalnya `false`
+ * saat menguji build production di HTTP lokal), dan default aktif di `NODE_ENV=production`.
+ *
+ * @returns `true` jika cookie hanya boleh dikirim lewat HTTPS.
+ */
 export function isSessionCookieSecure(): boolean {
   const configured = process.env.SESSION_COOKIE_SECURE?.trim().toLowerCase();
   if (configured === "false") {
@@ -53,6 +79,13 @@ export function isSessionCookieSecure(): boolean {
   return process.env.NODE_ENV === "production";
 }
 
+/**
+ * Membaca dan memvalidasi kunci rahasia `AUTH_SECRET` untuk penandatanganan JWT.
+ * Menolak secret kosong, nilai placeholder bawaan, maupun string di bawah 32 byte UTF-8.
+ *
+ * @returns Representasi byte UTF-8 dari `AUTH_SECRET` yang siap dipakai `jose`.
+ * @throws {Error} Jika `AUTH_SECRET` tidak tersedia atau tidak memenuhi standar keamanan.
+ */
 export function getAuthSecret(): Uint8Array {
   const rawSecret = process.env.AUTH_SECRET;
   if (!rawSecret || rawSecret.trim().length === 0) {
@@ -68,6 +101,7 @@ export function getAuthSecret(): Uint8Array {
     );
   }
 
+  // Hitung panjang byte UTF-8 sebenarnya (bukan sekadar `.length` karakter UTF-16).
   const encoded = new TextEncoder().encode(trimmedSecret);
   if (encoded.length < MIN_AUTH_SECRET_BYTES) {
     throw new Error(
@@ -78,10 +112,23 @@ export function getAuthSecret(): Uint8Array {
   return encoded;
 }
 
+/**
+ * Type guard untuk memastikan klaim `role` pada JWT cocok dengan enum `USER_ROLES`.
+ *
+ * @param value Nilai mentah klaim `role` hasil decode JWT.
+ * @returns `true` jika nilai adalah peran pengguna yang valid.
+ */
 function isUserRole(value: unknown): value is UserRole {
   return typeof value === "string" && (USER_ROLES as readonly string[]).includes(value);
 }
 
+/**
+ * Menandatangani payload sesi menjadi string JWT dengan algoritma HS256.
+ * Bila `jti` tidak disediakan, fungsi membuat UUIDv7 baru sebagai identitas unik token.
+ *
+ * @param payload Identitas pengguna, tenant, peran, dan `jti` opsional.
+ * @returns String JWT siap disimpan di cookie sesi.
+ */
 export async function signSessionToken(
   payload: SessionPayload & { jti?: string },
 ): Promise<string> {
@@ -101,6 +148,14 @@ export async function signSessionToken(
     .sign(secret);
 }
 
+/**
+ * Memverifikasi tanda tangan, klaim wajib, dan struktur payload dari token JWT sesi.
+ * Kegagalan verifikasi (kedaluwarsa, rusak, atau salah secret) mengembalikan `null`
+ * alih-alih melempar exception agar caller mudah menganggap pengguna belum login.
+ *
+ * @param token Nilai cookie sesi mentah.
+ * @returns Payload terverifikasi atau `null` jika token tidak valid.
+ */
 export async function verifySessionToken(
   token: string,
 ): Promise<VerifiedSessionPayload | null> {
@@ -111,6 +166,7 @@ export async function verifySessionToken(
   const secret = getAuthSecret();
 
   try {
+    // Batasi algoritma secara eksplisit ke HS256 dan wajibkan klaim identitas/waktu.
     const { payload } = await jwtVerify(token, secret, {
       algorithms: ["HS256"],
       issuer: SESSION_ISSUER,
@@ -118,6 +174,7 @@ export async function verifySessionToken(
       requiredClaims: ["jti", "exp", "iat"],
     });
 
+    // Pastikan seluruh klaim kustom bertipe benar sebelum dipakai sebagai identitas.
     if (
       typeof payload.jti !== "string" ||
       payload.jti.trim().length === 0 ||
@@ -139,6 +196,12 @@ export async function verifySessionToken(
   }
 }
 
+/**
+ * Membuat sesi baru di database (`user_sessions`) lalu mengirim cookie HTTP-only ke klien.
+ * `jti` yang sama dipakai sebagai primary key baris sesi agar bisa dicabut kapan saja.
+ *
+ * @param payload Identitas pengguna, tenant, dan peran yang akan dibuatkan sesi.
+ */
 export async function createSessionCookie(
   payload: SessionPayload,
 ): Promise<void> {
@@ -156,7 +219,9 @@ export async function createSessionCookie(
 
   const cookieStore = await cookies();
   cookieStore.set(SESSION_COOKIE_NAME, token, {
+    // `httpOnly` mencegah JavaScript di browser membaca token (mitigasi pencurian via XSS).
     httpOnly: true,
+    // `sameSite: "lax"` membantu menahan serangan CSRF pada permintaan lintas situs.
     sameSite: "lax",
     secure: isSessionCookieSecure(),
     path: "/",
@@ -164,6 +229,10 @@ export async function createSessionCookie(
   });
 }
 
+/**
+ * Menghapus cookie sesi dari browser dengan menimpanya menggunakan nilai kosong dan `maxAge: 0`.
+ * Atribut cookie harus sama dengan saat pembuatan agar browser benar-benar menimpanya.
+ */
 export async function clearSessionCookie(): Promise<void> {
   const cookieStore = await cookies();
   cookieStore.set(SESSION_COOKIE_NAME, "", {
@@ -175,6 +244,10 @@ export async function clearSessionCookie(): Promise<void> {
   });
 }
 
+/**
+ * Mencabut sesi aktif di database (`revokedAt = now`) lalu menghapus cookie pada browser.
+ * Token yang sudah disimpan pihak lain tidak akan bisa dipakai ulang walau belum kedaluwarsa.
+ */
 export async function revokeCurrentSession(): Promise<void> {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
@@ -182,6 +255,7 @@ export async function revokeCurrentSession(): Promise<void> {
   if (token) {
     const verified = await verifySessionToken(token);
     if (verified) {
+      // Batasi pembaruan dengan userId, tenantId, dan revokedAt IS NULL agar idempoten dan aman.
       await db
         .update(userSessions)
         .set({ revokedAt: new Date() })
@@ -199,6 +273,13 @@ export async function revokeCurrentSession(): Promise<void> {
   await clearSessionCookie();
 }
 
+/**
+ * Mengambil dan memvalidasi sesi pengguna dari cookie request saat ini.
+ * Selain memverifikasi JWT, fungsi juga mengecek ke DB agar perubahan peran, nama,
+ * status aktif akun, maupun pencabutan sesi langsung berlaku tanpa menunggu logout.
+ *
+ * @returns Objek `AuthenticatedSession` bila sesi sah dan akun aktif, atau `null`.
+ */
 export async function getSession(): Promise<AuthenticatedSession | null> {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
@@ -213,7 +294,7 @@ export async function getSession(): Promise<AuthenticatedSession | null> {
 
   const now = new Date();
 
-  // Verify non-revoked, unexpired DB session along with active user and tenant.
+  // Pastikan baris sesi di DB belum dicabut dan belum kedaluwarsa, sekaligus ambil data user dan tenant aktif.
   const rows = await db
     .select({
       userId: users.id,
@@ -246,6 +327,7 @@ export async function getSession(): Promise<AuthenticatedSession | null> {
     .limit(1);
 
   const row = rows[0];
+  // Tolak akses jika baris sesi tidak ditemukan atau akun pengguna sudah dinonaktifkan.
   if (!row || !row.isActive) {
     return null;
   }

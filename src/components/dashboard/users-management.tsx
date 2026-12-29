@@ -1,3 +1,23 @@
+/**
+ * @file Komponen manajemen pengguna dan staf untuk halaman `/dashboard/users`.
+ *
+ * File ini adalah **Client Component** (`"use client"`) karena mengelola form tambah
+ * akun kasir, tombol tampil/sembunyikan kata sandi, pemilihan outlet, serta aksi
+ * aktifkan/nonaktifkan staf secara langsung di browser.
+ *
+ * Alur kerja di Next.js App Router:
+ * 1. Halaman server `src/app/dashboard/users/page.tsx` mengambil daftar pengguna,
+ *    daftar outlet, dan `currentUserId` dari sesi aktif.
+ * 2. Data awal dikirim ke `UsersManagementClient` sebagai props.
+ * 3. Penambahan staf memanggil `POST /api/users` dan selalu menetapkan peran `cashier`.
+ * 4. Perubahan status aktif memanggil `PATCH /api/users/[id]`, lalu memanggil
+ *    `router.refresh()` agar data server tetap sinkron.
+ *
+ * Konvensi umpan balik pengguna:
+ * - Error validasi/jaringan utama ditampilkan sebagai `<Alert variant="destructive">`
+ *   di atas halaman agar tetap terlihat sampai pengguna memperbaikinya.
+ * - Konfirmasi sukses memakai `toast.success(...)` (notifikasi singkat mengambang).
+ */
 "use client";
 
 import {
@@ -26,41 +46,71 @@ import type {
   UserOutletSummary,
 } from "@/services/user.service";
 
+/**
+ * Bentuk data pengguna/staf yang sudah diserialisasi dari server (tanggal berupa string ISO).
+ */
 export interface SerializedStaffUser {
+  /** ID unik akun pengguna. */
   id: string;
+  /** ID usaha (tenant) pemilik akun. */
   tenantId: string;
+  /** Nama lengkap staf. */
   name: string;
+  /** Alamat email unik untuk login. */
   email: string;
+  /** Peran pengguna (`owner` atau `cashier`). */
   role: UserRole;
+  /** Status aktif akun (`false` berarti tidak bisa login). */
   isActive: boolean;
+  /** Waktu pembuatan akun (string ISO). */
   createdAt: string;
+  /** Waktu pembaruan terakhir (string ISO). */
   updatedAt: string;
+  /** Daftar outlet yang dapat diakses pengguna ini. */
   outlets: UserOutletSummary[];
 }
 
+/**
+ * Props awal untuk komponen `UsersManagementClient` dari Server Component.
+ */
 interface UsersManagementClientProps {
+  /** Daftar staf usaha yang diambil saat render awal di server. */
   initialUsers: SerializedStaffUser[];
+  /** Daftar outlet milik usaha untuk penugasan akses kasir. */
   outlets: TenantOutletDto[];
+  /** ID pengguna yang sedang login agar tombol nonaktifkan akun sendiri disembunyikan. */
   currentUserId: string;
 }
 
+/**
+ * Struktur respons JSON dari endpoint `/api/users` dan `/api/users/[id]`.
+ */
 interface ApiUserResponse {
   user?: SerializedStaffUser;
   error?: string;
   details?: Record<string, string[]>;
 }
 
+// Pemetaan peran pengguna ke variasi warna komponen `Badge` agar konsisten di tabel & kartu.
 const ROLE_BADGE_VARIANTS: Record<UserRole, "info" | "warning"> = {
   owner: "info",
   cashier: "warning",
 };
 
+/**
+ * Menampilkan halaman manajemen staf: form tambah akun Kasir, tabel desktop,
+ * dan kartu responsif untuk layar mobile.
+ *
+ * @param props Daftar staf awal, daftar outlet, serta ID pengguna yang sedang login.
+ * @returns Elemen tampilan manajemen pengguna lengkap.
+ */
 export function UsersManagementClient({
   initialUsers,
   outlets,
   currentUserId,
 }: UsersManagementClientProps) {
   const router = useRouter();
+  // UI pemilihan banyak outlet (checkbox) hanya ditampilkan jika usaha punya lebih dari satu outlet.
   const isMultiOutlet = outlets.length > 1;
   const [usersList, setUsersList] =
     useState<SerializedStaffUser[]>(initialUsers);
@@ -70,15 +120,22 @@ export function UsersManagementClient({
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  // Pada usaha dengan minimal satu outlet, pilih outlet pertama secara bawaan agar staf langsung punya akses.
   const [selectedOutletIds, setSelectedOutletIds] = useState<string[]>(() =>
     outlets[0]?.id ? [outlets[0].id] : [],
   );
 
   const [isCreating, setIsCreating] = useState(false);
+  // Menyimpan ID baris yang sedang diproses PATCH agar hanya tombol baris itu yang menampilkan spinner.
   const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
 
+  /**
+   * Menambah atau menghapus satu `outletId` dari daftar outlet yang dipilih pada form tambah staf.
+   *
+   * @param outletId ID outlet yang dicentang atau dihilangkan centangnya.
+   */
   function toggleOutletSelection(outletId: string) {
     setSelectedOutletIds((prev) =>
       prev.includes(outletId)
@@ -87,6 +144,9 @@ export function UsersManagementClient({
     );
   }
 
+  /**
+   * Mengosongkan input form tambah staf dan mengembalikan pilihan outlet ke bawaan.
+   */
   function resetCreateForm() {
     setName("");
     setEmail("");
@@ -95,6 +155,11 @@ export function UsersManagementClient({
     setFieldErrors({});
   }
 
+  /**
+   * Mengirim data staf baru ke `POST /api/users` dengan peran terkunci sebagai `cashier`.
+   *
+   * @param event Event submit form HTML.
+   */
   async function handleCreateUser(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setErrorMessage(null);
@@ -102,6 +167,7 @@ export function UsersManagementClient({
     setIsCreating(true);
 
     try {
+      // Pada mode satu toko, checkbox outlet disembunyikan sehingga otomatis pakai outlet pertama.
       const defaultOutletIds = outlets[0]?.id ? [outlets[0].id] : [];
       const resolvedOutletIds = isMultiOutlet
         ? selectedOutletIds
@@ -114,6 +180,7 @@ export function UsersManagementClient({
           name,
           email,
           password,
+          // Peran dikunci menjadi `cashier` di klien dan divalidasi ulang oleh server.
           role: "cashier",
           outletIds: outlets.length > 0 ? resolvedOutletIds : undefined,
         }),
@@ -122,6 +189,7 @@ export function UsersManagementClient({
       const payload = (await response.json().catch(() => ({}))) as ApiUserResponse;
 
       if (!response.ok || !payload.user) {
+        // Error disimpan ke `<Alert>` inline dan `details` dipetakan ke masing-masing field form.
         setErrorMessage(payload.error ?? "Gagal menambahkan pengguna baru.");
         if (payload.details) {
           setFieldErrors(payload.details);
@@ -130,6 +198,7 @@ export function UsersManagementClient({
       }
 
       setUsersList((prev) => [...prev, payload.user!]);
+      // Sukses memakai toast singkat agar form bisa langsung ditutup tanpa memenuhi layar.
       toast.success(
         `Staf ${payload.user.name} (${ROLE_LABELS[payload.user.role]}) berhasil ditambahkan.`,
       );
@@ -143,6 +212,12 @@ export function UsersManagementClient({
     }
   }
 
+  /**
+   * Mengaktifkan atau menonaktifkan akun staf melalui `PATCH /api/users/[id]`.
+   *
+   * @param targetUser Data staf yang statusnya akan diubah.
+   * @param patch Objek perubahan status aktif (`isActive`).
+   */
   async function handleUpdateUser(
     targetUser: SerializedStaffUser,
     patch: { isActive: boolean },
@@ -210,6 +285,7 @@ export function UsersManagementClient({
         </button>
       </div>
 
+      {/* Error inline persisten agar pengguna tidak melewatkan kegagalan validasi/API */}
       {errorMessage ? (
         <Alert variant="destructive">
           <AlertCircle className="size-4" strokeWidth={1.75} aria-hidden="true" />
@@ -329,6 +405,7 @@ export function UsersManagementClient({
                 >
                   Peran
                 </label>
+                {/* Field sengaja disabled karena dari halaman ini pemilik hanya menambahkan akun Kasir */}
                 <input
                   id="staff-role"
                   type="text"
@@ -406,7 +483,7 @@ export function UsersManagementClient({
         </section>
       ) : null}
 
-      {/* Desktop Table */}
+      {/* Tabel Desktop (tampil mulai breakpoint md ke atas) */}
       <div className="hidden overflow-hidden rounded-2xl border border-border bg-card shadow-sm md:block">
         <table className="min-w-full divide-y divide-border text-left text-sm">
           <thead className="bg-secondary text-xs font-semibold uppercase tracking-wide text-ink-secondary">
@@ -420,6 +497,7 @@ export function UsersManagementClient({
           </thead>
           <tbody className="divide-y divide-border">
             {usersList.map((user) => {
+              // Cegah pemilik menonaktifkan akunnya sendiri atau akun owner lain dari UI.
               const isSelfOrOwner =
                 user.id === currentUserId || user.role === "owner";
               const isRowBusy = updatingUserId === user.id;
@@ -513,7 +591,7 @@ export function UsersManagementClient({
         </table>
       </div>
 
-      {/* Mobile Cards */}
+      {/* Kartu Mobile (tampil di bawah breakpoint md agar bebas scroll horizontal) */}
       <div className="space-y-3 md:hidden">
         {usersList.map((user) => {
           const isSelfOrOwner =

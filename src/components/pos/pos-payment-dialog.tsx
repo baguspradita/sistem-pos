@@ -1,3 +1,17 @@
+/**
+ * @file pos-payment-dialog.tsx
+ * Modal pembayaran (checkout) POS yang otomatis tampil sebagai `Dialog` di desktop
+ * dan `Sheet` bawah di perangkat mobile.
+ *
+ * Tanggung jawab utama:
+ * - Memilih metode pembayaran aktif (tunai maupun non-tunai).
+ * - Menyediakan saran pecahan uang pintar, input uang berpemisah ribuan dengan posisi kursor
+ *   yang tetap stabil, serta perhitungan kembalian/kekurangan real-time untuk transaksi tunai.
+ * - Menampilkan gambar QRIS statis toko (jika tersedia dan aman) serta validasi nomor referensi
+ *   untuk pembayaran non-tunai.
+ * - Mengirim transaksi ke `POST /api/sales` dengan `idempotencyKey` agar klik ganda atau
+ *   retry jaringan tidak pernah mencatat transaksi duplikat.
+ */
 "use client";
 
 import { AlertCircle, Loader2, QrCode } from "lucide-react";
@@ -34,20 +48,35 @@ import {
 } from "./pos-types";
 import { useIsDesktopModal } from "./use-pos-viewport";
 
+/**
+ * Properti komponen {@link PosPaymentDialog}.
+ */
 interface PosPaymentDialogProps {
+  /** Status terbuka/tertutupnya modal pembayaran. */
   open: boolean;
+  /** Callback saat modal dibuka atau ditutup. */
   onOpenChange: (open: boolean) => void;
+  /** ID outlet aktif tempat transaksi dicatat. */
   outletId: string;
+  /** Kunci idempotensi UUIDv7 untuk mencegah pencatatan transaksi ganda saat retry. */
   idempotencyKey: string;
+  /** Daftar item keranjang yang akan dikirim ke server. */
   cartLines: PosCartLine[];
+  /** Total tagihan sementara hasil hitung klien (`clientTotal`). */
   totalAmount: number;
+  /** Daftar metode pembayaran aktif milik tenant. */
   paymentMethods: PosPaymentMethod[];
+  /** URL gambar QRIS statis toko opsional. */
   qrisImageUrl?: string | null;
+  /** Callback saat server berhasil membuat transaksi baru. */
   onSaleCreated: (sale: SerializedCheckoutSale) => void;
 }
 
+/** Jumlah maksimum tombol saran nominal tunai selain tombol "Uang Pas". */
 const SUGGESTION_LIMIT = 3;
+/** Batas bawah kategori belanja kecil (< Rp10.000). */
 const SMALL_TOTAL_THRESHOLD = 10_000;
+/** Batas kategori belanja menengah (< Rp200.000). */
 const MEDIUM_TOTAL_THRESHOLD = 200_000;
 const STEP_FIVE_THOUSAND = 5_000;
 const STEP_TEN_THOUSAND = 10_000;
@@ -57,14 +86,30 @@ const STEP_ONE_HUNDRED_THOUSAND = 100_000;
 const STEP_FIVE_HUNDRED_THOUSAND = 500_000;
 const STEP_ONE_MILLION = 1_000_000;
 
+/** Formatter pemisah ribuan Rupiah tanpa simbol `Rp` untuk isi kotak input tunai. */
 const CASH_INTEGER_FORMATTER = new Intl.NumberFormat("id-ID", {
   maximumFractionDigits: 0,
 });
 
+/**
+ * Mengembalikan kelipatan `step` berikutnya yang nilainya benar-benar lebih besar dari `value`.
+ * Contoh: `nextStrictMultiple(10000, 10000)` menghasilkan `20000`.
+ *
+ * @param value Nominal referensi saat ini.
+ * @param step Ukuran pecahan kelipatan.
+ * @returns Kelipatan bulat terdekat di atas `value`.
+ */
 function nextStrictMultiple(value: number, step: number): number {
   return Math.floor(value / step) * step + step;
 }
 
+/**
+ * Menghitung hingga 3 saran nominal uang tunai yang umum diberikan pelanggan
+ * di atas total tagihan (mengikuti pecahan Rupiah yang lazim dipakai di kasir UMKM).
+ *
+ * @param totalAmount Total tagihan dalam Rupiah bulat.
+ * @returns Daftar maksimal 3 nominal unik terurut naik yang lebih besar dari `totalAmount`.
+ */
 export function getSmartCashSuggestions(totalAmount: number): number[] {
   if (!Number.isFinite(totalAmount) || totalAmount < 0) {
     return [];
@@ -119,6 +164,13 @@ export function getSmartCashSuggestions(totalAmount: number): number[] {
   return suggestions.sort((left, right) => left - right);
 }
 
+/**
+ * Memformat teks input nominal uang dengan menghapus karakter non-angka lalu
+ * menambahkan pemisah ribuan lokal Indonesia (mis. `"50000"` -> `"50.000"`).
+ *
+ * @param rawValue Teks mentah dari input.
+ * @returns String berpemisah ribuan, atau string kosong bila tidak ada digit.
+ */
 function formatCashInputValue(rawValue: string): string {
   const digitsOnly = rawValue.replace(/[^\d]/g, "");
   if (!digitsOnly) {
@@ -131,6 +183,15 @@ function formatCashInputValue(rawValue: string): string {
   return CASH_INTEGER_FORMATTER.format(parsed);
 }
 
+/**
+ * Mencari indeks posisi kursor yang tepat setelah sejumlah digit tertentu
+ * pada string yang sudah diberi tanda titik ribuan. Dipakai agar kursor tidak
+ * melompat ke ujung kanan saat kasir mengedit angka di tengah input.
+ *
+ * @param formattedValue String nominal terformat (mis. `"100.000"`).
+ * @param targetDigitCount Jumlah digit yang berada di sebelah kiri kursor sebelumnya.
+ * @returns Indeks posisi kursor baru pada `formattedValue`.
+ */
 function findCursorIndexAfterDigits(
   formattedValue: string,
   targetDigitCount: number,
@@ -151,17 +212,36 @@ function findCursorIndexAfterDigits(
   return formattedValue.length;
 }
 
+/**
+ * Properti komponen internal {@link PaymentFormBody}.
+ */
 interface PaymentFormBodyProps {
+  /** ID outlet tempat transaksi dibuat. */
   outletId: string;
+  /** Kunci idempotensi UUIDv7 untuk dikirim bersama payload checkout. */
   idempotencyKey: string;
+  /** Daftar baris keranjang saat checkout. */
   cartLines: PosCartLine[];
+  /** Total tagihan yang dihitung klien (`clientTotal`). */
   totalAmount: number;
+  /** Daftar metode pembayaran aktif. */
   paymentMethods: PosPaymentMethod[];
+  /** URL gambar QRIS statis opsional. */
   qrisImageUrl?: string | null;
+  /** Callback saat transaksi sukses disimpan di server. */
   onSaleCreated: (sale: SerializedCheckoutSale) => void;
+  /** Callback saat server mengembalikan HTTP `401` (sesi berakhir). */
   onSessionExpired: () => void;
 }
 
+/**
+ * Isi formulir pembayaran yang dipakai ulang oleh `Dialog` desktop maupun `Sheet` mobile.
+ * Komponen ini diberi `key={idempotencyKey}` oleh parent agar seluruh state input otomatis
+ * di-reset saat sesi checkout baru dibuka.
+ *
+ * @param props Payload keranjang, metode pembayaran, kunci idempotensi, dan callback hasil.
+ * @returns Elemen `<form>` pembayaran (atau peringatan jika belum ada metode pembayaran).
+ */
 function PaymentFormBody({
   outletId,
   idempotencyKey,
@@ -186,8 +266,10 @@ function PaymentFormBody({
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const cashInputRef = useRef<HTMLInputElement | null>(null);
+  // Menyimpan jumlah digit di kiri kursor sementara agar posisi caret terjaga setelah format titik ribuan.
   const pendingCursorDigitsRef = useRef<number | null>(null);
 
+  // `useLayoutEffect` dijalankan sebelum browser menggambar frame sehingga lompatan kursor tidak berkedip.
   useLayoutEffect(() => {
     const targetDigits = pendingCursorDigitsRef.current;
     if (targetDigits === null) {
@@ -209,6 +291,7 @@ function PaymentFormBody({
     defaultMethod;
 
   const isCash = selectedMethod?.type === "cash";
+  // Tampilkan gambar QRIS statis hanya untuk metode non-tunai yang namanya mengandung "qris".
   const isQrisMethod = Boolean(
     selectedMethod && !isCash && /qris/i.test(selectedMethod.name),
   );
@@ -239,11 +322,23 @@ function PaymentFormBody({
     isCashUnderpaid ||
     isReferenceInvalid;
 
+  /**
+   * Mengganti metode pembayaran aktif sekaligus membersihkan pesan error percobaan sebelumnya.
+   *
+   * @param nextMethodId ID metode pembayaran yang baru dipilih.
+   */
   function handleMethodChange(nextMethodId: string) {
     setSelectedMethodId(nextMethodId);
     setSubmitError(null);
   }
 
+  /**
+   * Mengirim transaksi checkout ke `POST /api/sales`.
+   * Payload menyertakan `idempotencyKey` agar retry akibat koneksi putus tidak menggandakan
+   * penjualan, serta `clientTotal` agar server dapat mendeteksi selisih bila harga baru berubah.
+   *
+   * @param event Event submit form pembayaran.
+   */
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitDisabled || !selectedMethod) {
@@ -368,6 +463,7 @@ function PaymentFormBody({
                 onChange={(event) => {
                   const rawValue = event.target.value;
                   const selectionStart = event.target.selectionStart;
+                  // Jika kasir mengedit di tengah teks, catat berapa digit yang ada sebelum kursor.
                   if (selectionStart !== null && selectionStart < rawValue.length) {
                     pendingCursorDigitsRef.current = rawValue
                       .slice(0, selectionStart)
@@ -446,6 +542,7 @@ function PaymentFormBody({
         </div>
       ) : (
         <div className="space-y-3">
+          {/* Area visual khusus QRIS statis: menampilkan gambar QR atau panduan unggah bila belum ada. */}
           {isQrisMethod ? (
             activeQrisUrl ? (
               <div className="rounded-xl border border-border bg-white p-3.5 text-center">
@@ -540,6 +637,12 @@ function PaymentFormBody({
   );
 }
 
+/**
+ * Pembungkus responsif modal pembayaran POS (`Dialog` di desktop, `Sheet` bawah di mobile).
+ *
+ * @param props Konfigurasi checkout, daftar metode pembayaran, dan callback transaksi berhasil.
+ * @returns Elemen dialog atau bottom sheet pembayaran.
+ */
 export function PosPaymentDialog({
   open,
   onOpenChange,
@@ -554,6 +657,10 @@ export function PosPaymentDialog({
   const router = useRouter();
   const isDesktop = useIsDesktopModal();
 
+  /**
+   * Menutup dialog pembayaran saat sesi habis dan menampilkan toast persisten dengan
+   * tombol "Masuk Kembali". Keranjang tetap aman karena tersimpan di `localStorage`.
+   */
   function handleSessionExpired() {
     onOpenChange(false);
     toast.error(

@@ -1,3 +1,24 @@
+/**
+ * @file Komponen halaman Riwayat Transaksi (`/dashboard/transactions`).
+ *
+ * File ini adalah **Client Component** (`"use client"`) yang menampilkan daftar
+ * transaksi penjualan per outlet, filter tanggal dan status, cetak ulang struk,
+ * serta pembatalan (void) transaksi bagi pengguna yang memiliki izin `canVoid`.
+ *
+ * Alur kerja di Next.js App Router:
+ * 1. Halaman server `src/app/dashboard/transactions/page.tsx` mengirim daftar outlet,
+ *    `initialSales`, info profil `tenant`, dan izin `canVoid`.
+ * 2. Perubahan filter memanggil `GET /api/sales` dengan query string dari `buildSalesQueryUrl`.
+ * 3. Tombol cetak ulang mengambil detail lengkap dari `GET /api/sales/[id]` secara
+ *    on-demand (hanya saat diklik) agar beban daftar awal tetap ringan.
+ * 4. Pembatalan transaksi memanggil `POST /api/sales/[id]/void` lalu memperbarui
+ *    status baris di state lokal menjadi `voided`.
+ *
+ * Konvensi umpan balik pengguna:
+ * - Error filter/fetch daftar dan error di dalam modal void memakai `<Alert variant="destructive">`
+ *   agar tetap terlihat sampai pengguna memperbaiki input atau mencoba ulang.
+ * - Error cetak ulang dan konfirmasi sukses void memakai `toast`.
+ */
 "use client";
 
 import {
@@ -80,16 +101,32 @@ import {
   type TransactionStatusFilter,
 } from "./transactions-types";
 
+/**
+ * Props awal untuk komponen `TransactionsManagement` dari Server Component.
+ */
 export interface TransactionsManagementProps {
+  /** Daftar outlet yang boleh diakses pengguna saat ini. */
   outlets: TransactionOutletOption[];
+  /** ID outlet awal yang aktif pada filter. */
   initialOutletId: string;
+  /** Daftar awal transaksi hasil render server. */
   initialSales: SerializedSaleListItem[];
+  /** Informasi profil toko untuk formatting zona waktu dan fallback struk. */
   tenant: PosTenantInfo;
+  /** Menentukan apakah tombol Batalkan (void) ditampilkan kepada pengguna ini. */
   canVoid: boolean;
 }
 
+// Array index tetap untuk merender 5 baris skeleton loading.
 const SKELETON_ROWS = [0, 1, 2, 3, 4] as const;
 
+/**
+ * Merender badge status transaksi (Lunas/Dibatalkan) dan peringatan selisih harga
+ * bila total yang dikirim layar kasir berbeda dari hitungan resmi server.
+ *
+ * @param sale Data ringkas satu baris transaksi.
+ * @returns Kumpulan komponen `Badge` status transaksi.
+ */
 function renderStatusBadges(sale: SerializedSaleListItem) {
   return (
     <div className="flex flex-wrap items-center gap-1.5">
@@ -123,9 +160,15 @@ function renderStatusBadges(sale: SerializedSaleListItem) {
   );
 }
 
+/**
+ * Props untuk dialog konfirmasi pembatalan (void) transaksi.
+ */
 interface VoidSaleDialogProps {
+  /** Transaksi yang akan dibatalkan, atau `null` saat dialog tertutup. */
   sale: SerializedSaleListItem | null;
+  /** Callback buka/tutup dialog konfirmasi void. */
   onOpenChange: (open: boolean) => void;
+  /** Callback setelah server sukses membatalkan transaksi dan mengembalikan stok. */
   onVoided: (updated: {
     id: string;
     voidReason: string;
@@ -134,6 +177,15 @@ interface VoidSaleDialogProps {
   }) => void;
 }
 
+/**
+ * Dialog konfirmasi pembatalan (void) transaksi memakai `AlertDialog`.
+ *
+ * Memaksa pengguna mengisi alasan audit (3-500 karakter) dan menahan dialog tetap
+ * terbuka sampai request `POST /api/sales/[id]/void` selesai.
+ *
+ * @param props Target transaksi dan callback perubahan status/hasil void.
+ * @returns Elemen `AlertDialog` konfirmasi pembatalan transaksi.
+ */
 function VoidSaleAlertDialog({
   sale,
   onOpenChange,
@@ -147,6 +199,9 @@ function VoidSaleAlertDialog({
   const isReasonValid =
     trimmedReason.length >= 3 && trimmedReason.length <= 500;
 
+  /**
+   * Memvalidasi alasan pembatalan dengan Zod lalu mengirim `POST /api/sales/[id]/void`.
+   */
   async function handleConfirmVoid() {
     if (!sale || isSubmitting) {
       return;
@@ -207,6 +262,7 @@ function VoidSaleAlertDialog({
   return (
     <AlertDialog
       open={sale !== null}
+      // Cegah dialog ditutup oleh tombol Escape atau klik luar selama request void berlangsung.
       onOpenChange={(nextOpen) => {
         if (!isSubmitting) {
           onOpenChange(nextOpen);
@@ -270,6 +326,8 @@ function VoidSaleAlertDialog({
           <AlertDialogAction
             variant="destructive"
             disabled={isSubmitting || !isReasonValid}
+            // Panggil `preventDefault()` agar `AlertDialog` tidak langsung tertutup otomatis;
+            // penutupan hanya dilakukan setelah respons API sukses.
             onClick={(event) => {
               event.preventDefault();
               void handleConfirmVoid();
@@ -295,6 +353,13 @@ function VoidSaleAlertDialog({
   );
 }
 
+/**
+ * Komponen utama halaman Riwayat Transaksi dengan filter outlet/tanggal/status,
+ * tampilan responsif kartu mobile dan tabel desktop, cetak ulang struk, serta void.
+ *
+ * @param props Daftar outlet, outlet aktif awal, daftar transaksi awal, data tenant, dan izin void.
+ * @returns Tampilan lengkap halaman Riwayat Transaksi.
+ */
 export function TransactionsManagement({
   outlets,
   initialOutletId,
@@ -312,6 +377,7 @@ export function TransactionsManagement({
   const [isLoading, setIsLoading] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
 
+  // Menyimpan ID transaksi yang detail struknya sedang diambil dari server.
   const [loadingDetailId, setLoadingDetailId] = useState<string | null>(null);
   const [receiptOpen, setReceiptOpen] = useState(false);
   const [receiptData, setReceiptData] = useState<{
@@ -326,14 +392,21 @@ export function TransactionsManagement({
     null,
   );
 
+  // Menyimpan `AbortController` aktif untuk membatalkan fetch sebelumnya saat filter diganti cepat.
   const abortControllerRef = useRef<AbortController | null>(null);
 
+  // Batalkan request yang masih berjalan ketika pengguna meninggalkan halaman.
   useEffect(() => {
     return () => {
       abortControllerRef.current?.abort();
     };
   }, []);
 
+  /**
+   * Mengambil ulang daftar transaksi dari `GET /api/sales` sesuai filter aktif.
+   *
+   * @param filters Filter outlet, rentang tanggal (`YYYY-MM-DD`), dan status transaksi.
+   */
   const fetchSales = useCallback(
     async (filters: {
       outletId: string;
@@ -345,6 +418,7 @@ export function TransactionsManagement({
         return;
       }
 
+      // Perbandingan string bekerja langsung untuk format tanggal ISO `YYYY-MM-DD`.
       if (
         filters.dateFrom.trim() &&
         filters.dateTo.trim() &&
@@ -390,6 +464,11 @@ export function TransactionsManagement({
     [],
   );
 
+  /**
+   * Menjalankan filter ketika pengguna menekan tombol "Terapkan".
+   *
+   * @param event Event submit form filter.
+   */
   function handleApplyFilters(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void fetchSales({
@@ -400,6 +479,11 @@ export function TransactionsManagement({
     });
   }
 
+  /**
+   * Mengganti outlet aktif dan langsung memuat ulang transaksi outlet tersebut.
+   *
+   * @param nextOutletId ID outlet baru yang dipilih.
+   */
   function handleOutletChange(nextOutletId: string) {
     setSelectedOutletId(nextOutletId);
     void fetchSales({
@@ -410,6 +494,9 @@ export function TransactionsManagement({
     });
   }
 
+  /**
+   * Menghapus filter tanggal serta status lalu memuat ulang daftar outlet aktif.
+   */
   function handleResetFilters() {
     setDateFrom("");
     setDateTo("");
@@ -422,6 +509,13 @@ export function TransactionsManagement({
     });
   }
 
+  /**
+   * Mengambil detail lengkap satu transaksi dari `GET /api/sales/[id]` lalu membuka
+   * dialog cetak ulang struk (`PosReceiptDialog`). Data detail diambil saat diklik
+   * agar query daftar awal tidak perlu memuat seluruh item setiap transaksi.
+   *
+   * @param saleId ID transaksi yang ingin dilihat atau dicetak ulang struknya.
+   */
   async function handleOpenReceipt(saleId: string) {
     if (loadingDetailId) {
       return;
@@ -440,6 +534,7 @@ export function TransactionsManagement({
         !payload.sale ||
         !payload.items
       ) {
+        // Error aksi tunggal memakai toast agar tidak menggeser tabel atau filter.
         toast.error(payload.error ?? "Gagal memuat detail transaksi.");
         return;
       }
@@ -753,6 +848,7 @@ export function TransactionsManagement({
               </div>
             ) : (
               <>
+                {/* Daftar kartu khusus layar mobile (di bawah md) agar bebas overflow tabel */}
                 <div className="divide-y divide-border md:hidden">
                   {sales.map((sale) => {
                     const primaryRef = sale.payments[0]?.referenceNumber;
@@ -844,6 +940,7 @@ export function TransactionsManagement({
                   })}
                 </div>
 
+                {/* Tabel riwayat transaksi untuk layar tablet dan desktop (md ke atas) */}
                 <div className="hidden md:block">
                   <Table>
                     <TableHeader>
@@ -985,6 +1082,7 @@ export function TransactionsManagement({
           voidInfo={receiptData?.voidInfo ?? null}
         />
 
+        {/* `key` memastikan input alasan void selalu bersih saat berpindah transaksi target */}
         <VoidSaleAlertDialog
           key={voidTarget?.id ?? "none"}
           sale={voidTarget}
@@ -994,6 +1092,7 @@ export function TransactionsManagement({
             }
           }}
           onVoided={(updated) => {
+            // Perbarui status baris langsung di state lokal tanpa menunggu refetch seluruh tabel.
             setSales((prev) =>
               prev.map((row) =>
                 row.id === updated.id

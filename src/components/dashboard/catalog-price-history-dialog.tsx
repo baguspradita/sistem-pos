@@ -1,3 +1,11 @@
+/**
+ * @file Dialog (modal) riwayat perubahan harga jual untuk satu item katalog.
+ *
+ * File ini adalah **Client Component** (`"use client"`) karena mengambil detail
+ * item secara dinamis di browser melalui `GET /api/items/[id]` setiap kali
+ * modal dibuka oleh pengguna. Riwayat harga ditampilkan dalam bentuk tabel
+ * kronologis lengkap dengan penanda naik, turun, atau harga awal.
+ */
 "use client";
 
 import {
@@ -39,18 +47,41 @@ import {
   type SerializedItemSummary,
 } from "./catalog-types";
 
+/**
+ * Props untuk mengendalikan modal {@link CatalogPriceHistoryDialog}.
+ */
 interface CatalogPriceHistoryDialogProps {
+  /** Status buka/tutup modal riwayat harga. */
   open: boolean;
+  /** Callback saat modal ditutup atau dibuka ulang oleh sistem/pengguna. */
   onOpenChange: (open: boolean) => void;
+  /** Item yang riwayat harganya ingin dilihat, atau `null` jika tidak ada yang dipilih. */
   item: SerializedItemSummary | null;
+  /** Zona waktu usaha untuk memformat kolom tanggal perubahan harga. */
   timezone: TenantTimezone;
 }
 
+/**
+ * Discriminated union untuk status pemuatan data riwayat.
+ * Pola ini mencegah kombinasi state yang mustahil (misalnya `isLoading: true`
+ * sekaligus menampilkan `error` lama).
+ */
 type HistoryLoadState =
   | { status: "loading" }
   | { status: "error"; message: string }
   | { status: "ready"; detail: SerializedItemDetail };
 
+/**
+ * Isi modal yang bertanggung jawab mengambil detail item dan merender tabel riwayat.
+ * Dipisahkan dari wrapper `Dialog` agar state otomatis bersih setiap kali
+ * modal ditutup atau prop `key` berubah (misalnya saat menekan "Coba Lagi").
+ *
+ * @param props - Item terpilih, zona waktu usaha, dan callback muat ulang.
+ * @param props.item - Ringkasan item yang dipakai untuk membentuk URL `GET /api/items/[id]`.
+ * @param props.timezone - Zona waktu tampilan tanggal (`WIB`/`WITA`/`WIT`).
+ * @param props.onRetry - Callback untuk memicu mount ulang dan mengambil ulang data.
+ * @returns Tampilan loading, pesan error dengan tombol retry, atau tabel riwayat harga.
+ */
 function PriceHistoryBody({
   item,
   timezone,
@@ -63,6 +94,8 @@ function PriceHistoryBody({
   const [state, setState] = useState<HistoryLoadState>({ status: "loading" });
 
   useEffect(() => {
+    // `AbortController` membatalkan request HTTP jika modal keburu ditutup
+    // atau pengguna berpindah ke item lain sebelum server selesai merespons.
     const controller = new AbortController();
 
     async function loadDetail() {
@@ -84,6 +117,7 @@ function PriceHistoryBody({
 
         setState({ status: "ready", detail: payload.item });
       } catch (error) {
+        // Pembatalan dari cleanup `useEffect` bukan error jaringan, jadi diabaikan.
         if (error instanceof DOMException && error.name === "AbortError") {
           return;
         }
@@ -163,6 +197,7 @@ function PriceHistoryBody({
             </TableHeader>
             <TableBody>
               {history.map((entry) => {
+                // Jika harga lama sama dengan harga baru, entri ini adalah pencatatan harga awal item.
                 const isInitial = entry.oldPrice === entry.newPrice;
                 const priceIncreased = entry.newPrice > entry.oldPrice;
 
@@ -223,12 +258,24 @@ function PriceHistoryBody({
   );
 }
 
+/**
+ * Wrapper modal riwayat harga item katalog.
+ *
+ * @param props - Status modal, handler buka/tutup, item terpilih, dan zona waktu usaha.
+ * @param props.open - `true` bila modal sedang ditampilkan.
+ * @param props.onOpenChange - Callback ketika pengguna menutup modal.
+ * @param props.item - Item yang sedang diperiksa riwayat harganya.
+ * @param props.timezone - Zona waktu usaha.
+ * @returns Komponen `Dialog` yang hanya memanggil API ketika modal terbuka dan item tersedia.
+ */
 export function CatalogPriceHistoryDialog({
   open,
   onOpenChange,
   item,
   timezone,
 }: CatalogPriceHistoryDialogProps) {
+  // Naikkan angka versi ini saat pengguna menekan "Coba Lagi" agar `PriceHistoryBody`
+  // di-remount oleh React melalui perubahan `key` dan otomatis fetch ulang.
   const [reloadVersion, setReloadVersion] = useState(0);
 
   return (
@@ -245,6 +292,7 @@ export function CatalogPriceHistoryDialog({
           </DialogDescription>
         </DialogHeader>
 
+        {/* `PriceHistoryBody` hanya dirender saat dialog terbuka sehingga tidak ada fetch mubazir. */}
         {open && item ? (
           <PriceHistoryBody
             key={`${item.id}-${reloadVersion}`}

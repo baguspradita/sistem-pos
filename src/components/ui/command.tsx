@@ -1,5 +1,12 @@
 "use client"
 
+/**
+ * @file Komponen palet perintah dan pencarian cepat `Command` (shadcn/ui di atas `cmdk`).
+ *
+ * Dipakai untuk pencarian interaktif berbasis keyboard (misalnya pintasan `Ctrl+K`)
+ * atau dropdown pemilih dengan filter teks. Menggabungkan library `cmdk` dengan
+ * komponen `Dialog` dan `InputGroup` milik proyek sehingga wajib `"use client"`.
+ */
 import * as React from "react"
 import { Command as CommandPrimitive } from "cmdk"
 import { cn } from "cn"
@@ -17,6 +24,12 @@ import {
 } from "@/components/ui/input-group"
 import { SearchIcon, CheckIcon } from "lucide-react"
 
+/**
+ * Wadah akar daftar perintah dan state filter milik `cmdk`.
+ *
+ * @param props - Props bawaan `CommandPrimitive`.
+ * @returns Elemen `CommandPrimitive` dengan `data-slot="command"`.
+ */
 function Command({
   className,
   ...props
@@ -33,6 +46,20 @@ function Command({
   )
 }
 
+/**
+ * Membungkus palet {@link Command} di dalam modal `Dialog`.
+ *
+ * Judul dan deskripsi diberi kelas `sr-only` agar tetap terbaca pembaca layar
+ * tanpa memakan ruang visual di bagian atas modal pencarian.
+ *
+ * @param props - Props `Dialog` ditambah judul, deskripsi, `className`, dan `showCloseButton`.
+ * @param props.title - Judul aksesibilitas dialog (bawaan: `"Command Palette"`).
+ * @param props.description - Deskripsi aksesibilitas dialog.
+ * @param props.children - Biasanya berisi komponen `<Command>` lengkap.
+ * @param props.className - Kelas CSS tambahan untuk `DialogContent`.
+ * @param props.showCloseButton - Menampilkan tombol silang penutup (bawaan: `false`).
+ * @returns Modal dialog pencarian perintah.
+ */
 function CommandDialog({
   title = "Command Palette",
   description = "Search for a command to run...",
@@ -65,6 +92,12 @@ function CommandDialog({
   )
 }
 
+/**
+ * Input pencarian `cmdk` yang dibungkus `InputGroup` beserta ikon kaca pembesar.
+ *
+ * @param props - Props bawaan `CommandPrimitive.Input`.
+ * @returns Input teks pencarian dengan tinggi minimal 44px (`min-h-11`).
+ */
 function CommandInput({
   className,
   ...props
@@ -88,6 +121,12 @@ function CommandInput({
   )
 }
 
+/**
+ * Area daftar hasil perintah yang dapat digulir secara vertikal.
+ *
+ * @param props - Props bawaan `CommandPrimitive.List`.
+ * @returns Daftar gulir hasil perintah dengan tinggi maksimum `max-h-72`.
+ */
 function CommandList({
   className,
   ...props
@@ -104,6 +143,12 @@ function CommandList({
   )
 }
 
+/**
+ * Tampilan pesan kosong yang otomatis muncul saat filter tidak menemukan hasil.
+ *
+ * @param props - Props bawaan `CommandPrimitive.Empty`.
+ * @returns Elemen pesan kosong terpusat.
+ */
 function CommandEmpty({
   className,
   ...props
@@ -117,6 +162,12 @@ function CommandEmpty({
   )
 }
 
+/**
+ * Pengelompokan item perintah beserta gaya heading kelompok (`[cmdk-group-heading]`).
+ *
+ * @param props - Props bawaan `CommandPrimitive.Group`.
+ * @returns Wadah grup item perintah.
+ */
 function CommandGroup({
   className,
   ...props
@@ -133,6 +184,12 @@ function CommandGroup({
   )
 }
 
+/**
+ * Garis pemisah horizontal tipis di antara dua grup perintah.
+ *
+ * @param props - Props bawaan `CommandPrimitive.Separator`.
+ * @returns Elemen garis pemisah `1px`.
+ */
 function CommandSeparator({
   className,
   ...props
@@ -146,6 +203,15 @@ function CommandSeparator({
   )
 }
 
+/**
+ * Satu baris opsi yang dapat dipilih dengan klik atau keyboard.
+ *
+ * Menyertakan ikon centang (`CheckIcon`) yang hanya tampak ketika item memiliki
+ * atribut `data-checked="true"` dan tidak memiliki elemen `CommandShortcut`.
+ *
+ * @param props - Props bawaan `CommandPrimitive.Item`.
+ * @returns Elemen baris item dengan target sentuh minimal 44px (`min-h-11`).
+ */
 function CommandItem({
   className,
   children,
@@ -166,6 +232,12 @@ function CommandItem({
   )
 }
 
+/**
+ * Label pintasan keyboard (misalnya `Ctrl+K`) di sisi kanan baris item perintah.
+ *
+ * @param props - Props standar elemen `<span>`.
+ * @returns Elemen `<span>` yang otomatis rata kanan (`ml-auto`).
+ */
 function CommandShortcut({
   className,
   ...props

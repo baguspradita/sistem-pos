@@ -1,3 +1,16 @@
+/**
+ * @file pos-cart-panel.tsx
+ * Panel keranjang transaksi POS yang tampil sebagai sidebar kanan di desktop (`>= lg`)
+ * dan sebagai bar ringkasan bawah + drawer `Sheet` di layar mobile/tablet.
+ *
+ * Tanggung jawab utama:
+ * - Menampilkan daftar item di keranjang lengkap dengan harga satuan, sisa stok, dan subtotal.
+ * - Mengelola input kuantitas bulat maupun desimal (mis. `1,5 kg`) dengan validasi inline
+ *   dan tombol `+`/`-` bertahap.
+ * - Memblokir transaksi saat modul shift aktif namun kasir belum membuka shift.
+ * - Menyediakan dialog konfirmasi sebelum menghapus satu baris (ikon tempat sampah) atau
+ *   mengosongkan seluruh keranjang.
+ */
 "use client";
 
 import {
@@ -48,29 +61,58 @@ import {
   type PosCartLine,
 } from "./pos-types";
 
+/**
+ * Properti komponen {@link PosCartPanel}.
+ */
 interface PosCartPanelProps {
+  /** Daftar baris produk yang sedang berada di keranjang. */
   lines: PosCartLine[];
+  /** Status aktif modul buka/tutup shift pada tenant. */
   moduleShift: boolean;
+  /** Menandai apakah kasir sudah memiliki shift terbuka di outlet aktif. */
   hasOpenShift: boolean;
+  /** Status aktif modul pelacakan stok. */
   moduleStock: boolean;
+  /** Mengubah kuantitas baris dengan selisih bilangan bulat (`+1` atau `-1`). */
   onStepLine: (itemId: string, deltaWhole: number) => void;
+  /** Menetapkan kuantitas baru pada baris dalam format string desimal 3 digit. */
   onSetLineQuantity: (itemId: string, nextQuantity: string) => void;
+  /** Menghapus baris item secara permanen (dipakai dialog konfirmasi). */
   onRemoveLine: (itemId: string) => void;
+  /** Penghapusan cepat opsional (mis. dengan toast "Urungkan" saat jumlah dikurangi hingga nol). */
   onQuickRemoveLine?: (line: PosCartLine) => void;
+  /** Mengosongkan seluruh isi keranjang. */
   onClearCart: () => void;
+  /** Membuka dialog pembayaran (checkout). */
   onCheckout: () => void;
+  /** Membuka dialog pembukaan shift kasir. */
   onOpenShift: () => void;
+  /** Mengarahkan fokus kembali ke kolom pencarian produk. */
   onFocusSearch: () => void;
+  /** Status terbuka/tertutup drawer keranjang versi mobile. */
   mobileSheetOpen: boolean;
+  /** Callback perubahan status drawer keranjang versi mobile. */
   onMobileSheetOpenChange: (open: boolean) => void;
 }
 
+/** Langkah pengurangan halus untuk item desimal saat kuantitas sudah di bawah 1 (`0,1` unit = `100` millis). */
 const DECIMAL_STEP_MILLIS = 100;
+/** Pola teks bernilai nol (mis. `"0"`, `"0,0"`, `"0.000"`) yang memicu penghapusan baris. */
 const ZERO_QUANTITY_PATTERN = /^0+([.,]0+)?$/;
+/** Pola angka desimal untuk mendeteksi pecahan yang tidak diizinkan pada satuan bulat. */
 const DECIMAL_NUMBER_PATTERN = /^\d+\.\d+$/;
+/** Pola angka dengan lebih dari 3 digit di belakang koma (melebihi presisi millis). */
 const EXCESS_DECIMAL_PATTERN = /^\d+\.\d{4,}$/;
+/** Pola angka negatif untuk menampilkan pesan validasi yang spesifik. */
 const NEGATIVE_NUMBER_PATTERN = /^-\d/;
 
+/**
+ * Menghasilkan pesan error validasi bahasa Indonesia yang sesuai dengan kesalahan ketik kasir.
+ *
+ * @param trimmedValue Teks input setelah `.trim()`.
+ * @param allowDecimal Apakah item mengizinkan angka desimal.
+ * @returns Pesan kesalahan singkat siap tampil di bawah baris keranjang.
+ */
 function getQuantityValidationError(
   trimmedValue: string,
   allowDecimal: boolean,
@@ -88,15 +130,32 @@ function getQuantityValidationError(
   return allowDecimal ? "Masukkan angka valid" : "Gunakan angka bulat";
 }
 
+/**
+ * Properti komponen internal {@link CartQuantityInput}.
+ */
 interface CartQuantityInputProps {
+  /** Baris keranjang yang sedang diedit kuantitasnya. */
   line: PosCartLine;
+  /** ID elemen pesan error untuk dihubungkan lewat `aria-describedby`. */
   errorId: string;
+  /** Menandai apakah input sedang berada dalam kondisi tidak valid. */
   hasError: boolean;
+  /** Callback untuk memperbarui atau menghapus pesan error pada baris induk. */
   onErrorChange: (message: string | null) => void;
+  /** Callback untuk menyimpan kuantitas valid ke state keranjang utama. */
   onCommitQuantity: (itemId: string, nextQuantity: string) => void;
+  /** Callback saat kasir mengetik `0` agar baris langsung dihapus. */
   onRequestRemove: () => void;
 }
 
+/**
+ * Input jumlah per baris yang memisahkan mode teks draf saat mengetik (`isEditing`)
+ * dari nilai terformat saat tidak fokus, sehingga kasir bebas mengetik `"0,"` atau `"1.25"`
+ * tanpa terpotong oleh format ulang otomatis di setiap ketukan tombol.
+ *
+ * @param props Data baris keranjang dan handler commit/validasi.
+ * @returns Elemen `<Input>` teks yang adaptif (`inputMode` numerik atau desimal).
+ */
 function CartQuantityInput({
   line,
   errorId,
@@ -120,6 +179,12 @@ function CartQuantityInput({
     setIsEditing(true);
   }
 
+  /**
+   * Memvalidasi dan mengonfirmasi nilai draf ketika kasir keluar dari kolom input.
+   * Nilai kosong membatalkan edit tanpa mengubah keranjang, sedangkan nilai `0` menghapus baris.
+   *
+   * @param rawValue Nilai mentah di dalam input saat `onBlur`.
+   */
   function commitValue(rawValue: string) {
     setIsEditing(false);
     const trimmed = rawValue.trim();
@@ -145,6 +210,11 @@ function CartQuantityInput({
     onCommitQuantity(line.itemId, parsed);
   }
 
+  /**
+   * `Enter` menyimpan perubahan (dengan memicu `blur`), sedangkan `Escape` membatalkan draf edit.
+   *
+   * @param event Event keyboard pada kolom kuantitas.
+   */
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key === "Enter") {
       event.preventDefault();
@@ -177,16 +247,32 @@ function CartQuantityInput({
   );
 }
 
+/**
+ * Properti komponen internal {@link CartLineRow}.
+ */
 interface CartLineRowProps {
+  /** Data satu baris produk dalam keranjang. */
   line: PosCartLine;
+  /** Menandai apakah catatan sisa stok perlu ditampilkan. */
   moduleStock: boolean;
+  /** Callback tambah/kurang bilangan bulat. */
   onStepLine: (itemId: string, deltaWhole: number) => void;
+  /** Callback set kuantitas langsung dari input teks. */
   onSetLineQuantity: (itemId: string, nextQuantity: string) => void;
+  /** Callback tombol minus dengan aturan langkah desimal/bulat. */
   onDecrementLine: (line: PosCartLine) => void;
+  /** Callback hapus cepat tanpa dialog (dipakai ketika jumlah menjadi 0). */
   onQuickRemove: (line: PosCartLine) => void;
+  /** Callback untuk membuka dialog konfirmasi hapus satu baris. */
   onRequestConfirmRemove: (line: PosCartLine) => void;
 }
 
+/**
+ * Menampilkan satu baris produk di keranjang beserta subtotal, kontrol jumlah, dan validasi inline.
+ *
+ * @param props Data baris dan seluruh aksi manipulasi kuantitas/hapus.
+ * @returns Elemen baris keranjang.
+ */
 function CartLineRow({
   line,
   moduleStock,
@@ -302,6 +388,15 @@ function CartLineRow({
   );
 }
 
+/**
+ * Menyusun label ringkasan jumlah isi keranjang:
+ * bila seluruh item berupa satuan bulat, tampilkan total unit (mis. `"5 item"`);
+ * bila ada item desimal (mis. kg/liter), tampilkan jumlah baris (mis. `"3 baris"`)
+ * agar tidak menjumlahkan satuan yang berbeda makna secara menyesatkan.
+ *
+ * @param lines Daftar baris keranjang saat ini.
+ * @returns Label jumlah ringkas untuk header dan footer keranjang.
+ */
 function getTotalItemUnitsLabel(lines: PosCartLine[]): string {
   if (lines.length === 0) {
     return "0 item";
@@ -319,6 +414,12 @@ function getTotalItemUnitsLabel(lines: PosCartLine[]): string {
   return `${lines.length} baris`;
 }
 
+/**
+ * Komponen panel keranjang belanja POS yang adaptif antara sidebar desktop dan bottom sheet mobile.
+ *
+ * @param props Daftar baris keranjang, status shift/stok, dan seluruh callback aksi keranjang.
+ * @returns Sidebar desktop, bar total mobile, sheet keranjang mobile, serta dialog konfirmasi hapus.
+ */
 export function PosCartPanel({
   lines,
   moduleShift,
@@ -352,6 +453,11 @@ export function PosCartPanel({
 
   const countLabel = getTotalItemUnitsLabel(lines);
 
+  /**
+   * Menghapus satu baris secara cepat (menggunakan toast "Urungkan" bila disediakan parent).
+   *
+   * @param line Baris produk yang akan dihapus.
+   */
   function handleQuickRemove(line: PosCartLine) {
     if (onQuickRemoveLine) {
       onQuickRemoveLine(line);
@@ -360,6 +466,14 @@ export function PosCartPanel({
     onRemoveLine(line.itemId);
   }
 
+  /**
+   * Menangani tombol kurangi (`-`) dengan aturan ramah kasir:
+   * - Item desimal > 1 unit: kurangi 1 unit penuh (`-1`).
+   * - Item desimal <= 1 unit dan > 0,1: kurangi bertahap `0,1` unit (`DECIMAL_STEP_MILLIS`).
+   * - Item bulat <= 1 unit atau item desimal <= 0,1: hapus baris dari keranjang.
+   *
+   * @param line Baris produk yang sedang dikurangi jumlahnya.
+   */
   function handleDecrement(line: PosCartLine) {
     const currentMillis = quantityToMillis(line.quantity);
     if (line.unitAllowDecimal) {
@@ -507,6 +621,7 @@ export function PosCartPanel({
 
   return (
     <>
+      {/* Sidebar keranjang tetap di sisi kanan pada layar desktop (>= lg). */}
       <aside
         aria-label="Panel keranjang"
         className="hidden lg:flex lg:w-[420px] lg:shrink-0 lg:flex-col lg:border-l lg:border-border lg:bg-card"
@@ -514,6 +629,7 @@ export function PosCartPanel({
         {cartBody}
       </aside>
 
+      {/* Bar ringkasan menempel di bawah layar untuk mobile/tablet sebelum drawer dibuka. */}
       <div className="flex h-[72px] shrink-0 items-center justify-between gap-3 border-t border-border bg-card px-4 lg:hidden">
         {shiftBlocked ? (
           <>
@@ -573,6 +689,7 @@ export function PosCartPanel({
         </SheetContent>
       </Sheet>
 
+      {/* Dialog konfirmasi hapus satu item ketika kasir menekan ikon tempat sampah. */}
       <AlertDialog
         open={pendingRemoveLine !== null}
         onOpenChange={(open) => {

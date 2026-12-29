@@ -1,3 +1,15 @@
+/**
+ * @file pos-catalog-grid.tsx
+ * Panel katalog produk pada layar kasir POS beserta tab kategori, kotak pencarian/barcode,
+ * pengalih mode tampilan (`Padat` / `Foto`), dan modal pencarian cepat (`CommandDialog` `Ctrl+K`).
+ *
+ * Tanggung jawab utama:
+ * - Menyaring daftar item di sisi klien berdasarkan tab kategori (`Semua`, `Favorit`, atau kategori)
+ *   serta kata kunci nama, SKU, atau barcode.
+ * - Menangani tombol `Enter` untuk pindai barcode/SKU dan `Escape` untuk membersihkan pencarian.
+ * - Menampilkan status stok (Habis / Sisa menipis) saat modul stok aktif.
+ * - Mengumumkan perubahan jumlah hasil filter kepada pembaca layar melalui `aria-live="polite"`.
+ */
 "use client";
 
 import {
@@ -46,30 +58,61 @@ import {
   type PosViewMode,
 } from "./pos-types";
 
+/** Nilai tab khusus untuk menampilkan seluruh produk aktif tanpa filter kategori. */
 export const ALL_CATEGORIES_TAB = "all";
+/** Nilai tab khusus untuk menampilkan produk yang ditandai sebagai favorit. */
 export const FAVORITES_TAB = "favorites";
 
+/**
+ * Properti komponen {@link PosCatalogGrid}.
+ */
 interface PosCatalogGridProps {
+  /** Seluruh daftar item produk/jasa aktif pada outlet saat ini. */
   items: PosCatalogItem[];
+  /** Daftar tab kategori produk yang tersedia. */
   categories: PosCategoryOption[];
+  /** ID kategori yang sedang dipilih (`all`, `favorites`, atau ID kategori). */
   selectedCategoryId: string;
+  /** Callback saat kasir berpindah tab kategori. */
   onSelectCategory: (categoryId: string) => void;
+  /** Nilai kata kunci pencarian atau hasil scan barcode saat ini. */
   searchQuery: string;
+  /** Callback saat isi kotak pencarian berubah. */
   onSearchChange: (value: string) => void;
+  /** Referensi DOM ke input pencarian agar bisa difokuskan lewat shortcut `F2`/`/` atau setelah transaksi. */
   searchInputRef: RefObject<HTMLInputElement | null>;
+  /** Callback saat kasir menekan `Enter` di kolom pencarian (untuk tambah cepat SKU/barcode). */
   onSearchEnter: () => void;
+  /** Callback saat kasir memilih produk untuk ditambahkan ke keranjang. */
   onAddItem: (item: PosCatalogItem) => void;
+  /** Mode tampilan grid saat ini (`compact` atau `photo`). */
   viewMode: PosViewMode;
+  /** Callback saat kasir mengganti mode tampilan katalog. */
   onViewModeChange: (mode: PosViewMode) => void;
+  /** Status aktif modul pelacakan stok pada toko. */
   moduleStock: boolean;
+  /** Menampilkan kerangka loading (skeleton) saat memuat ulang data outlet. */
   isLoading: boolean;
+  /** Pesan error jika pemuatan katalog gagal, atau `null` bila normal. */
   loadError: string | null;
+  /** Callback tombol "Coba lagi" saat katalog gagal dimuat. */
   onRetryLoad: () => void;
+  /** Status terbuka/tertutupnya dialog pencarian cepat (`Ctrl+K`). */
   commandOpen: boolean;
+  /** Callback perubahan visibilitas dialog pencarian cepat. */
   onCommandOpenChange: (open: boolean) => void;
+  /** Menandai apakah pengguna memiliki izin membuka halaman Katalog (untuk tautan empty state). */
   canViewCatalog: boolean;
 }
 
+/**
+ * Mengecek apakah sebuah item sedang habis stok dan harus dinonaktifkan pada grid kasir.
+ * Item jasa atau item tanpa pelacakan stok selalu dianggap tersedia.
+ *
+ * @param item Data item katalog.
+ * @param moduleStock Status aktif modul stok toko.
+ * @returns `true` jika stok dilacak dan bernilai `<= 0`.
+ */
 function isItemOutOfStock(item: PosCatalogItem, moduleStock: boolean): boolean {
   if (!moduleStock || !item.trackStock) {
     return false;
@@ -77,6 +120,13 @@ function isItemOutOfStock(item: PosCatalogItem, moduleStock: boolean): boolean {
   return (item.outletStockMillis ?? 0) <= 0;
 }
 
+/**
+ * Merender lencana status stok (`Habis` atau `Sisa X`) hanya bila stok perlu diperhatikan kasir.
+ *
+ * @param item Data item katalog.
+ * @param moduleStock Status aktif modul stok toko.
+ * @returns Elemen `<Badge>` jika habis/menipis, atau `null` bila stok aman atau tidak dilacak.
+ */
 function renderStockBadge(item: PosCatalogItem, moduleStock: boolean) {
   if (!moduleStock || !item.trackStock) {
     return null;
@@ -112,6 +162,13 @@ function renderStockBadge(item: PosCatalogItem, moduleStock: boolean) {
   return null;
 }
 
+/**
+ * Komponen grid katalog produk POS lengkap dengan filter kategori, pencarian barcode,
+ * toggle tampilan padat/foto, dan palet perintah `Ctrl+K`.
+ *
+ * @param props Data katalog, state filter, dan handler interaksi kasir.
+ * @returns Area `<section>` katalog produk.
+ */
 export function PosCatalogGrid({
   items,
   categories,
@@ -132,10 +189,16 @@ export function PosCatalogGrid({
   onCommandOpenChange,
   canViewCatalog,
 }: PosCatalogGridProps) {
+  // Menyimpan URL foto yang gagal dimuat agar langsung beralih ke ikon placeholder tanpa request berulang.
   const [brokenImageUrls, setBrokenImageUrls] = useState<Set<string>>(
     () => new Set(),
   );
 
+  /**
+   * Menandai sebuah URL gambar sebagai rusak di state `Set` secara imutabel.
+   *
+   * @param url Alamat gambar yang memicu event `onError`.
+   */
   function markImageBroken(url: string) {
     setBrokenImageUrls((prev) => {
       if (prev.has(url)) {
@@ -183,6 +246,7 @@ export function PosCatalogGrid({
     return matchesName || matchesSku || matchesBarcode;
   });
 
+  // Susun teks pengumuman untuk screen reader setiap kali hasil filter kategori/pencarian berubah.
   const isFiltered =
     trimmedSearch.length > 0 || selectedCategoryId !== ALL_CATEGORIES_TAB;
   let filterStatusAnnouncement = "";
@@ -204,6 +268,13 @@ export function PosCatalogGrid({
     }
   }
 
+  /**
+   * Menangani tombol keyboard di kotak pencarian:
+   * - `Enter`: memicu pencocokan cepat barcode/SKU dan menambahkan produk ke keranjang.
+   * - `Escape`: mengosongkan kata kunci jika kolom sedang terisi.
+   *
+   * @param event Event keyboard dari input pencarian.
+   */
   function handleSearchKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key === "Enter") {
       event.preventDefault();
@@ -219,6 +290,7 @@ export function PosCatalogGrid({
       aria-label="Katalog produk"
       className="flex min-h-0 min-w-0 flex-1 flex-col bg-background p-4 sm:p-5 lg:p-6"
     >
+      {/* Area tersembunyi visual untuk mengumumkan jumlah hasil filter kepada pembaca layar. */}
       <div
         role="status"
         aria-live="polite"
@@ -485,6 +557,7 @@ export function PosCatalogGrid({
               const outOfStock = isItemOutOfStock(item, moduleStock);
               const stockBadge = renderStockBadge(item, moduleStock);
 
+              // Pada mode Foto, validasi URL gambar dan fallback ke ikon bila URL tidak aman/rusak.
               if (viewMode === "photo") {
                 const safeImageUrl =
                   isSafeItemImageUrl(item.imageUrl) &&
@@ -628,6 +701,7 @@ export function PosCatalogGrid({
                       item.unitAllowDecimal,
                     )} ${item.unitSymbol}`
                   : item.unitSymbol;
+              // Sertakan `item.id` pada `value` agar cmdk tetap membedakan produk dengan nama/SKU mirip.
               const filterValue = `${[item.name, item.sku, item.barcode]
                 .filter(Boolean)
                 .join(" ")} ${item.id}`;

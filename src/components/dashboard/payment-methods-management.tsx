@@ -1,3 +1,20 @@
+/**
+ * @file Komponen manajemen Metode Pembayaran (tunai dan non-tunai) pada dashboard.
+ *
+ * File ini adalah **Client Component** (`"use client"`) karena menangani modal
+ * tambah/edit metode pembayaran, toggle switch langsung di tabel (wajib nomor referensi
+ * dan status aktif), serta pemuatan ulang daftar dari API.
+ *
+ * Endpoint API yang digunakan:
+ * - `GET /api/payment-methods?includeInactive=true`: memuat seluruh metode (termasuk nonaktif).
+ * - `POST /api/payment-methods`: menambahkan metode pembayaran baru.
+ * - `PATCH /api/payment-methods/[id]`: memperbarui detail atau toggle inline metode.
+ *
+ * Konvensi umpan balik pengguna:
+ * - Error di dalam modal form atau error saat memuat tabel memakai `<Alert variant="destructive">`
+ *   agar tetap terlihat sampai pengguna memperbaikinya atau menekan "Coba lagi".
+ * - Toggle switch inline dan notifikasi sukses memakai `toast` agar tidak menggeser layout tabel.
+ */
 "use client";
 
 import {
@@ -53,23 +70,48 @@ import {
 } from "@/lib/validators/payment-method";
 import { parseNonNegativeInteger, type ApiErrorPayload } from "./catalog-types";
 
+/**
+ * Bentuk data metode pembayaran yang telah diserialisasi dari database.
+ */
 export interface SerializedPaymentMethod {
+  /** ID unik metode pembayaran. */
   id: string;
+  /** ID usaha (tenant) pemilik metode ini. */
   tenantId: string;
+  /** Nama tampilan metode di layar kasir (mis. Tunai, QRIS, Transfer BCA). */
   name: string;
+  /** Tipe pembayaran (`cash` atau `non_cash`). Tidak dapat diubah setelah dibuat. */
   type: PaymentMethodType;
+  /** Status aktif metode di layar kasir. Minimal satu metode harus tetap aktif. */
   isActive: boolean;
+  /** Jika `true`, kasir wajib mengisi nomor referensi saat checkout non-tunai. */
   requiresReference: boolean;
+  /** Angka urutan tampil di kasir (semakin kecil tampil semakin awal). */
   sortOrder: number;
+  /** Waktu pembuatan record dalam format string ISO. */
   createdAt: string;
 }
 
+/**
+ * Props opsional untuk `PaymentMethodsManagement`.
+ * Jika `initialPaymentMethods` dikirim dari Server Component, daftar langsung dirender
+ * tanpa loading awal. Jika tidak diisi, komponen otomatis mengambil data lewat `useEffect`.
+ */
 export interface PaymentMethodsManagementProps {
+  /** Daftar awal metode pembayaran dari server (opsional). */
   initialPaymentMethods?: SerializedPaymentMethod[];
 }
 
+// Placeholder tetap untuk baris skeleton saat daftar sedang dimuat.
 const SKELETON_ROWS = [0, 1, 2] as const;
 
+/**
+ * Mengurutkan metode pembayaran berdasarkan `sortOrder` menaik, lalu nama secara alfabet
+ * Indonesia jika dua metode memiliki urutan yang sama.
+ *
+ * @param list Daftar metode pembayaran yang akan diurutkan (tidak dimutasi).
+ * @returns Salinan array baru yang sudah terurut.
+ */
 export function sortPaymentMethods(
   list: ReadonlyArray<SerializedPaymentMethod>,
 ): SerializedPaymentMethod[] {
@@ -80,6 +122,12 @@ export function sortPaymentMethods(
   );
 }
 
+/**
+ * Mengubah daftar error validasi Zod menjadi objek error per nama field (`Record<string, string[]>`).
+ *
+ * @param issues Daftar isu validasi dari `safeParse`.
+ * @returns Dictionary berisi array pesan error untuk setiap field (atau `_form` jika tanpa path).
+ */
 function mapZodIssues(
   issues: ReadonlyArray<{ path: readonly PropertyKey[]; message: string }>,
 ): Record<string, string[]> {
@@ -94,6 +142,14 @@ function mapZodIssues(
   return details;
 }
 
+/**
+ * Mengambil pesan error yang paling informatif dari payload error API.
+ * Jika `error` umum dan `details` memiliki rincian field yang berbeda, keduanya digabungkan.
+ *
+ * @param payload Respons error JSON dari server.
+ * @param fallback Pesan cadangan jika payload tidak membawa teks error.
+ * @returns Pesan error siap tampil dalam bahasa Indonesia.
+ */
 function extractErrorMessage(payload: ApiErrorPayload, fallback: string): string {
   const firstDetail = payload.details
     ? Object.values(payload.details).flat()[0]
@@ -104,13 +160,28 @@ function extractErrorMessage(payload: ApiErrorPayload, fallback: string): string
   return payload.error ?? firstDetail ?? fallback;
 }
 
+/**
+ * Props untuk wrapper modal `PaymentMethodFormDialog`.
+ */
 interface PaymentMethodFormDialogProps {
+  /** Status buka/tutup modal dialog. */
   open: boolean;
+  /** Data metode yang diedit, atau `null` untuk mode tambah baru. */
   editingMethod: SerializedPaymentMethod | null;
+  /** Callback perubahan status buka/tutup modal. */
   onOpenChange: (open: boolean) => void;
+  /** Callback setelah metode berhasil disimpan di server. */
   onSaved: (method: SerializedPaymentMethod, isNew: boolean) => void;
 }
 
+/**
+ * Isi form tambah dan edit metode pembayaran.
+ * Dipisah dari wrapper `Dialog` agar seluruh state di-reset otomatis melalui prop `key`
+ * setiap kali pengguna berpindah antara mode tambah dan edit metode lain.
+ *
+ * @param props Data metode (bila edit), callback tutup dialog, dan callback setelah simpan.
+ * @returns Elemen `<form>` metode pembayaran.
+ */
 function PaymentMethodFormBody({
   editingMethod,
   onClose,
@@ -138,6 +209,11 @@ function PaymentMethodFormBody({
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
 
+  /**
+   * Memvalidasi form memakai Zod lalu mengirim `POST` (tambah) atau `PATCH` (edit) ke API.
+   *
+   * @param event Event submit form HTML.
+   */
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (isSaving) {
@@ -147,10 +223,13 @@ function PaymentMethodFormBody({
     setFormError(null);
     setFieldErrors({});
 
+    // Nilai kosong atau non-numerik diubah menjadi `NaN` agar Zod memunculkan pesan validasi yang tepat.
     const parsedSortOrder = parseNonNegativeInteger(sortOrderInput);
     const candidateSortOrder =
       parsedSortOrder === null ? Number.NaN : parsedSortOrder;
 
+    // Saat edit, field `type` sengaja tidak dikirim karena tipe pembayaran bersifat tetap,
+    // sedangkan `isActive` hanya tersedia pada mode edit.
     const validation = isEditing
       ? updatePaymentMethodSchema.safeParse({
           name,
@@ -217,6 +296,7 @@ function PaymentMethodFormBody({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+      {/* Error validasi form ditampilkan inline di dalam modal agar langsung terbaca */}
       {formError ? (
         <Alert variant="destructive">
           <AlertCircle className="size-4" />
@@ -246,6 +326,7 @@ function PaymentMethodFormBody({
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor="pm-type">Tipe pembayaran</Label>
+          {/* Tipe dikunci saat edit karena mengubah tunai/non-tunai memengaruhi histori dan aturan kas */}
           {isEditing ? (
             <div className="flex min-h-11 items-center rounded-lg border border-input bg-muted/50 px-3 text-sm font-medium text-foreground">
               {type === "cash" ? "Tunai" : "Non-Tunai"}
@@ -276,6 +357,7 @@ function PaymentMethodFormBody({
             type="text"
             inputMode="numeric"
             value={sortOrderInput}
+            // Buang semua karakter selain digit agar input urutan tetap berupa bilangan bulat non-negatif.
             onChange={(event) =>
               setSortOrderInput(event.target.value.replace(/[^\d]/g, ""))
             }
@@ -369,6 +451,12 @@ function PaymentMethodFormBody({
   );
 }
 
+/**
+ * Wrapper modal dialog tambah dan edit metode pembayaran.
+ *
+ * @param props Status buka dialog, metode yang diedit, dan callback simpan/tutup.
+ * @returns Elemen `Dialog` yang me-mount form baru lewat `key` setiap dibuka.
+ */
 function PaymentMethodFormDialog({
   open,
   editingMethod,
@@ -391,6 +479,7 @@ function PaymentMethodFormDialog({
           </DialogDescription>
         </DialogHeader>
 
+        {/* `key` memaksa React membuat ulang state form saat berpindah antara mode tambah dan edit */}
         {open ? (
           <PaymentMethodFormBody
             key={editingMethod?.id ?? "create"}
@@ -404,6 +493,13 @@ function PaymentMethodFormDialog({
   );
 }
 
+/**
+ * Menampilkan tabel daftar metode pembayaran usaha beserta aksi toggle inline
+ * (wajib referensi dan status aktif) serta tombol tambah/ubah melalui dialog.
+ *
+ * @param props Daftar awal metode pembayaran dari Server Component (opsional).
+ * @returns Seksi halaman manajemen metode pembayaran.
+ */
 export function PaymentMethodsManagement({
   initialPaymentMethods,
 }: PaymentMethodsManagementProps) {
@@ -411,16 +507,23 @@ export function PaymentMethodsManagement({
   const [methods, setMethods] = useState<SerializedPaymentMethod[]>(() =>
     initialPaymentMethods ? sortPaymentMethods(initialPaymentMethods) : [],
   );
+  // Loading awal hanya aktif jika server belum mengirim `initialPaymentMethods`.
   const [isLoading, setIsLoading] = useState(
     initialPaymentMethods === undefined,
   );
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Menyimpan ID baris yang sedang diproses toggle inline untuk mengunci switch sementara.
   const [updatingId, setUpdatingId] = useState<string | null>(null);
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingMethod, setEditingMethod] =
     useState<SerializedPaymentMethod | null>(null);
 
+  /**
+   * Memuat ulang seluruh metode pembayaran (termasuk yang nonaktif) dari API.
+   *
+   * @param signal Opsional `AbortSignal` untuk membatalkan request saat komponen di-unmount.
+   */
   const fetchPaymentMethods = useCallback(async (signal?: AbortSignal) => {
     setIsLoading(true);
     setLoadError(null);
@@ -452,6 +555,8 @@ export function PaymentMethodsManagement({
     }
   }, []);
 
+  // Ambil data awal di browser hanya ketika `initialPaymentMethods` tidak dikirim oleh server.
+  // `AbortController` mencegah pembaruan state setelah komponen ditutup.
   useEffect(() => {
     if (initialPaymentMethods !== undefined) {
       return;
@@ -490,6 +595,15 @@ export function PaymentMethodsManagement({
     return () => controller.abort();
   }, [initialPaymentMethods]);
 
+  /**
+   * Memperbarui flag `requiresReference` atau `isActive` langsung dari switch tabel.
+   * Mengunci seluruh switch sementara (`updatingId`) agar tidak terjadi dua PATCH bertabrakan
+   * (misalnya dua metode terakhir sama-sama dinonaktifkan secara bersamaan).
+   *
+   * @param target Baris metode pembayaran yang diubah.
+   * @param patch Nilai boolean yang diperbarui.
+   * @param successMessage Teks toast ketika server mengonfirmasi perubahan.
+   */
   async function handleInlinePatch(
     target: SerializedPaymentMethod,
     patch: { requiresReference?: boolean; isActive?: boolean },
@@ -513,6 +627,7 @@ export function PaymentMethodsManagement({
       } & ApiErrorPayload;
 
       if (!response.ok || !payload.paymentMethod) {
+        // Kegagalan toggle memakai toast agar pesan langsung terlihat tanpa menggeser tabel.
         const message = extractErrorMessage(
           payload,
           "Gagal memperbarui metode pembayaran.",
@@ -537,6 +652,12 @@ export function PaymentMethodsManagement({
     }
   }
 
+  /**
+   * Menyisipkan metode baru atau mengganti metode lama di state lokal lalu mengurutkannya ulang.
+   *
+   * @param saved Data metode terbaru dari respons server.
+   * @param isNew `true` jika hasil operasi tambah baru (`POST`), `false` jika hasil edit (`PATCH`).
+   */
   function handleDialogSaved(saved: SerializedPaymentMethod, isNew: boolean) {
     setMethods((prev) =>
       sortPaymentMethods(
@@ -596,6 +717,7 @@ export function PaymentMethodsManagement({
         </div>
       </div>
 
+      {/* Error saat memuat daftar ditampilkan inline beserta tombol "Coba lagi" */}
       {loadError ? (
         <Alert variant="destructive">
           <AlertCircle className="size-4" />
@@ -689,6 +811,7 @@ export function PaymentMethodsManagement({
                       </TableCell>
                       <TableCell>
                         <div className="flex min-h-11 items-center gap-2.5">
+                          {/* Nonaktifkan semua switch selama ada PATCH berlangsung agar urutan perubahan tetap konsisten */}
                           <Switch
                             id={`pm-ref-${method.id}`}
                             checked={method.requiresReference}

@@ -1,3 +1,17 @@
+/**
+ * @file register-form.tsx
+ * Form pendaftaran usaha baru dan akun Pemilik (Client Component) di Next.js 16 App Router.
+ *
+ * Mengapa memakai directive `"use client"`?
+ * Karena komponen ini mengelola state setiap input, tombol lihat/sembunyikan kata sandi,
+ * pemetaan pesan error validasi Zod per field dari API, pengiriman `fetch`, dan navigasi klien.
+ *
+ * Alur kerja singkat:
+ * - Pengguna mengisi profil usaha dan akun pemilik.
+ * - Saat disubmit, data dikirim ke `POST /api/auth/register`.
+ * - Jika validasi Zod di server gagal, backend mengembalikan `details` berupa peta
+ *   `{ namaField: string[] }` yang langsung ditampilkan di bawah input terkait.
+ */
 "use client";
 
 import { AlertCircle, Eye, EyeOff, Loader2, UserPlus } from "lucide-react";
@@ -11,26 +25,47 @@ import {
   TIMEZONE_OPTIONS,
 } from "@/lib/constants/business";
 
+/**
+ * Bentuk respons error JSON dari endpoint `/api/auth/register`.
+ */
 interface ApiErrorPayload {
+  /** Ringkasan error utama dari server (misalnya konflik email atau validasi gagal). */
   error?: string;
+  /**
+   * Peta daftar pesan error validasi Zod per nama field (dibentuk oleh `parseJsonBody()` di server).
+   * Contoh: `{ email: ["Format email tidak valid"], password: ["Minimal 8 karakter"] }`.
+   */
   details?: Record<string, string[]>;
 }
 
+/**
+ * Komponen form registrasi usaha baru beserta akun Pemilik pertama.
+ */
 export function RegisterForm() {
   const router = useRouter();
+  // State profil usaha (tenant).
   const [businessName, setBusinessName] = useState("");
   const [businessType, setBusinessType] = useState<BusinessType>("retail");
   const [timezone, setTimezone] = useState<TenantTimezone>("Asia/Jakarta");
+  // State akun Pemilik (owner).
   const [ownerName, setOwnerName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  // State tampilan antarmuka, loading, dan penampung error umum maupun per field.
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
 
+  /**
+   * Menangani pengiriman form registrasi ke API `/api/auth/register`.
+   *
+   * @param event Event submit form HTML.
+   */
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    // Hentikan reload bawaan browser agar request diproses lewat `fetch`.
     event.preventDefault();
+    // Reset error lama (baik pesan utama maupun error per field) sebelum percobaan baru.
     setErrorMessage(null);
     setFieldErrors({});
     setIsSubmitting(true);
@@ -49,18 +84,21 @@ export function RegisterForm() {
         }),
       });
 
+      // Amankan parsing JSON agar aplikasi tidak error bila body respons kosong/bukan JSON.
       const payload = (await response.json().catch(() => ({}))) as ApiErrorPayload;
 
       if (!response.ok) {
         setErrorMessage(
           payload.error ?? "Pendaftaran gagal. Periksa kembali data Anda.",
         );
+        // Simpan error detail Zod per field agar masing-masing input bisa menampilkan pesan spesifik.
         if (payload.details) {
           setFieldErrors(payload.details);
         }
         return;
       }
 
+      // Setelah sukses dan cookie sesi dibuat server, pindah ke dasbor lalu segarkan data server.
       router.push("/dashboard");
       router.refresh();
     } catch {
@@ -72,6 +110,12 @@ export function RegisterForm() {
     }
   }
 
+  /**
+   * Menampilkan pesan error Zod pertama untuk satu field tertentu.
+   *
+   * @param field Kunci nama field sesuai skema validasi backend (misalnya `"businessName"`).
+   * @returns Elemen `<p>` berisi pesan error pertama, atau `null` bila field valid.
+   */
   function renderFieldError(field: string) {
     const messages = fieldErrors[field];
     if (!messages || messages.length === 0) {
@@ -81,7 +125,9 @@ export function RegisterForm() {
   }
 
   return (
+    /* `noValidate` menyerahkan validasi ke skema Zod di server agar format pesan error seragam */
     <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+      {/* Kotak peringatan umum bila request gagal (validasi, duplikat email, rate limit, atau jaringan) */}
       {errorMessage ? (
         <Alert variant="destructive">
           <AlertCircle className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
@@ -111,6 +157,7 @@ export function RegisterForm() {
         {renderFieldError("businessName")}
       </div>
 
+      {/* Grid responsif 1 kolom di mobile, 2 kolom mulai breakpoint `sm`; `min-w-0` mencegah overflow */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="min-w-0 space-y-1.5">
           <label
@@ -213,6 +260,7 @@ export function RegisterForm() {
           Kata Sandi
         </label>
         <div className="relative">
+          {/* Toggle tipe input antara `"password"` dan `"text"` sesuai tombol mata */}
           <input
             id="register-password"
             name="password"
@@ -225,6 +273,7 @@ export function RegisterForm() {
             placeholder="Minimal 8 karakter"
             className="block w-full min-h-12 rounded-xl border border-control-border bg-card pl-4 pr-12 text-base text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
           />
+          {/* Tombol ikon mata dengan atribut ARIA agar ramah pembaca layar */}
           <button
             type="button"
             onClick={() => setShowPassword((prev) => !prev)}
@@ -239,6 +288,7 @@ export function RegisterForm() {
             )}
           </button>
         </div>
+        {/* Tampilkan error Zod jika ada; bila tidak ada, tampilkan teks panduan minimal 8 karakter */}
         {renderFieldError("password") ?? (
           <p className="text-xs text-muted-foreground">
             Gunakan minimal 8 karakter.
@@ -246,6 +296,7 @@ export function RegisterForm() {
         )}
       </div>
 
+      {/* Tombol dinonaktifkan selama proses submit untuk mencegah pengiriman ganda */}
       <button
         type="submit"
         disabled={isSubmitting}

@@ -1,3 +1,12 @@
+/**
+ * @file src/app/api/tenant/qris/route.ts
+ * Route Handler Next.js 16 App Router untuk endpoint `GET`, `POST`, dan
+ * `DELETE /api/tenant/qris`.
+ *
+ * Menangani pengiriman (streaming) aman gambar QRIS statis usaha, unggah beserta
+ * validasi/optimasi gambar, serta penghapusan QRIS milik tenant aktif dari storage
+ * lokal atau object storage S3.
+ */
 import { NextResponse, type NextRequest } from "next/server";
 import { NotFoundError, ValidationError } from "@/lib/auth/errors";
 import { requireAuth, requireRole } from "@/lib/auth/rbac";
@@ -17,10 +26,29 @@ import { updateTenantSettingsSchema } from "@/lib/validators/auth";
 import { updateTenantSettings } from "@/services/tenant.service";
 import { toTenantContext } from "@/services/tenant-context";
 
-// Extra allowance for multipart form boundaries/headers around the 2 MB file.
+// Tambahan 64 KB untuk boundary/header multipart di luar batas ukuran file 2 MB.
 const MAX_MULTIPART_REQUEST_BYTES = MAX_TENANT_QRIS_BYTES + 64 * 1024;
+/** Batas panjang kolom `qrisImageUrl` di database dan validator pengaturan tenant. */
 const MAX_QRIS_URL_LENGTH = 512;
 
+/**
+ * Mengirim file biner gambar QRIS milik tenant aktif dengan header keamanan streaming.
+ *
+ * Autentikasi, RBAC, dan CSRF:
+ * - Wajib login (`requireAuth`); dapat diakses seluruh peran dalam tenant (termasuk kasir
+ *   saat menampilkan QRIS di checkout).
+ * - Tidak memerlukan cek CSRF karena metode baca (`GET`).
+ *
+ * Kode status dan bentuk respons:
+ * - `200 OK`: stream biner gambar (`Content-Type` sesuai file) dilengkapi
+ *   `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox`, dan
+ *   `Cache-Control: private, max-age=3600`.
+ * - `401 Unauthorized`: belum login atau sesi tidak valid.
+ * - `404 Not Found`: gambar QRIS usaha belum tersedia.
+ * - `500 Internal Server Error`: kegagalan server atau storage tak terduga.
+ *
+ * @returns `NextResponse` berisi byte gambar QRIS atau JSON error terstandar.
+ */
 export async function GET() {
   try {
     const session = await requireAuth();
@@ -29,6 +57,7 @@ export async function GET() {
       throw new NotFoundError("Gambar QRIS usaha belum tersedia.");
     }
 
+    // Stream buffer sebagai Uint8Array dengan header anti-MIME-sniffing dan CSP sandbox.
     return new NextResponse(new Uint8Array(qris.buffer), {
       status: 200,
       headers: {
@@ -44,11 +73,33 @@ export async function GET() {
   }
 }
 
+/**
+ * Mengunggah, mengoptimalkan, dan menyimpan gambar QRIS usaha lalu memperbarui `qrisImageUrl`.
+ *
+ * Keamanan dan input:
+ * - CSRF: wajib lolos `assertSameOriginRequest`.
+ * - RBAC: wajib login sebagai `owner` (`requireRole(["owner"])`).
+ * - Payload: `multipart/form-data` dengan field `file` tidak kosong maks `MAX_TENANT_QRIS_MB` MB.
+ * - Rollback file: bila URL publik melebihi batas atau update DB gagal, file yang baru
+ *   diunggah langsung dihapus agar tidak meninggalkan aset yatim (*orphan*).
+ *
+ * Kode status dan bentuk respons:
+ * - `200 OK`: `{ qrisImageUrl, mimeType, size }` (URL dilengkapi `?v=<timestamp>` pemecah cache).
+ * - `400 Bad Request`: header bukan multipart, ukuran melebihi batas, file kosong/hilang,
+ *   format gambar ditolak, atau panjang URL publik melebihi `MAX_QRIS_URL_LENGTH`.
+ * - `401 Unauthorized`: belum login atau sesi tidak valid.
+ * - `403 Forbidden`: gagal cek CSRF same-origin atau role bukan `owner`.
+ * - `500 Internal Server Error`: kegagalan storage atau database tak terduga.
+ *
+ * @param request Objek permintaan Next.js bertipe `multipart/form-data`.
+ * @returns `NextResponse` JSON berisi `{ qrisImageUrl, mimeType, size }` atau error terstandar.
+ */
 export async function POST(request: NextRequest) {
   try {
     assertSameOriginRequest(request);
     const session = await requireRole(["owner"]);
 
+    // Cek MIME header sebelum `request.formData()` agar payload non-multipart langsung ditolak.
     const contentType = request.headers.get("content-type");
     const mimeType = contentType?.split(";")[0]?.trim().toLowerCase();
     if (mimeType !== "multipart/form-data") {
@@ -57,6 +108,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Tolak payload berlebih lebih awal lewat Content-Length sebelum buffer dibaca ke memori.
     const contentLengthHeader = request.headers.get("content-length")?.trim();
     if (contentLengthHeader && /^\d+$/.test(contentLengthHeader)) {
       const contentLength = Number.parseInt(contentLengthHeader, 10);
@@ -77,6 +129,7 @@ export async function POST(request: NextRequest) {
       throw new ValidationError("Data unggahan gambar QRIS tidak valid.");
     }
 
+    // Validasi ulang keberadaan dan ukuran file asli karena Content-Length dapat dihilangkan klien.
     const file = formData.get("file");
     if (!(file instanceof File)) {
       throw new ValidationError("File gambar QRIS wajib diunggah.");
@@ -94,11 +147,13 @@ export async function POST(request: NextRequest) {
     const optimized = await optimizeTenantQrisImage(buffer);
     const saved = await saveTenantQris(session.tenantId, optimized.buffer);
 
+    // Query `?v=<timestamp>` memaksa browser memuat ulang gambar QRIS terbaru setelah diganti.
     const version = Date.now();
     let qrisImageUrl: string;
     if (saved.publicUrl !== null) {
       const versioned = `${saved.publicUrl}?v=${version}`;
       if (versioned.length > MAX_QRIS_URL_LENGTH) {
+        // Bersihkan file baru agar tidak tertinggal sebagai aset orphan saat URL ditolak.
         await deleteTenantQris(session.tenantId).catch(() => undefined);
         throw new ValidationError(
           `URL publik gambar QRIS melebihi batas maksimal ${MAX_QRIS_URL_LENGTH} karakter.`,
@@ -115,6 +170,7 @@ export async function POST(request: NextRequest) {
         updateTenantSettingsSchema.parse({ qrisImageUrl }),
       );
     } catch (error) {
+      // Hapus file baru bila pembaruan pengaturan DB gagal agar storage dan DB tetap sinkron.
       await deleteTenantQris(session.tenantId).catch(() => undefined);
       throw error;
     }
@@ -132,6 +188,24 @@ export async function POST(request: NextRequest) {
   }
 }
 
+/**
+ * Menghapus file gambar QRIS dari storage dan mengosongkan `qrisImageUrl` di database.
+ *
+ * Keamanan dan input:
+ * - CSRF: wajib lolos `assertSameOriginRequest`.
+ * - RBAC: wajib login sebagai `owner` (`requireRole(["owner"])`).
+ * - Payload: tidak memerlukan body.
+ *
+ * Kode status dan bentuk respons:
+ * - `200 OK`: `{ qrisImageUrl: null }`.
+ * - `401 Unauthorized`: belum login atau sesi tidak valid.
+ * - `403 Forbidden`: gagal cek CSRF same-origin atau role bukan `owner`.
+ * - `404 Not Found`: data tenant tidak ditemukan saat memperbarui pengaturan.
+ * - `500 Internal Server Error`: kegagalan storage atau server tak terduga.
+ *
+ * @param request Objek permintaan Next.js untuk verifikasi origin CSRF.
+ * @returns `NextResponse` JSON `{ qrisImageUrl: null }` atau error terstandar.
+ */
 export async function DELETE(request: NextRequest) {
   try {
     assertSameOriginRequest(request);

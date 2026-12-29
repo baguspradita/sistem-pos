@@ -1,17 +1,36 @@
 "use client"
 
+/**
+ * @file Komponen dialog konfirmasi kritis `AlertDialog` (shadcn/ui di atas Radix UI).
+ *
+ * Berbeda dari `Dialog` biasa, `AlertDialog` dipakai untuk aksi berisiko seperti
+ * menghapus data atau membatalkan transaksi yang menuntut konfirmasi eksplisit.
+ * Karena memakai primitive interaktif `radix-ui`, file ini wajib `"use client"`.
+ */
 import * as React from "react"
 import { cn } from "cn"
 import { AlertDialog as AlertDialogPrimitive } from "radix-ui"
 
 import { Button } from "@/components/ui/button"
 
+/**
+ * Wadah akar (state controller) untuk membuka dan menutup `AlertDialog`.
+ *
+ * @param props - Props bawaan `AlertDialogPrimitive.Root` (misalnya `open`, `onOpenChange`).
+ * @returns Elemen root Radix `AlertDialog` dengan `data-slot="alert-dialog"`.
+ */
 function AlertDialog({
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Root>) {
   return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />
 }
 
+/**
+ * Elemen pemicu (biasanya tombol) untuk membuka {@link AlertDialog}.
+ *
+ * @param props - Props bawaan `AlertDialogPrimitive.Trigger`.
+ * @returns Elemen trigger Radix dengan `data-slot="alert-dialog-trigger"`.
+ */
 function AlertDialogTrigger({
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Trigger>) {
@@ -20,6 +39,13 @@ function AlertDialogTrigger({
   )
 }
 
+/**
+ * Portal yang merender konten dialog di luar hierarki DOM induk (biasanya ke
+ * `document.body`) agar tidak terpotong oleh `overflow-hidden` atau z-index induk.
+ *
+ * @param props - Props bawaan `AlertDialogPrimitive.Portal`.
+ * @returns Elemen portal Radix dengan `data-slot="alert-dialog-portal"`.
+ */
 function AlertDialogPortal({
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Portal>) {
@@ -28,6 +54,12 @@ function AlertDialogPortal({
   )
 }
 
+/**
+ * Lapisan latar belakang semi-transparan di belakang kotak dialog.
+ *
+ * @param props - Props bawaan `AlertDialogPrimitive.Overlay`.
+ * @returns Elemen overlay dengan efek blur ringan dan animasi buka/tutup.
+ */
 function AlertDialogOverlay({
   className,
   ...props
@@ -44,6 +76,14 @@ function AlertDialogOverlay({
   )
 }
 
+/**
+ * Kotak konten utama dialog konfirmasi beserta portal dan overlay-nya.
+ *
+ * @param props - Props bawaan `AlertDialogPrimitive.Content` ditambah `size`.
+ * @param props.className - Kelas CSS tambahan untuk kotak dialog.
+ * @param props.size - Ukuran lebar dialog: `"default"` atau `"sm"` (bawaan: `"default"`).
+ * @returns Portal berisi overlay dan konten dialog yang terpusat di layar.
+ */
 function AlertDialogContent({
   className,
   size = "default",
@@ -67,6 +107,12 @@ function AlertDialogContent({
   )
 }
 
+/**
+ * Bagian kepala dialog untuk menyusun ikon media, judul, dan deskripsi.
+ *
+ * @param props - Props standar elemen `<div>`.
+ * @returns Elemen `<div>` header dengan tata letak responsif.
+ */
 function AlertDialogHeader({
   className,
   ...props
@@ -83,6 +129,15 @@ function AlertDialogHeader({
   )
 }
 
+/**
+ * Bagian kaki dialog tempat menempatkan tombol batal dan konfirmasi.
+ *
+ * Di layar kecil tombol ditumpuk vertikal terbalik (`flex-col-reverse`) agar
+ * tombol utama mudah dijangkau ibu jari; di desktop berjajar ke kanan.
+ *
+ * @param props - Props standar elemen `<div>`.
+ * @returns Elemen `<div>` footer dengan garis pemisah atas dan latar lembut.
+ */
 function AlertDialogFooter({
   className,
   ...props
@@ -99,6 +154,12 @@ function AlertDialogFooter({
   )
 }
 
+/**
+ * Wadah ikon atau elemen visual kecil di bagian header dialog konfirmasi.
+ *
+ * @param props - Props standar elemen `<div>`.
+ * @returns Elemen `<div>` ikon berukuran 40x40px (`size-10`).
+ */
 function AlertDialogMedia({
   className,
   ...props
@@ -115,6 +176,12 @@ function AlertDialogMedia({
   )
 }
 
+/**
+ * Judul utama dialog konfirmasi yang otomatis terhubung ke `aria-labelledby`.
+ *
+ * @param props - Props bawaan `AlertDialogPrimitive.Title`.
+ * @returns Elemen judul Radix dengan tipografi `font-heading`.
+ */
 function AlertDialogTitle({
   className,
   ...props
@@ -131,6 +198,12 @@ function AlertDialogTitle({
   )
 }
 
+/**
+ * Deskripsi penjelasan dampak aksi yang otomatis terhubung ke `aria-describedby`.
+ *
+ * @param props - Props bawaan `AlertDialogPrimitive.Description`.
+ * @returns Elemen deskripsi Radix bernada teks sekunder (`text-muted-foreground`).
+ */
 function AlertDialogDescription({
   className,
   ...props
@@ -147,6 +220,17 @@ function AlertDialogDescription({
   )
 }
 
+/**
+ * Tombol konfirmasi utama di dalam {@link AlertDialog}.
+ *
+ * Dibungkus dengan `<Button asChild>` agar mewarisi gaya tombol proyek sekaligus
+ * tetap mempertahankan perilaku aksesibilitas dan penutupan dari Radix.
+ *
+ * @param props - Props `AlertDialogPrimitive.Action` ditambah `variant` dan `size` tombol.
+ * @param props.variant - Varian warna tombol (bawaan: `"default"`).
+ * @param props.size - Ukuran tombol (bawaan: `"default"`).
+ * @returns Tombol aksi konfirmasi.
+ */
 function AlertDialogAction({
   className,
   variant = "default",
@@ -165,6 +249,14 @@ function AlertDialogAction({
   )
 }
 
+/**
+ * Tombol batal untuk menutup {@link AlertDialog} tanpa menjalankan aksi kritis.
+ *
+ * @param props - Props `AlertDialogPrimitive.Cancel` ditambah `variant` dan `size` tombol.
+ * @param props.variant - Varian warna tombol (bawaan: `"outline"`).
+ * @param props.size - Ukuran tombol (bawaan: `"default"`).
+ * @returns Tombol pembatalan dialog.
+ */
 function AlertDialogCancel({
   className,
   variant = "outline",

@@ -1,3 +1,15 @@
+/**
+ * @file pos-shift-dialog.tsx
+ * Modal pembukaan dan penutupan shift kasir (buka/tutup kasir) yang adaptif
+ * antara `Dialog` desktop dan `Sheet` bawah di perangkat mobile.
+ *
+ * Tanggung jawab utama:
+ * - Mode `"open"`: mencatat saldo awal uang tunai di laci lewat `POST /api/shifts/open`.
+ * - Mode `"close"`: menyegarkan ringkasan penjualan tunai terbaru dari `GET /api/shifts/current`,
+ *   menghitung selisih kas secara real-time (`kas fisik - seharusnya di laci`),
+ *   mewajibkan catatan bila terdapat selisih kas, lalu meminta konfirmasi akhir sebelum
+ *   menutup shift lewat `POST /api/shifts/close`.
+ */
 "use client";
 
 import { AlertCircle, AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
@@ -42,17 +54,35 @@ import {
 } from "./pos-types";
 import { useIsDesktopModal } from "./use-pos-viewport";
 
+/**
+ * Properti komponen {@link PosShiftDialog}.
+ */
 interface PosShiftDialogProps {
+  /** Status terbuka/tertutupnya modal shift. */
   open: boolean;
+  /** Callback saat modal dibuka atau ditutup. */
   onOpenChange: (open: boolean) => void;
+  /** Mode operasi modal: membuka shift baru (`"open"`) atau menutup shift aktif (`"close"`). */
   mode: "open" | "close";
+  /** ID outlet aktif tempat shift berada. */
   outletId: string;
+  /** Nama outlet opsional untuk kejelasan saat usaha memiliki lebih dari satu cabang. */
   outletName?: string | null;
+  /** Data shift aktif saat ini (diperlukan pada mode `"close"`). */
   currentShift: SerializedShift | null;
+  /** Callback saat shift baru berhasil dibuka di server. */
   onShiftOpened: (shift: SerializedShift) => void;
+  /** Callback saat shift aktif berhasil ditutup di server. */
   onShiftClosed: () => void;
 }
 
+/**
+ * Pembungkus tombol footer modal shift agar tata letaknya rapi di `Dialog` desktop
+ * maupun tumpukan tombol vertikal di `Sheet` mobile.
+ *
+ * @param props Penanda viewport desktop dan elemen tombol aksi.
+ * @returns Elemen footer sesuai jenis modal.
+ */
 function ShiftModalFooter({
   isDesktop,
   children,
@@ -72,14 +102,28 @@ function ShiftModalFooter({
   );
 }
 
+/**
+ * Properti komponen internal {@link OpenShiftBody}.
+ */
 interface OpenShiftBodyProps {
+  /** ID outlet yang akan dibuka shift-nya. */
   outletId: string;
+  /** Nama outlet opsional untuk konteks kasir. */
   outletName?: string | null;
+  /** Penanda tata letak modal desktop. */
   isDesktop: boolean;
+  /** Callback menutup modal. */
   onClose: () => void;
+  /** Callback setelah server mengembalikan shift yang baru dibuka. */
   onShiftOpened: (shift: SerializedShift) => void;
 }
 
+/**
+ * Isi formulir pembukaan shift kasir untuk mencatat modal saldo awal di laci.
+ *
+ * @param props Data outlet, status tampilan desktop, dan callback hasil.
+ * @returns Elemen `<form>` buka kasir.
+ */
 function OpenShiftBody({
   outletId,
   outletName,
@@ -93,6 +137,11 @@ function OpenShiftBody({
 
   const parsedOpeningCash = parseRupiahIntegerInput(openingCashInput);
 
+  /**
+   * Mengirim permintaan buka shift ke `POST /api/shifts/open` dengan saldo awal bulat.
+   *
+   * @param event Event submit form buka kasir.
+   */
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (isSubmitting || parsedOpeningCash === null) {
@@ -207,15 +256,31 @@ function OpenShiftBody({
   );
 }
 
+/**
+ * Properti komponen internal {@link CloseShiftBody}.
+ */
 interface CloseShiftBodyProps {
+  /** ID outlet tempat shift aktif berjalan. */
   outletId: string;
+  /** Nama outlet opsional untuk label ringkasan kas. */
   outletName?: string | null;
+  /** Data shift awal sebelum disegarkan ulang dari endpoint server. */
   initialShift: SerializedShift;
+  /** Penanda tata letak modal desktop. */
   isDesktop: boolean;
+  /** Callback menutup modal. */
   onClose: () => void;
+  /** Callback setelah shift berhasil ditutup. */
   onShiftClosed: () => void;
 }
 
+/**
+ * Menentukan teks, judul, dan varian warna alert berdasarkan nilai selisih kas.
+ * Negatif berarti uang fisik kurang dari seharusnya, positif berarti lebih, dan `0` berarti cocok.
+ *
+ * @param difference Nilai `actualCash - expectedCash`.
+ * @returns Metadata tampilan status selisih kas.
+ */
 function formatCashDifferenceLabel(difference: number): {
   text: string;
   title: string;
@@ -242,6 +307,13 @@ function formatCashDifferenceLabel(difference: number): {
   };
 }
 
+/**
+ * Isi formulir penutupan shift kasir lengkap dengan sinkronisasi ringkasan penjualan tunai,
+ * penghitungan selisih kas otomatis, validasi catatan wajib saat selisih, dan dialog konfirmasi akhir.
+ *
+ * @param props Data shift awal, info outlet, dan callback penutupan.
+ * @returns Form tutup kasir beserta `AlertDialog` konfirmasi sebelum dikirim.
+ */
 function CloseShiftBody({
   outletId,
   outletName,
@@ -260,6 +332,8 @@ function CloseShiftBody({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
 
+  // Selalu muat ulang ringkasan penjualan tunai terbaru dari server saat dialog tutup kasir dibuka
+  // (atau saat tombol "Coba muat ulang" ditekan), dengan `AbortController` agar request lama batal rapi.
   useEffect(() => {
     const controller = new AbortController();
 
@@ -301,18 +375,23 @@ function CloseShiftBody({
     return () => controller.abort();
   }, [outletId, refreshTrigger]);
 
+  /**
+   * Memicu pengambilan ulang ringkasan kas shift terbaru dari server saat refresh awal gagal.
+   */
   function handleRetryRefreshSummary() {
     setIsRefreshingSummary(true);
     setRefreshError(null);
     setRefreshTrigger((prev) => prev + 1);
   }
 
+  // Hitung kas seharusnya di laci (`openingCash + cashSales`) dan selisih terhadap hitungan fisik kasir.
   const cashSales = shiftSummary.cashSales ?? 0;
   const expectedCash =
     shiftSummary.expectedCash ?? addMoney(shiftSummary.openingCash, cashSales);
   const parsedActualCash = parseRupiahIntegerInput(actualCashInput);
   const cashDifference =
     parsedActualCash !== null ? parsedActualCash - expectedCash : null;
+  // Bila terdapat selisih (kurang ataupun lebih), catatan penjelasan menjadi wajib diisi.
   const requiresNote = cashDifference !== null && cashDifference !== 0;
   const trimmedNote = noteInput.trim();
   const isNoteMissing = requiresNote && trimmedNote.length === 0;
@@ -323,6 +402,12 @@ function CloseShiftBody({
     parsedActualCash !== null &&
     !isNoteMissing;
 
+  /**
+   * Memvalidasi form lalu membuka dialog konfirmasi akhir karena shift yang sudah ditutup
+   * bersifat permanen dan tidak bisa dibuka kembali.
+   *
+   * @param event Event submit form tutup kasir.
+   */
   function handleRequestClose(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canSubmit) {
@@ -332,6 +417,9 @@ function CloseShiftBody({
     setConfirmOpen(true);
   }
 
+  /**
+   * Mengirim permintaan tutup shift final ke `POST /api/shifts/close` setelah kasir mengonfirmasi.
+   */
   async function executeCloseShift() {
     if (isSubmitting || parsedActualCash === null) {
       return;
@@ -588,6 +676,12 @@ function CloseShiftBody({
   );
 }
 
+/**
+ * Pembungkus responsif modal buka/tutup shift kasir (`Dialog` desktop atau `Sheet` mobile).
+ *
+ * @param props Mode shift (`open`/`close`), data outlet, shift aktif, dan callback perubahan.
+ * @returns Elemen dialog atau bottom sheet shift kasir.
+ */
 export function PosShiftDialog({
   open,
   onOpenChange,
@@ -607,6 +701,7 @@ export function PosShiftDialog({
       : "Catat saldo awal laci kasir sebelum memulai transaksi."
   }`;
 
+  // Beri `key` berbeda per outlet/shift agar state input otomatis bersih saat target berubah.
   const body =
     open && mode === "open" ? (
       <OpenShiftBody

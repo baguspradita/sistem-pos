@@ -1,6 +1,22 @@
+/**
+ * @file Komponen input teks standar `Input` bergaya shadcn/ui.
+ *
+ * File ini tidak memakai `"use client"`, sehingga dapat dirender di Server
+ * Component maupun Client Component. Menggunakan tinggi minimal `min-h-11` (44px)
+ * agar ramah sentuhan, serta `text-base md:text-sm` agar browser mobile (terutama
+ * iOS Safari) tidak melakukan auto-zoom saat kolom input difokuskan.
+ */
 import * as React from "react"
 import { cn } from "cn"
 
+/**
+ * Elemen `<input>` terstandarisasi dengan gaya fokus, invalid, disabled, dan dark mode.
+ *
+ * @param props - Props standar elemen HTML `<input>`.
+ * @param props.className - Kelas CSS tambahan yang digabung lewat `cn()`.
+ * @param props.type - Tipe input HTML (misalnya `"text"`, `"email"`, `"password"`, `"number"`).
+ * @returns Elemen `<input>` dengan atribut `data-slot="input"`.
+ */
 function Input({ className, type, ...props }: React.ComponentProps<"input">) {
   return (
     <input

@@ -1,3 +1,21 @@
+/**
+ * @file Komponen halaman Laporan Penjualan (`/dashboard/reports`).
+ *
+ * File ini adalah **Client Component** (`"use client"`) yang menyajikan ringkasan KPI,
+ * filter preset/rentang tanggal dan outlet, serta 4 tab analisis:
+ * - **Ringkasan & Metode Bayar**: rincian metode bayar dan grafik batang tren penjualan harian.
+ * - **Per Item**: agregasi item terjual berdasarkan snapshot harga saat transaksi terjadi.
+ * - **Per Kategori**: ringkasan kuantitas dan omzet per kategori barang.
+ * - **Laporan Shift**: rekonsiliasi modal awal, kas diharapkan, kas fisik, selisih, dan metode bayar.
+ *
+ * Endpoint API yang digunakan:
+ * - `GET /api/reports?dateFrom=...&dateTo=...&reportType=...&outletId=...`: memuat ulang laporan
+ *   setiap kali pengguna menekan preset tanggal atau tombol "Terapkan".
+ *
+ * Konvensi umpan balik pengguna:
+ * - Error validasi rentang tanggal dan kegagalan fetch ditampilkan sebagai `<Alert variant="destructive">`
+ *   di dalam kartu filter agar tetap terlihat selama laporan lama masih tampil.
+ */
 "use client";
 
 import {
@@ -64,25 +82,47 @@ import { TIMEZONE_SHORT_LABELS } from "@/lib/constants/business";
 import { businessDateString } from "@/lib/datetime";
 import { formatRupiah } from "@/lib/money";
 
+/**
+ * Opsi outlet untuk dropdown filter cabang pada halaman Laporan Penjualan.
+ */
 export interface ReportOutletOption {
+  /** ID unik outlet. */
   id: string;
+  /** Nama outlet yang ditampilkan. */
   name: string;
 }
 
+/**
+ * Satu baris data laporan shift kasir termasuk rincian penerimaan per metode bayar.
+ */
 export interface SerializedShiftReportRow {
+  /** ID unik shift. */
   id: string;
+  /** ID outlet tempat shift berjalan. */
   outletId: string;
+  /** Nama outlet tempat shift berjalan. */
   outletName: string;
+  /** ID akun kasir pemegang shift. */
   cashierId: string;
+  /** Nama kasir pemegang shift. */
   cashierName: string;
+  /** Status shift (`open` atau `closed`). */
   status: ShiftStatus;
+  /** Modal uang tunai awal saat shift dibuka. */
   openingCash: number;
+  /** Estimasi kas fisik yang seharusnya ada di laci (null bila shift masih buka). */
   expectedCash: number | null;
+  /** Kas fisik aktual yang dihitung saat tutup shift. */
   actualCash: number | null;
+  /** Selisih `actualCash - expectedCash` (negatif = kurang, positif = lebih, 0 = pas). */
   cashDifference: number | null;
+  /** Catatan kasir saat menutup shift, bila diisi. */
   closingNote: string | null;
+  /** Waktu buka shift (string ISO). */
   openedAt: string;
+  /** Waktu tutup shift (string ISO), atau `null` jika masih terbuka. */
   closedAt: string | null;
+  /** Agregasi transaksi selesai berdasarkan metode bayar selama shift ini. */
   paymentBreakdown: {
     methodName: string;
     methodType: PaymentMethodType;
@@ -91,13 +131,20 @@ export interface SerializedShiftReportRow {
   }[];
 }
 
+/**
+ * DTO lengkap respons laporan penjualan dari server maupun `GET /api/reports`.
+ */
 export interface SerializedBusinessReportDto {
+  /** Rentang tanggal bisnis aktif (`YYYY-MM-DD`). */
   range: {
     dateFrom: string;
     dateTo: string;
   };
+  /** Zona waktu usaha yang dipakai untuk mengelompokkan tanggal transaksi. */
   timezone: TenantTimezone;
+  /** ID outlet terfilter, atau `null` bila mencakup semua outlet. */
   outletId: string | null;
+  /** Angka ringkasan KPI utama untuk periode terpilih. */
   summary: {
     completedRevenue: number;
     completedCount: number;
@@ -105,17 +152,20 @@ export interface SerializedBusinessReportDto {
     voidedTotal: number;
     averageTicket: number;
   };
+  /** Titik data omzet dan jumlah transaksi per hari untuk grafik batang dan tabel rincian. */
   dailyTrend: {
     date: string;
     revenue: number;
     transactionCount: number;
   }[];
+  /** Ringkasan penerimaan per metode pembayaran. */
   byPaymentMethod: {
     methodName: string;
     methodType: PaymentMethodType;
     transactionCount: number;
     totalAmount: number;
   }[];
+  /** Ringkasan penjualan per item (mengikuti snapshot transaksi, bukan harga katalog terbaru). */
   byItem: {
     itemName: string;
     unitName: string;
@@ -124,6 +174,7 @@ export interface SerializedBusinessReportDto {
     totalRevenue: number;
     lineCount: number;
   }[];
+  /** Ringkasan penjualan per kategori barang. */
   byCategory: {
     categoryId: string | null;
     categoryName: string;
@@ -131,18 +182,26 @@ export interface SerializedBusinessReportDto {
     totalRevenue: number;
     lineCount: number;
   }[];
+  /** Daftar shift kasir yang termasuk dalam rentang laporan. */
   shifts: SerializedShiftReportRow[];
 }
 
+/**
+ * Props awal untuk komponen `ReportsView` dari Server Component.
+ */
 interface ReportsViewProps {
+  /** Nama usaha yang ditampilkan pada subjudul laporan. */
   tenantName: string;
+  /** Daftar outlet yang dapat dipilih pada filter. */
   outlets: ReportOutletOption[];
+  /** Data laporan awal hasil render server agar halaman tampil instan tanpa skeleton. */
   initialReport: SerializedBusinessReportDto;
 }
 
 type ReportTabKey = "summary" | "items" | "categories" | "shifts";
 type PresetKey = "today" | "yesterday" | "last7" | "last30";
 
+// Nilai sentinel dropdown ketika pengguna memilih agregasi seluruh outlet.
 const ALL_OUTLETS_VALUE = "__all__";
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
@@ -154,6 +213,8 @@ const PAYMENT_TYPE_LABELS: Record<PaymentMethodType, string> = {
 const TAB_TRIGGER_ACTIVE_CLASS =
   "data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm";
 
+// Gunakan `timeZone: "UTC"` saat memformat tanggal `YYYY-MM-DD` agar tidak tergeser satu hari
+// akibat perbedaan zona waktu lokal browser pengguna.
 const DATE_ONLY_DISPLAY_FORMATTER = new Intl.DateTimeFormat("id-ID", {
   timeZone: "UTC",
   day: "2-digit",
@@ -171,11 +232,24 @@ const MILLION = 1_000_000;
 const BILLION = 1_000_000_000;
 const THOUSAND = 1_000;
 
+/**
+ * Memformat angka desimal ringkas dengan pemisah koma gaya Indonesia (menghapus akhiran `,0`).
+ *
+ * @param value Angka yang akan disingkat (mis. hasil bagi juta/miliar).
+ * @returns String angka ringkas.
+ */
 function formatCompactDecimal(value: number): string {
   const fixed = value >= 100 ? value.toFixed(0) : value.toFixed(1);
   return fixed.replace(/\.0$/, "").replace(".", ",");
 }
 
+/**
+ * Menyingkat nominal Rupiah untuk label sumbu Y dan puncak batang grafik (`rb`, `jt`, `M`).
+ * Pengecekan ambang `999.95` mencegah hasil pembulatan aneh seperti `"1000 jt"` alih-alih `"1 M"`.
+ *
+ * @param amount Nominal dalam Rupiah.
+ * @returns Label Rupiah ringkas yang mudah dibaca di ruang sempit grafik.
+ */
 function formatCompactRupiah(amount: number): string {
   if (amount <= 0) {
     return "Rp 0";
@@ -200,6 +274,13 @@ function formatCompactRupiah(amount: number): string {
   return formatMoneySafe(amount);
 }
 
+/**
+ * Memformat string tanggal `YYYY-MM-DD` menjadi label pendek sumbu X grafik (mis. `12 Jan`).
+ * Diparse sebagai tanggal UTC agar tidak bergeser oleh timezone lokal browser.
+ *
+ * @param dateStr String tanggal kalender `YYYY-MM-DD`.
+ * @returns Label tanggal pendek berbahasa Indonesia.
+ */
 function formatShortDateId(dateStr: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
   if (!match) {
@@ -211,10 +292,23 @@ function formatShortDateId(dateStr: string): string {
   return SHORT_DATE_DISPLAY_FORMATTER.format(utcDate);
 }
 
+/**
+ * Memformat nominal ke format Rupiah dengan pembulatan pengaman jika bukan safe integer.
+ *
+ * @param amount Nominal uang dalam Rupiah.
+ * @returns String Rupiah terformat.
+ */
 function formatMoneySafe(amount: number): string {
   return formatRupiah(Number.isSafeInteger(amount) ? amount : Math.round(amount));
 }
 
+/**
+ * Menghitung persentase porsi satu metode pembayaran terhadap total pembayaran.
+ *
+ * @param value Nominal metode pembayaran tertentu.
+ * @param total Total seluruh pembayaran pada periode terpilih.
+ * @returns String persentase satu desimal dengan koma (mis. `"42,5%"`).
+ */
 function formatSharePercent(value: number, total: number): string {
   if (total <= 0) {
     return "0,0%";
@@ -223,6 +317,12 @@ function formatSharePercent(value: number, total: number): string {
   return `${pct.toFixed(1).replace(".", ",")}%`;
 }
 
+/**
+ * Memformat string tanggal `YYYY-MM-DD` menjadi format tanggal lengkap Indonesia (mis. `12 Jan 2026`).
+ *
+ * @param dateStr String tanggal kalender `YYYY-MM-DD`.
+ * @returns Tanggal terformat di UTC agar bebas pergeseran hari.
+ */
 function formatDateOnlyId(dateStr: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
   if (!match) {
@@ -234,6 +334,13 @@ function formatDateOnlyId(dateStr: string): string {
   return DATE_ONLY_DISPLAY_FORMATTER.format(utcDate);
 }
 
+/**
+ * Menggeser tanggal bisnis `YYYY-MM-DD` sebanyak `deltaDays` hari memakai aritmatika UTC.
+ *
+ * @param dateStr Tanggal awal dalam format `YYYY-MM-DD`.
+ * @param deltaDays Jumlah hari pergeseran (negatif untuk mundur ke hari sebelumnya).
+ * @returns Tanggal baru dalam format `YYYY-MM-DD`.
+ */
 function shiftBusinessDate(dateStr: string, deltaDays: number): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
   if (!match) {
@@ -249,6 +356,14 @@ function shiftBusinessDate(dateStr: string, deltaDays: number): string {
   return `${year}-${month}-${day}`;
 }
 
+/**
+ * Menghitung pasangan `dateFrom` dan `dateTo` untuk tombol preset rentang tanggal
+ * berdasarkan hari ini pada zona waktu bisnis tenant.
+ *
+ * @param preset Kode preset (`today`, `yesterday`, `last7`, `last30`).
+ * @param timezone Zona waktu bisnis tenant.
+ * @returns Rentang tanggal `dateFrom` sampai `dateTo` (`YYYY-MM-DD`).
+ */
 function resolvePresetRange(
   preset: PresetKey,
   timezone: TenantTimezone,
@@ -268,6 +383,12 @@ function resolvePresetRange(
   }
 }
 
+/**
+ * Baris tabel kosong standar ketika suatu tab laporan belum memiliki data.
+ *
+ * @param props Jumlah kolom (`colSpan`), ikon, dan pesan kosong.
+ * @returns Elemen `TableRow` yang rata tengah.
+ */
 function ReportEmptyRow({
   colSpan,
   icon,
@@ -294,6 +415,12 @@ function ReportEmptyRow({
   );
 }
 
+/**
+ * Merender nilai selisih kas tutup shift beserta badge status (Pas, Kurang, atau Lebih).
+ *
+ * @param diff Selisih kas (`actualCash - expectedCash`), atau `null` bila shift masih terbuka.
+ * @returns Elemen sel tabel untuk kolom selisih.
+ */
 function renderCashDifference(diff: number | null) {
   if (diff === null) {
     return <span className="text-muted-foreground">-</span>;
@@ -347,6 +474,14 @@ const PRESET_OPTIONS: ReadonlyArray<{ key: PresetKey; label: string }> = [
   { key: "last30", label: "30 hari" },
 ];
 
+/**
+ * Komponen utama halaman Laporan Penjualan yang mengelola filter tanggal/outlet,
+ * pemanggilan ulang API `GET /api/reports`, kartu KPI, grafik batang tren harian,
+ * serta empat tab analisis laporan.
+ *
+ * @param props Nama usaha, daftar outlet, dan data laporan awal dari server.
+ * @returns Tampilan laporan penjualan lengkap.
+ */
 export function ReportsView({
   tenantName,
   outlets,
@@ -364,6 +499,8 @@ export function ReportsView({
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  // Kombinasi `AbortController` dan penghitung urut `requestSeqRef` mencegah race condition:
+  // respons filter lama yang datang terlambat tidak akan menimpa data filter terbaru.
   const abortControllerRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
 
@@ -373,6 +510,11 @@ export function ReportsView({
     };
   }, []);
 
+  /**
+   * Mengambil data laporan terbaru dari `GET /api/reports` setelah memvalidasi rentang tanggal.
+   *
+   * @param params Parameter filter tanggal, outlet, dan tab laporan aktif.
+   */
   async function fetchReport(params: {
     nextDateFrom: string;
     nextDateTo: string;
@@ -414,6 +556,7 @@ export function ReportsView({
         signal: controller.signal,
       });
 
+      // Abaikan respons jika sudah ada request yang lebih baru setelah ini.
       if (requestSeq !== requestSeqRef.current) {
         return;
       }
@@ -444,6 +587,12 @@ export function ReportsView({
     }
   }
 
+  /**
+   * Menerapkan salah satu preset tanggal (Hari ini, Kemarin, 7 hari, 30 hari)
+   * dan langsung memuat ulang laporan.
+   *
+   * @param preset Kunci preset tanggal yang diklik pengguna.
+   */
   function handlePresetClick(preset: PresetKey) {
     const range = resolvePresetRange(preset, report.timezone);
     setDateFrom(range.dateFrom);
@@ -457,6 +606,9 @@ export function ReportsView({
     });
   }
 
+  /**
+   * Menerapkan filter rentang tanggal manual dan outlet lalu memuat ulang laporan.
+   */
   function handleApplyFilter() {
     setActivePreset(null);
     void fetchReport({
@@ -467,6 +619,7 @@ export function ReportsView({
     });
   }
 
+  // Nilai turunan dihitung ulang saat render untuk porsi pembayaran dan skala grafik tren.
   const totalPaymentAmount = report.byPaymentMethod.reduce(
     (sum, row) => sum + row.totalAmount,
     0,
@@ -484,6 +637,7 @@ export function ReportsView({
     (sum, row) => sum + row.transactionCount,
     0,
   );
+  // Label nominal pada semua batang hanya tampil untuk periode singkat (<= 7 hari) agar tidak bertumpuk.
   const showAllBarValues = report.dailyTrend.length <= 7;
   const showOutletColumn = outlets.length > 1;
   const timezoneLabel = TIMEZONE_SHORT_LABELS[report.timezone];
@@ -510,7 +664,7 @@ export function ReportsView({
         </Badge>
       </div>
 
-      {/* Filter Bar */}
+      {/* Baris Filter Tanggal dan Outlet */}
       <Card className="border border-border shadow-sm">
         <CardContent className="space-y-4">
           <div
@@ -622,7 +776,7 @@ export function ReportsView({
         </CardContent>
       </Card>
 
-      {/* Asymmetric Hero KPI Grid */}
+      {/* Grid KPI Utama Asimetris (kartu omzet menonjol di kiri, 3 KPI pendukung di kanan) */}
       <section aria-label="Ringkasan KPI laporan">
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           <div className="flex min-w-0 flex-col justify-between gap-2 rounded-xl border-2 border-primary bg-primary-soft/50 p-5 lg:col-span-5">
@@ -697,7 +851,7 @@ export function ReportsView({
         </div>
       </section>
 
-      {/* Tabs */}
+      {/* Navigasi Tab Laporan (4 tab: ringkasan, item, kategori, shift) */}
       <Tabs
         value={activeTab}
         onValueChange={(value) => setActiveTab(value as ReportTabKey)}
@@ -723,7 +877,7 @@ export function ReportsView({
           </TabsList>
         </div>
 
-        {/* Tab 1: Summary & Payment Methods + Daily Trend */}
+        {/* Tab 1: Ringkasan Metode Bayar dan Grafik Tren Harian */}
         <TabsContent value="summary" className="min-w-0 space-y-4">
           <Card className="border border-border shadow-sm">
             <CardHeader>
@@ -822,7 +976,7 @@ export function ReportsView({
                     role="region"
                     aria-label="Grafik batang tren penjualan harian"
                   >
-                    {/* Left Y-axis ticks aligned to the 192px (h-48) bar plot */}
+                    {/* Label sumbu Y kiri disejajarkan dengan tinggi area batang 192px (h-48) */}
                     <div
                       aria-hidden="true"
                       className="mt-7 flex h-48 shrink-0 flex-col justify-between text-right font-mono text-xs leading-none text-ink-secondary tabular-nums"
@@ -834,7 +988,7 @@ export function ReportsView({
 
                     <div className="min-w-0 flex-1 overflow-x-auto pb-2">
                       <div className="relative w-max min-w-full px-6 pt-7">
-                        {/* Horizontal reference lines at 100%, 50%, and 0% */}
+                        {/* Garis bantu horizontal pada posisi 100%, 50%, dan 0% */}
                         <div
                           aria-hidden="true"
                           className="pointer-events-none absolute inset-x-0 top-7 flex h-48 flex-col justify-between"
@@ -851,6 +1005,7 @@ export function ReportsView({
                               point.revenue === maxDailyRevenue;
                             const hasRevenue =
                               maxDailyRevenue > 0 && point.revenue > 0;
+                            // Beri tinggi minimum 2% untuk omzet > 0 agar batang kecil tetap terlihat.
                             const barHeightPct = hasRevenue
                               ? Math.max(
                                   (point.revenue / maxDailyRevenue) * 100,
@@ -936,6 +1091,7 @@ export function ReportsView({
                     </p>
                   </div>
 
+                  {/* Tabel rincian tren harian dapat dibuka/tutup dengan elemen HTML native `<details>` */}
                   <details className="rounded-lg border border-border bg-secondary/40">
                     <summary className="flex min-h-11 items-center justify-between px-4 py-2 text-sm font-semibold text-foreground">
                       <span>Lihat rincian tabel tren harian</span>
@@ -1010,7 +1166,7 @@ export function ReportsView({
           </Card>
         </TabsContent>
 
-        {/* Tab 2: Per Item */}
+        {/* Tab 2: Penjualan Per Item (mengikuti snapshot harga dan nama saat transaksi) */}
         <TabsContent value="items" className="min-w-0 space-y-4">
           <Alert variant="info">
             <Info className="size-4" strokeWidth={1.75} />
@@ -1082,7 +1238,7 @@ export function ReportsView({
           </Card>
         </TabsContent>
 
-        {/* Tab 3: Per Category */}
+        {/* Tab 3: Penjualan Per Kategori */}
         <TabsContent value="categories" className="min-w-0 space-y-4">
           <Card className="border border-border shadow-sm">
             <CardHeader>
@@ -1135,7 +1291,7 @@ export function ReportsView({
           </Card>
         </TabsContent>
 
-        {/* Tab 4: Shift Report */}
+        {/* Tab 4: Laporan Rekonsiliasi Shift Kasir */}
         <TabsContent value="shifts" className="min-w-0 space-y-4">
           <Card className="border border-border shadow-sm">
             <CardHeader>

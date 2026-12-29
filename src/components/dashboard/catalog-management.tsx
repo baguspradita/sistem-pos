@@ -1,3 +1,17 @@
+/**
+ * @file Komponen utama manajemen katalog item, kategori, dan satuan (`/dashboard/catalog`).
+ *
+ * File ini adalah **Client Component** (`"use client"`) yang menerima data awal
+ * dari Server Component halaman katalog, lalu mengelola interaksi pengguna:
+ * - Pencarian dengan jeda ketik (**debounce**) dan filter kategori/favorit/status.
+ * - Pengambilan ulang daftar item melalui `GET /api/items`.
+ * - Aktivasi/penonaktifan item melalui `PATCH /api/items/[id]`.
+ * - Membuka dialog tambah/edit (`CatalogItemDialog`), panel kategori & satuan
+ *   (`CatalogMetaSheet`), serta dialog riwayat harga (`CatalogPriceHistoryDialog`).
+ *
+ * Prop `canEdit` dipakai sebagai **RBAC UI flag** untuk menyembunyikan tombol
+ * ubah bagi peran hanya-baca. Validasi izin tetap dijalankan di server API.
+ */
 "use client";
 
 import {
@@ -55,24 +69,47 @@ import {
   type SerializedUnit,
 } from "./catalog-types";
 
+/**
+ * Props awal dari Server Component halaman `/dashboard/catalog`.
+ */
 export interface CatalogManagementProps {
+  /** Daftar item awal hasil query server agar halaman langsung tampil tanpa loading kosong. */
   initialItems: SerializedItemSummary[];
+  /** Daftar kategori usaha untuk filter dan dropdown modal. */
   initialCategories: SerializedCategory[];
+  /** Daftar satuan ukur usaha untuk dropdown modal. */
   initialUnits: SerializedUnit[];
+  /** `true` jika modul pelacakan stok aktif untuk usaha ini. */
   moduleStock: boolean;
+  /** Zona waktu usaha untuk memformat tanggal pada dialog riwayat harga. */
   timezone: TenantTimezone;
+  /** Flag RBAC UI: `true` jika pengguna boleh menambah, mengedit, atau menonaktifkan item. */
   canEdit: boolean;
 }
 
+// Nilai sentinel untuk opsi dropdown "Semua Kategori" agar berbeda dari ID kategori asli.
 const ALL_CATEGORIES_VALUE = "all";
 
+/**
+ * Kombinasi filter pencarian yang dikirim ke endpoint `GET /api/items`.
+ */
 interface FilterQuery {
+  /** Kata kunci nama, SKU, atau barcode item. */
   search: string;
+  /** ID kategori terpilih atau {@link ALL_CATEGORIES_VALUE}. */
   categoryFilter: string;
+  /** `true` untuk hanya menampilkan item favorit. */
   favoriteOnly: boolean;
+  /** `true` untuk ikut menampilkan item berstatus nonaktif. */
   includeInactive: boolean;
 }
 
+/**
+ * Menyusun URL query string `GET /api/items` hanya dengan filter yang sedang aktif.
+ *
+ * @param filters - Nilai filter saat ini.
+ * @returns URL relatif lengkap ke endpoint daftar item.
+ */
 function buildItemsQueryUrl(filters: FilterQuery): string {
   const params = new URLSearchParams();
   const trimmedSearch = filters.search.trim();
@@ -93,6 +130,12 @@ function buildItemsQueryUrl(filters: FilterQuery): string {
   return query ? `/api/items?${query}` : "/api/items";
 }
 
+/**
+ * Menggabungkan label SKU dan barcode menjadi satu baris teks ringkas.
+ *
+ * @param item - Data ringkasan item katalog.
+ * @returns String seperti `"SKU: ... • Barcode: ..."`, atau `null` jika keduanya kosong.
+ */
 function buildItemCodeLabel(item: SerializedItemSummary): string | null {
   const codeParts = [
     item.sku ? `SKU: ${item.sku}` : null,
@@ -101,12 +144,30 @@ function buildItemCodeLabel(item: SerializedItemSummary): string | null {
   return codeParts.length > 0 ? codeParts.join(" • ") : null;
 }
 
+/**
+ * Mengembalikan kelas Tailwind badge status aktif atau nonaktif item.
+ *
+ * @param isActive - Status aktif item.
+ * @returns Kelas warna border, latar, dan teks untuk komponen `Badge`.
+ */
 function getStatusBadgeClass(isActive: boolean): string {
   return isActive
     ? "border border-emerald-200 bg-emerald-50 text-emerald-800"
     : "border border-border bg-secondary text-ink-secondary";
 }
 
+/**
+ * Menampilkan tabel/kartu katalog beserta toolbar filter dan dialog aksi CRUD.
+ *
+ * @param props - Data katalog awal, status modul stok, zona waktu, dan flag RBAC `canEdit`.
+ * @param props.initialItems - Item awal dari server.
+ * @param props.initialCategories - Kategori awal dari server.
+ * @param props.initialUnits - Satuan awal dari server.
+ * @param props.moduleStock - Penanda fitur pelacakan stok aktif.
+ * @param props.timezone - Zona waktu usaha.
+ * @param props.canEdit - Penanda izin ubah data katalog di antarmuka.
+ * @returns Halaman manajemen katalog yang responsif untuk mobile dan desktop.
+ */
 export function CatalogManagement({
   initialItems,
   initialCategories,
@@ -139,10 +200,20 @@ export function CatalogManagement({
     useState<SerializedItemSummary | null>(null);
   const [metaSheetOpen, setMetaSheetOpen] = useState(false);
 
+  // Ref untuk melacak interaksi filter agar render pertama tidak memicu fetch ulang
+  // karena `initialItems` sudah dikirim langsung dari Server Component.
   const hasInteractedFiltersRef = useRef(false);
+  // Menyimpan kata kunci terakhir yang sudah dikirim guna membedakan perubahan teks vs filter lain.
   const appliedSearchRef = useRef("");
+  // Menyimpan `AbortController` request aktif agar request lama bisa dibatalkan saat ada request baru.
   const activeFetchControllerRef = useRef<AbortController | null>(null);
 
+  /**
+   * Mengambil ulang daftar item dari server sesuai filter aktif.
+   *
+   * @param filters - Kombinasi pencarian dan filter.
+   * @param signal - `AbortSignal` opsional untuk membatalkan request yang sudah usang.
+   */
   const fetchFilteredItems = useCallback(
     async (filters: FilterQuery, signal?: AbortSignal) => {
       setIsFetchingItems(true);
@@ -161,11 +232,13 @@ export function CatalogManagement({
 
         setItems(payload.items);
       } catch (error) {
+        // Pembatalan request lama oleh `AbortController` bukan kegagalan jaringan.
         if (error instanceof DOMException && error.name === "AbortError") {
           return;
         }
         setFetchError("Tidak dapat terhubung ke server.");
       } finally {
+        // Jangan matikan indikator loading jika request yang selesai sudah digantikan request baru.
         if (!signal?.aborted) {
           setIsFetchingItems(false);
         }
@@ -174,6 +247,9 @@ export function CatalogManagement({
     [],
   );
 
+  /**
+   * Memuat ulang daftar item memakai nilai filter saat ini setelah aksi simpan atau edit metadata.
+   */
   const reloadCurrentItems = useCallback(async () => {
     activeFetchControllerRef.current?.abort();
     const controller = new AbortController();
@@ -191,6 +267,9 @@ export function CatalogManagement({
     search,
   ]);
 
+  // Efek filter otomatis dengan debounce pencarian:
+  // mengetik kata kunci menunggu `SEARCH_DEBOUNCE_MS` agar server tidak dibanjiri request,
+  // sedangkan perubahan kategori, favorit, atau switch nonaktif langsung memuat ulang (jeda 0 ms).
   useEffect(() => {
     if (!hasInteractedFiltersRef.current) {
       return;
@@ -210,6 +289,7 @@ export function CatalogManagement({
       );
     }, delay);
 
+    // Cleanup membatalkan timer debounce dan request HTTP sebelumnya bila filter berubah lagi.
     return () => {
       window.clearTimeout(timer);
       controller.abort();
@@ -222,10 +302,12 @@ export function CatalogManagement({
     search,
   ]);
 
+  /** Menandai bahwa pengguna sudah mengubah filter sehingga efek fetch otomatis boleh berjalan. */
   function markFiltersInteracted() {
     hasInteractedFiltersRef.current = true;
   }
 
+  /** Mengembalikan seluruh filter pencarian ke kondisi bawaan. */
   function handleResetFilters() {
     markFiltersInteracted();
     setSearch("");
@@ -234,6 +316,11 @@ export function CatalogManagement({
     setIncludeInactive(false);
   }
 
+  /**
+   * Mengaktifkan atau menonaktifkan satu item lewat `PATCH /api/items/[id]`.
+   *
+   * @param item - Item target yang status `isActive`-nya akan dibalik.
+   */
   async function handleToggleActive(item: SerializedItemSummary) {
     setTogglingItemId(item.id);
     try {
@@ -254,6 +341,7 @@ export function CatalogManagement({
 
       const updatedItem = payload.item;
       setItems((prev) => {
+        // Jika item dinonaktifkan saat filter nonaktif sedang mati, keluarkan barisnya dari tabel.
         if (!updatedItem.isActive && !includeInactive) {
           return prev.filter((row) => row.id !== updatedItem.id);
         }
@@ -267,6 +355,7 @@ export function CatalogManagement({
           ? `Item "${updatedItem.name}" diaktifkan kembali.`
           : `Item "${updatedItem.name}" dinonaktifkan.`,
       );
+      // Segarkan cache Server Component agar navigasi bolak-balik menampilkan status terbaru.
       router.refresh();
     } catch {
       toast.error("Tidak dapat terhubung ke server.");
@@ -275,11 +364,17 @@ export function CatalogManagement({
     }
   }
 
+  /** Membuka dialog form dalam mode tambah item baru (`editingItem = null`). */
   function openCreateDialog() {
     setEditingItem(null);
     setItemDialogOpen(true);
   }
 
+  /**
+   * Membuka dialog form dalam mode edit untuk item yang dipilih.
+   *
+   * @param item - Data ringkasan item yang akan diedit.
+   */
   function openEditDialog(item: SerializedItemSummary) {
     setEditingItem(item);
     setItemDialogOpen(true);
@@ -293,7 +388,7 @@ export function CatalogManagement({
 
   return (
     <div className="space-y-6">
-      {/* Header */}
+      {/* Header halaman dengan tombol kelola metadata dan tambah item (khusus peran yang punya izin `canEdit`). */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-foreground">
@@ -305,6 +400,7 @@ export function CatalogManagement({
           </p>
         </div>
 
+        {/* Tombol aksi tambah item & kelola metadata hanya tampil bagi pengguna berizin edit (RBAC UI). */}
         {canEdit ? (
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -589,6 +685,7 @@ export function CatalogManagement({
                       <span>Riwayat</span>
                     </Button>
 
+                    {/* Tombol edit & toggle aktif pada kartu mobile hanya muncul jika `canEdit` bernilai `true`. */}
                     {canEdit ? (
                       <>
                         <Button
@@ -754,6 +851,7 @@ export function CatalogManagement({
                             <span>Riwayat Harga</span>
                           </Button>
 
+                          {/* Tombol edit & toggle aktif pada tabel desktop hanya muncul jika `canEdit` bernilai `true`. */}
                           {canEdit ? (
                             <>
                               <Button
@@ -803,6 +901,7 @@ export function CatalogManagement({
         </>
       )}
 
+      {/* Dialog tambah/edit item dan panel kategori/satuan hanya dirender untuk pengguna dengan izin edit. */}
       {canEdit ? (
         <>
           <CatalogItemDialog

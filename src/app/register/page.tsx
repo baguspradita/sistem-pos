@@ -1,3 +1,13 @@
+/**
+ * @file register/page.tsx
+ * Halaman pendaftaran usaha baru (`/register`) pada Next.js 16 App Router (Server Component).
+ *
+ * Tugas Server Component ini:
+ * - Mengarahkan pengguna ke `/dashboard` bila sudah memiliki sesi login aktif.
+ * - Menjaga akses registrasi menggunakan `isRegistrationOpen()`: pada mode 1 toko
+ *   (*single-tenant*), halaman akan menampilkan pesan penutupan jika toko pertama sudah terdaftar.
+ * - Jika pendaftaran terbuka, merender tata letak info setup awal beserta Client Component `<RegisterForm />`.
+ */
 import { Lock } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -9,8 +19,13 @@ import { getSession } from "@/lib/auth/session";
 import { APP_NAME, APP_TAGLINE } from "@/lib/constants/brand";
 import { isRegistrationOpen } from "@/services/auth.service";
 
+/**
+ * Halaman harus dirender dinamis pada setiap request karena status sesi dan
+ * apakah sudah ada tenant di database dicek langsung saat request masuk.
+ */
 export const dynamic = "force-dynamic";
 
+/** Daftar ringkas tahapan setup otomatis yang dijelaskan pada panel samping desktop. */
 const SETUP_STEPS = [
   {
     step: "1",
@@ -29,12 +44,17 @@ const SETUP_STEPS = [
   },
 ];
 
+/**
+ * Komponen halaman registrasi usaha baru dan pembuatan akun Pemilik pertama.
+ */
 export default async function RegisterPage() {
   const session = await getSession();
   if (session) {
     redirect("/dashboard");
   }
 
+  // Penjaga sisi server: mencegah form tampil saat mode 1 toko sudah memiliki tenant terdaftar.
+  // Validasi serupa juga tetap ditegakkan di API `/api/auth/register` agar tidak bisa dilewati lewat request langsung.
   const registrationOpen = await isRegistrationOpen();
   if (!registrationOpen) {
     return (
@@ -49,6 +69,7 @@ export default async function RegisterPage() {
               {APP_NAME}
             </span>
           </div>
+          {/* Kartu informasi penutupan pendaftaran beserta tautan kembali ke login */}
           <StateCard
             tone="warning"
             icon={<Lock className="size-5" strokeWidth={1.75} />}
@@ -70,6 +91,7 @@ export default async function RegisterPage() {
 
   return (
     <div className="flex min-h-screen flex-col bg-background lg:grid lg:grid-cols-12">
+      {/* Header ringkas khusus mobile/tablet ketika panel samping disembunyikan */}
       <header className="bg-foreground px-5 py-6 text-white lg:hidden">
         <div className="flex items-center gap-3">
           <BrandLogoMark
@@ -88,6 +110,7 @@ export default async function RegisterPage() {
         </p>
       </header>
 
+      {/* Panel langkah setup otomatis khusus layar desktop */}
       <aside
         aria-label="Langkah setup usaha"
         className="hidden min-w-0 bg-foreground px-10 py-12 text-white lg:col-span-5 lg:flex lg:flex-col lg:justify-between xl:px-14"
@@ -135,6 +158,7 @@ export default async function RegisterPage() {
         </p>
       </aside>
 
+      {/* Area utama berisi kartu form registrasi interaktif (Client Component) */}
       <main className="flex min-w-0 flex-1 items-center justify-center px-4 py-8 sm:px-8 lg:col-span-7 lg:px-12">
         <div className="w-full max-w-lg rounded-2xl border border-border bg-card p-6 sm:p-8">
           <h1 className="text-2xl font-bold tracking-tight text-foreground">

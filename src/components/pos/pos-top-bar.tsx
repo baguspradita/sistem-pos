@@ -1,3 +1,15 @@
+/**
+ * @file pos-top-bar.tsx
+ * Bilah navigasi atas (header) layar kasir POS sekaligus drawer menu samping (`Sheet`).
+ *
+ * Tanggung jawab utama:
+ * - Menampilkan tombol pembuka menu navigasi sesuai izin RBAC pengguna.
+ * - Menampilkan logo dan nama toko (dengan fallback ke `<BrandLogoMark />` jika logo gagal dimuat).
+ * - Menyediakan pemilih cabang/outlet aktif (hanya muncul bila pengguna memiliki lebih dari 1 outlet).
+ * - Menampilkan indikator jam mulai shift dan tombol "Tutup kasir" saat modul shift aktif.
+ * - Menyediakan pintasan pencarian cepat (`Ctrl+K`) dan menu akun termasuk tombol logout
+ *   yang otomatis membersihkan seluruh keranjang `localStorage`.
+ */
 "use client";
 
 import {
@@ -64,22 +76,44 @@ import {
   type SerializedShift,
 } from "./pos-types";
 
+/**
+ * Properti komponen {@link PosTopBar}.
+ */
 interface PosTopBarProps {
+  /** Nama usaha/tenant yang ditampilkan di header dan judul drawer menu. */
   tenantName: string;
+  /** URL logo toko opsional (divalidasi terlebih dahulu sebelum dirender). */
   tenantLogoUrl: string | null;
+  /** Zona waktu toko untuk memformat jam mulai shift. */
   timezone: TenantTimezone;
+  /** Nama lengkap pengguna yang sedang login. */
   userName: string;
+  /** Alamat email pengguna untuk ditampilkan di dropdown profil. */
   userEmail: string;
+  /** Peran pengguna untuk menyaring menu navigasi dan tautan pengaturan. */
   userRole: UserRole;
+  /** Daftar outlet yang boleh dipilih oleh pengguna. */
   outlets: PosOutletOption[];
+  /** ID outlet yang sedang aktif. */
   selectedOutletId: string;
+  /** Callback saat kasir mengganti outlet aktif. */
   onOutletChange: (outletId: string) => void;
+  /** Menandai apakah modul shift kasir diaktifkan. */
   moduleShift: boolean;
+  /** Data shift yang sedang berjalan, atau `null` jika kasir belum membuka shift. */
   currentShift: SerializedShift | null;
+  /** Callback untuk membuka dialog buka/tutup kasir. */
   onOpenShiftDialog: (mode: "open" | "close") => void;
+  /** Callback untuk membuka dialog pencarian cepat (`Ctrl+K`). */
   onOpenCommandSearch: () => void;
 }
 
+/**
+ * Memetakan kunci ikon menu navigasi (`NavIconKey`) menjadi komponen ikon Lucide yang sesuai.
+ *
+ * @param icon Kunci ikon dari konfigurasi navigasi bersama.
+ * @returns Elemen ikon Lucide berukuran seragam.
+ */
 function renderNavIcon(icon: NavIconKey) {
   switch (icon) {
     case "home":
@@ -157,6 +191,14 @@ function renderNavIcon(icon: NavIconKey) {
   }
 }
 
+/**
+ * Memformat waktu pembukaan shift menjadi format 24 jam `HH:MM` sesuai zona waktu toko.
+ * Locale `id-ID` bawaan memakai titik (`08.30`), sehingga diganti titik dua (`08:30`).
+ *
+ * @param isoValue Timestamp `openedAt` dalam format ISO 8601.
+ * @param timezone Zona waktu toko.
+ * @returns Jam mulai shift berformat `HH:MM` (atau teks asli jika tanggal tidak valid).
+ */
 function formatShiftOpenTime(isoValue: string, timezone: TenantTimezone): string {
   const date = new Date(isoValue);
   if (Number.isNaN(date.getTime())) {
@@ -173,6 +215,12 @@ function formatShiftOpenTime(isoValue: string, timezone: TenantTimezone): string
     .replace(".", ":");
 }
 
+/**
+ * Komponen header utama layar kasir POS beserta drawer navigasi kiri.
+ *
+ * @param props Konfigurasi toko, pengguna, outlet aktif, status shift, dan callback aksi.
+ * @returns Elemen header dan sheet navigasi yang dibungkus dalam satu konteks `Sheet`.
+ */
 export function PosTopBar({
   tenantName,
   tenantLogoUrl,
@@ -194,6 +242,7 @@ export function PosTopBar({
   const [brokenLogoUrl, setBrokenLogoUrl] = useState<string | null>(null);
 
   const selectedOutlet = outlets.find((outlet) => outlet.id === selectedOutletId);
+  // Catat URL logo yang gagal dimuat agar langsung fallback ke ikon merek tanpa loop error.
   const activeLogoUrl =
     isSafeTenantLogoUrl(tenantLogoUrl) && brokenLogoUrl !== tenantLogoUrl
       ? tenantLogoUrl
@@ -201,6 +250,10 @@ export function PosTopBar({
   const userInitials = getUserInitials(userName);
   const visibleNavGroups = getVisibleNavGroups(userRole);
 
+  /**
+   * Mengakhiri sesi pengguna melalui server, membersihkan semua keranjang lokal
+   * dari seluruh outlet agar data tidak tertinggal, lalu mengarahkan ke `/login`.
+   */
   async function handleLogout() {
     setIsLoggingOut(true);
     try {
@@ -262,8 +315,10 @@ export function PosTopBar({
             {brandContent}
           </div>
 
+          {/* Pemilih cabang hanya ditampilkan jika akun memiliki akses ke lebih dari satu outlet. */}
           {outlets.length > 1 ? (
             <>
+              {/* Desktop: tampilkan dropdown Select penuh agar nama outlet aktif langsung terbaca. */}
               <div className="hidden sm:block">
                 <Select value={selectedOutletId} onValueChange={onOutletChange}>
                   <SelectTrigger
@@ -282,6 +337,7 @@ export function PosTopBar({
                 </Select>
               </div>
 
+              {/* Mobile: gunakan tombol ikon ringkas agar nama toko tidak terpotong di layar sempit. */}
               <div className="shrink-0 sm:hidden">
                 <DropdownMenu>
                   <Tooltip>
@@ -472,6 +528,7 @@ export function PosTopBar({
         </div>
       </header>
 
+      {/* Drawer navigasi samping; daftar menu disaring otomatis berdasarkan izin peran (RBAC). */}
       <SheetContent
         side="left"
         showCloseButton={false}

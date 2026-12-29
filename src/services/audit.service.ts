@@ -1,3 +1,19 @@
+/**
+ * @file audit.service.ts
+ * Layanan pencatatan dan pembacaan jejak audit (*audit trail*) sistem POS secara
+ * *append-only* (hanya tambah dan baca; tidak menyediakan fungsi ubah atau hapus
+ * demi menjaga integritas bukti audit sesuai kebutuhan FR-AUD-01/02).
+ *
+ * Fitur keamanan dan kualitas utama:
+ * 1. Penyaringan field sensitif (*redaction*): sebelum `beforeValue` dan `afterValue`
+ *    disimpan, semua kunci yang menyerupai kredensial (password, secret, token,
+ *    authorization, apiKey, pin, pinHash) diganti menjadi `"[REDACTED]"` secara rekursif.
+ * 2. Proteksi referensi melingkar (*circular reference*) memakai `WeakSet` saat
+ *    menelusuri objek agar tidak terjadi *stack overflow*.
+ * 3. Kontrol akses (RBAC): pembacaan log dibatasi dengan izin `audit:view` (Pemilik usaha).
+ * 4. Isolasi multi-tenant dan zona waktu: filter selalu terikat `tenantId`, dan rentang
+ *    tanggal bisnis dikonversi ke batas UTC yang ramah indeks (`>= startUtc` dan `< endExclusiveUtc`).
+ */
 import {
   and,
   asc,
@@ -23,19 +39,40 @@ import { parseBusinessDateRangeToUtc } from "@/lib/datetime";
 import { findTenantBusinessSettings } from "@/repositories/tenant.repository";
 import type { TenantContext } from "./tenant-context";
 
+/** Jumlah default baris log audit per halaman. */
 export const DEFAULT_AUDIT_LOGS_LIMIT = 25;
+/** Batas maksimum baris log audit per halaman agar query tetap ringan. */
 export const MAX_AUDIT_LOGS_LIMIT = 100;
+/** Batas maksimum nomor halaman untuk mencegah offset terlalu besar. */
 export const MAX_AUDIT_LOGS_PAGE = 1000;
 
+/** Batas panjang kolom `actor_role` sesuai skema tabel. */
 const MAX_ACTOR_ROLE_LENGTH = 32;
+/** Batas panjang kolom `ip_address` (cukup untuk alamat IPv6). */
 const MAX_IP_ADDRESS_LENGTH = 64;
+/** Batas panjang kolom `user_agent` agar tidak meluap dari ukuran kolom DB. */
 const MAX_USER_AGENT_LENGTH = 255;
 
+/**
+ * Pola regex *case-insensitive* untuk mengenali nama field kredensial/rahasia.
+ * Penanda `^...$` pada `pin` dan `pin_hash` mencegah false positive pada kata
+ * seperti `shipping` atau `opinion`.
+ */
 const SENSITIVE_AUDIT_KEY_PATTERN =
   /(password|secret|token|authorization|api_?key|^pin$|^pin_?hash$)/i;
+/** Teks pengganti untuk nilai field sensitif di dalam `audit_logs`. */
 const REDACTED_VALUE = "[REDACTED]";
+/** Skema validasi UUID untuk parameter filter `actorId`. */
 const actorIdFilterSchema = z.uuid("Parameter actorId tidak valid.");
 
+/**
+ * Merapikan metadata teks opsional (hapus spasi tepi, ubah kosong menjadi `null`,
+ * lalu potong sesuai batas panjang kolom database).
+ *
+ * @param value Teks mentah yang mungkin kosong, `null`, atau `undefined`.
+ * @param maxLength Panjang maksimum karakter sesuai kolom tabel `audit_logs`.
+ * @returns Teks yang sudah dinormalisasi, atau `null` bila kosong.
+ */
 function normalizeOptionalAuditText(
   value: string | null | undefined,
   maxLength: number,
@@ -50,10 +87,20 @@ function normalizeOptionalAuditText(
   return trimmed.slice(0, maxLength);
 }
 
+/**
+ * Menelusuri nilai secara rekursif untuk menyensor kunci sensitif pada objek maupun array.
+ * Menggunakan `WeakSet` sebagai pelacak objek yang sedang dikunjungi guna memutus
+ * siklus referensi melingkar tanpa memblokir objek yang sama di cabang berbeda.
+ *
+ * @param value Nilai saat ini yang sedang diperiksa.
+ * @param seen Kumpulan referensi objek aktif pada jalur rekursi saat ini.
+ * @returns Salinan nilai baru yang aman untuk disimpan sebagai JSON audit.
+ */
 function redactAuditValue(value: unknown, seen: WeakSet<object>): unknown {
   if (value === null || typeof value !== "object") {
     return value;
   }
+  // Biarkan objek Date apa adanya agar serialisasi JSON tetap menjaga format ISO.
   if (value instanceof Date) {
     return value;
   }
@@ -75,12 +122,17 @@ function redactAuditValue(value: unknown, seen: WeakSet<object>): unknown {
     }
     return redacted;
   } finally {
+    // Hapus dari WeakSet saat keluar cabang agar objek non-siklik yang dipakai ulang
+    // pada dua properti saudara tetap diproses normal (bukan dianggap [CIRCULAR]).
     seen.delete(value);
   }
 }
 
 /**
- * Menyaring field kredensial/secret secara rekursif sebelum ditulis ke audit_logs.
+ * Menyaring field kredensial/secret secara rekursif sebelum ditulis ke `audit_logs`.
+ *
+ * @param value Snapshot objek sebelum atau sesudah perubahan.
+ * @returns Objek baru dengan nilai sensitif tersensor, atau `null` bila input kosong.
  */
 export function redactSensitiveAuditFields(
   value: Record<string, unknown> | null | undefined,
@@ -94,74 +146,148 @@ export function redactSensitiveAuditFields(
   >;
 }
 
+/**
+ * Tipe executor database umum yang bisa menerima koneksi `db` maupun transaksi `tx`.
+ */
 export type DbExecutor = Pick<
   Database,
   "insert" | "select" | "update" | "delete" | "query"
 >;
 
+/**
+ * Tipe executor minimal khusus operasi `insert`, cocok untuk fungsi pencatatan
+ * append-only seperti `recordAuditLog` dan `recordAnalyticsEvent`.
+ */
 export type AuditInsertExecutor = Pick<Database, "insert">;
 
+/**
+ * Payload masukan untuk menulis satu baris log audit.
+ */
 export interface AuditLogInput {
+  /** ID tenant tempat kejadian berlangsung. */
   tenantId: string;
+  /** ID pengguna pelaku aksi, atau `null` untuk aksi sistem/otomatis. */
   actorId: string | null;
+  /** Snapshot nama pelaku saat aksi terjadi agar tetap terbaca walau nama pengguna diubah kelak. */
   actorNameSnapshot: string;
+  /** Peran pelaku saat aksi terjadi (opsional, dipotong maks 32 karakter). */
   actorRole?: string | null;
+  /** Alamat IP klien asal request (opsional). */
   ipAddress?: string | null;
+  /** Header User-Agent browser/perangkat (opsional). */
   userAgent?: string | null;
+  /** Nama aksi terstruktur (mis. `auth.login_succeeded`, `outlet.created`). */
   action: string;
+  /** Jenis entitas yang terdampak (mis. `user`, `tenant`, `outlet`, `item`). */
   entityType: string;
+  /** ID entitas yang terdampak. */
   entityId: string;
+  /** Snapshot keadaan data sebelum perubahan (akan disensor otomatis). */
   beforeValue?: Record<string, unknown> | null;
+  /** Snapshot keadaan data sesudah perubahan (akan disensor otomatis). */
   afterValue?: Record<string, unknown> | null;
 }
 
+/**
+ * Data transfer object untuk satu baris log audit yang dikembalikan ke UI/API.
+ */
 export interface AuditLogDto {
+  /** ID unik log audit (UUIDv7). */
   id: string;
+  /** ID tenant pemilik log. */
   tenantId: string;
+  /** ID aktor pelaku aksi, atau `null`. */
   actorId: string | null;
+  /** Nama pelaku yang direkam saat aksi berlangsung. */
   actorNameSnapshot: string;
+  /** Peran pelaku saat aksi berlangsung, atau `null` pada log lama. */
   actorRole: string | null;
+  /** Alamat IP pelaku jika tersedia. */
   ipAddress: string | null;
+  /** Informasi browser/perangkat pelaku jika tersedia. */
   userAgent: string | null;
+  /** Kode aksi yang dilakukan. */
   action: string;
+  /** Tipe entitas sasaran. */
   entityType: string;
+  /** ID entitas sasaran. */
   entityId: string;
+  /** Snapshot nilai sebelum mutasi (sudah tersensor). */
   beforeValue: Record<string, unknown> | null;
+  /** Snapshot nilai sesudah mutasi (sudah tersensor). */
   afterValue: Record<string, unknown> | null;
+  /** Waktu pencatatan log (UTC). */
   createdAt: Date;
 }
 
+/**
+ * Parameter filter dan paginasi untuk membaca daftar log audit.
+ */
 export interface ListAuditLogsInput {
+  /** Filter berdasarkan kode aksi tertentu (maks 64 karakter). */
   action?: string;
+  /** Filter berdasarkan tipe entitas tertentu (maks 64 karakter). */
   entityType?: string;
+  /** Filter berdasarkan UUID pelaku aksi. */
   actorId?: string;
+  /** Batas awal tanggal bisnis (`YYYY-MM-DD`). */
   dateFrom?: string;
+  /** Batas akhir tanggal bisnis inklusif (`YYYY-MM-DD`). */
   dateTo?: string;
+  /** Nomor halaman (1-indexed, default `1`). */
   page?: number;
+  /** Jumlah baris per halaman (default `DEFAULT_AUDIT_LOGS_LIMIT`). */
   limit?: number;
 }
 
+/**
+ * Opsi dropdown filter pelaku aksi pada halaman log audit.
+ */
 export interface AuditLogActorFilterOption {
+  /** UUID pengguna pelaku aksi. */
   id: string;
+  /** Nama snapshot pelaku aksi. */
   name: string;
+  /** Peran pelaku jika tersedia, atau `null` untuk log historis. */
   role: string | null;
 }
 
+/**
+ * Hasil paginasi log audit beserta daftar opsi filter dropdown (diisi pada halaman 1).
+ */
 export interface AuditLogListResult {
+  /** Daftar baris log audit pada halaman yang diminta. */
   items: AuditLogDto[];
+  /** Metadata paginasi. */
   pagination: {
+    /** Halaman aktif saat ini. */
     page: number;
+    /** Jumlah maksimum baris per halaman. */
     limit: number;
+    /** Total seluruh baris yang cocok dengan filter. */
     total: number;
+    /** Total halaman yang tersedia (`0` bila belum ada data). */
     totalPages: number;
   };
+  /** Opsi filter yang diturunkan dari histori log tenant (hanya diambil pada halaman 1). */
   filters: {
+    /** Daftar unik kode aksi yang pernah terjadi. */
     actions: string[];
+    /** Daftar unik tipe entitas yang pernah tercatat. */
     entityTypes: string[];
+    /** Daftar unik pelaku aksi (dideduplikasi per `actorId`). */
     actors: AuditLogActorFilterOption[];
   };
 }
 
+/**
+ * Menulis satu catatan log audit ke database (dapat memakai `db` atau transaksi `tx`).
+ * Seluruh field sensitif pada `beforeValue` dan `afterValue` disensor otomatis.
+ *
+ * @param txOrDb Executor database (`db` atau transaksi `tx`) yang mendukung `insert`.
+ * @param input Detail kejadian audit yang akan disimpan.
+ * @returns ID unik log audit baru (UUIDv7).
+ */
 export async function recordAuditLog(
   txOrDb: AuditInsertExecutor,
   input: AuditLogInput,
@@ -172,6 +298,7 @@ export async function recordAuditLog(
     id: auditId,
     tenantId: input.tenantId,
     actorId: input.actorId,
+    // Potong panjang string agar sesuai batas kolom skema MySQL dan mencegah DB error.
     actorNameSnapshot: input.actorNameSnapshot.slice(0, 160),
     actorRole: normalizeOptionalAuditText(
       input.actorRole,
@@ -188,6 +315,7 @@ export async function recordAuditLog(
     action: input.action.slice(0, 64),
     entityType: input.entityType.slice(0, 64),
     entityId: input.entityId,
+    // Wajib lewat redaction agar kredensial/token tidak pernah tersimpan plaintext.
     beforeValue: redactSensitiveAuditFields(input.beforeValue),
     afterValue: redactSensitiveAuditFields(input.afterValue),
   });
@@ -196,13 +324,21 @@ export async function recordAuditLog(
 }
 
 /**
- * Mengambil log audit secara read-only khusus Pemilik (owner).
+ * Mengambil log audit secara read-only khusus pengguna dengan izin `audit:view` (Pemilik usaha).
  * Tidak ada operasi ubah atau hapus demi integritas jejak audit (FR-AUD-01/02).
+ *
+ * @param ctx Konteks tenant dan pengguna dari sesi aktif.
+ * @param input Parameter filter (aksi, entitas, pelaku, rentang tanggal) dan paginasi.
+ * @returns Baris log audit terurut terbaru, info paginasi, dan opsi filter (halaman 1).
+ * @throws {ForbiddenError} Bila pengguna tidak memiliki izin `audit:view`.
+ * @throws {ValidationError} Bila `page`, `limit`, panjang teks filter, atau format UUID `actorId` tidak valid.
+ * @throws {NotFoundError} Bila pengaturan usaha tidak ditemukan saat mengonversi zona waktu filter tanggal.
  */
 export async function listAuditLogs(
   ctx: TenantContext,
   input: ListAuditLogsInput = {},
 ): Promise<AuditLogListResult> {
+  // Validasi izin RBAC terlebih dahulu sebelum menjalankan query apa pun.
   if (!canAccess(ctx.role, "audit:view")) {
     throw new ForbiddenError(
       "Log audit hanya dapat diakses oleh Pemilik usaha.",
@@ -247,6 +383,7 @@ export async function listAuditLogs(
     actorId = parsedActorId.data;
   }
 
+  // Kondisi tenantId selalu dipasang sebagai filter pertama untuk isolasi multi-tenant.
   const conditions: SQL<unknown>[] = [eq(auditLogs.tenantId, ctx.tenantId)];
 
   if (action) {
@@ -263,11 +400,14 @@ export async function listAuditLogs(
   const dateTo = input.dateTo?.trim() || undefined;
 
   if (dateFrom || dateTo) {
+    // Ambil timezone tenant hanya jika filter tanggal dipakai agar tidak menambah query tak perlu.
     const tenant = await findTenantBusinessSettings(db, ctx.tenantId);
     if (!tenant) {
       throw new NotFoundError("Pengaturan usaha tidak ditemukan.");
     }
 
+    // Gunakan rentang UTC semi-terbuka [startUtc, endExclusiveUtc) agar query sargable
+    // dan tetap dapat memanfaatkan indeks pada kolom created_at.
     if (dateFrom && dateTo) {
       const range = parseBusinessDateRangeToUtc(
         dateFrom,
@@ -298,6 +438,7 @@ export async function listAuditLogs(
   const whereClause = and(...conditions);
   const offset = (page - 1) * limit;
 
+  // Opsi dropdown filter cukup dimuat saat halaman 1 agar perpindahan halaman lebih hemat query.
   const shouldFetchFilters = page === 1;
 
   const [rows, countRows, actionRows, entityTypeRows, actorRows] =
@@ -360,8 +501,8 @@ export async function listAuditLogs(
         : Promise.resolve([]),
     ]);
 
-  // Deduplicate by actorId so actors with both legacy null roles and populated
-  // roles appear once in the filter dropdown, preferring a non-null role.
+  // Deduplikasi berdasarkan actorId agar pelaku yang punya log lama (role null) dan
+  // log baru (role terisi) hanya tampil sekali di dropdown dengan memprioritaskan role non-null.
   const actorsById = new Map<string, AuditLogActorFilterOption>();
   for (const row of actorRows) {
     if (row.id === null) {

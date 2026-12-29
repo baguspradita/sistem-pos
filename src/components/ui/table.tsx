@@ -1,8 +1,22 @@
+/**
+ * @file Kumpulan primitif tabel HTML semantik (`Table`) bergaya shadcn/ui.
+ *
+ * File ini memakai `"use client"` mengikuti konvensi shadcn/ui. Komponen
+ * utamanya (`Table`) membungkus `<table>` dengan wadah `overflow-x-auto` agar
+ * tabel lebar tetap bisa digulir ke samping pada layar mobile tanpa merusak
+ * lebar tata letak halaman.
+ */
 "use client"
 
 import * as React from "react"
 import { cn } from "cn"
 
+/**
+ * Pembungkus utama tabel dengan area gulir horizontal responsif (`overflow-x-auto`).
+ *
+ * @param props - Props standar elemen `<table>`.
+ * @returns Elemen `<table>` di dalam kontainer `data-slot="table-container"`.
+ */
 function Table({ className, ...props }: React.ComponentProps<"table">) {
   return (
     <div
@@ -18,6 +32,12 @@ function Table({ className, ...props }: React.ComponentProps<"table">) {
   )
 }
 
+/**
+ * Bagian kepala tabel (`<thead>`) yang memberi garis bawah pada setiap baris judul kolom.
+ *
+ * @param props - Props standar elemen `<thead>`.
+ * @returns Elemen `<thead>`.
+ */
 function TableHeader({ className, ...props }: React.ComponentProps<"thead">) {
   return (
     <thead
@@ -28,6 +48,12 @@ function TableHeader({ className, ...props }: React.ComponentProps<"thead">) {
   )
 }
 
+/**
+ * Bagian isi utama tabel (`<tbody>`) dengan penghapusan garis bawah pada baris terakhir.
+ *
+ * @param props - Props standar elemen `<tbody>`.
+ * @returns Elemen `<tbody>`.
+ */
 function TableBody({ className, ...props }: React.ComponentProps<"tbody">) {
   return (
     <tbody
@@ -38,6 +64,12 @@ function TableBody({ className, ...props }: React.ComponentProps<"tbody">) {
   )
 }
 
+/**
+ * Bagian ringkasan/kaki tabel (`<tfoot>`), misalnya untuk menampilkan baris total angka.
+ *
+ * @param props - Props standar elemen `<tfoot>`.
+ * @returns Elemen `<tfoot>` dengan latar lembut dan teks tebal (`font-medium`).
+ */
 function TableFooter({ className, ...props }: React.ComponentProps<"tfoot">) {
   return (
     <tfoot
@@ -51,6 +83,12 @@ function TableFooter({ className, ...props }: React.ComponentProps<"tfoot">) {
   )
 }
 
+/**
+ * Satu baris tabel (`<tr>`) dengan efek sorot saat hover, baris ter-expand, atau terpilih.
+ *
+ * @param props - Props standar elemen `<tr>`.
+ * @returns Elemen `<tr>`.
+ */
 function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
   return (
     <tr
@@ -64,6 +102,12 @@ function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
   )
 }
 
+/**
+ * Sel judul kolom (`<th>`) dengan tinggi `h-11` (44px) dan teks satu baris (`whitespace-nowrap`).
+ *
+ * @param props - Props standar elemen `<th>`.
+ * @returns Elemen `<th>` yang rapi untuk header maupun kolom checkbox.
+ */
 function TableHead({ className, ...props }: React.ComponentProps<"th">) {
   return (
     <th
@@ -77,6 +121,12 @@ function TableHead({ className, ...props }: React.ComponentProps<"th">) {
   )
 }
 
+/**
+ * Sel data biasa (`<td>`) dengan padding seimbang dan penyejajaran vertikal di tengah.
+ *
+ * @param props - Props standar elemen `<td>`.
+ * @returns Elemen `<td>`.
+ */
 function TableCell({ className, ...props }: React.ComponentProps<"td">) {
   return (
     <td
@@ -90,6 +140,12 @@ function TableCell({ className, ...props }: React.ComponentProps<"td">) {
   )
 }
 
+/**
+ * Keterangan atau judul deskriptif tabel (`<caption>`) yang tampil di bawah tabel (`caption-bottom`).
+ *
+ * @param props - Props standar elemen `<caption>`.
+ * @returns Elemen `<caption>`.
+ */
 function TableCaption({
   className,
   ...props

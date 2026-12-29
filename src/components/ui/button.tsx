@@ -1,8 +1,22 @@
+/**
+ * @file Komponen tombol utama `Button` bergaya shadcn/ui berbasis CVA dan Radix `Slot`.
+ *
+ * File ini tidak memakai `"use client"`, sehingga dapat digunakan di Server Component
+ * maupun Client Component. Ukuran bawaan memakai `min-h-11` (44px) agar nyaman
+ * disentuh pada layar ponsel atau tablet kasir.
+ */
 import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
 import { Slot } from "radix-ui"
 
+/**
+ * Definisi kelas gaya Tailwind CSS untuk semua kombinasi `variant` dan `size` tombol.
+ *
+ * - `variant`: `default`, `outline`, `secondary`, `ghost`, `destructive`, `link`.
+ * - `size`: `default` (44px), `xs`, `sm`, `lg`, serta ukuran persegi `icon`,
+ *   `icon-xs`, `icon-sm`, dan `icon-lg` khusus tombol ikon.
+ */
 const buttonVariants = cva(
   "group/button inline-flex shrink-0 items-center justify-center rounded-lg border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
@@ -40,6 +54,20 @@ const buttonVariants = cva(
   }
 )
 
+/**
+ * Menampilkan tombol interaktif dengan dukungan variasi tampilan dan komposisi `asChild`.
+ *
+ * Saat `asChild` bernilai `true`, komponen merender elemen anak (misalnya `<Link>`
+ * atau `<a>`) melalui `Slot.Root` dengan gaya tombol yang sama, sehingga tidak
+ * terjadi HTML ilegal seperti `<button>` di dalam `<a>`.
+ *
+ * @param props - Props standar `<button>`, opsi `buttonVariants`, dan `asChild`.
+ * @param props.className - Kelas CSS tambahan yang digabung lewat `cn()`.
+ * @param props.variant - Variasi warna/gaya tombol (bawaan: `"default"`).
+ * @param props.size - Ukuran tinggi/padding tombol (bawaan: `"default"`).
+ * @param props.asChild - Jika `true`, teruskan gaya ke elemen anak (bawaan: `false`).
+ * @returns Elemen `<button>` atau elemen anak yang diberi kelas `buttonVariants`.
+ */
 function Button({
   className,
   variant = "default",
@@ -50,6 +78,7 @@ function Button({
   VariantProps<typeof buttonVariants> & {
     asChild?: boolean
   }) {
+  // Pakai `Slot.Root` saat `asChild` aktif agar atribut dan gaya menempel ke elemen anak.
   const Comp = asChild ? Slot.Root : "button"
 
   return (

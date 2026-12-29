@@ -1,9 +1,28 @@
+/**
+ * @file Komponen sakelar aktif/nonaktif (`Switch`) bergaya shadcn/ui berbasis Radix UI.
+ *
+ * File ini memakai `"use client"` karena mengelola state toggle dan interaksi
+ * keyboard/pointer di browser. Pseudo-elemen `after:-inset-x-0.5 after:-inset-y-2.5`
+ * memperluas area sentuh tak kasat mata agar sakelar tetap mudah diketuk di layar
+ * mobile tanpa memperbesar bentuk visualnya.
+ */
 "use client"
 
 import * as React from "react"
 import { cn } from "cn"
 import { Switch as SwitchPrimitive } from "radix-ui"
 
+/**
+ * Tombol sakelar biner (on/off) yang aksesibel untuk pengaturan aplikasi.
+ *
+ * Menggunakan utilitas `group/switch` dan atribut `data-size` supaya elemen
+ * `Thumb` (bulatan di dalam sakelar) bergeser sesuai ukuran dan status
+ * `data-checked`/`data-unchecked`.
+ *
+ * @param props - Props standar `SwitchPrimitive.Root` beserta ukuran tambahan.
+ * @param props.size - `"default"` (`h-6 w-11`) atau `"sm"` (`h-4 w-7`).
+ * @returns Elemen sakelar toggle berbasis Radix Switch.
+ */
 function Switch({
   className,
   size = "default",
@@ -21,6 +40,7 @@ function Switch({
       )}
       {...props}
     >
+      {/* Bulatan indikator posisi yang bergeser otomatis mengikuti data-checked dan data-size. */}
       <SwitchPrimitive.Thumb
         data-slot="switch-thumb"
         className="pointer-events-none block rounded-full bg-background ring-0 transition-transform group-data-[size=default]/switch:size-5 group-data-[size=sm]/switch:size-3 group-data-[size=default]/switch:data-checked:translate-x-5 group-data-[size=sm]/switch:data-checked:translate-x-3 dark:data-checked:bg-primary-foreground group-data-[size=default]/switch:data-unchecked:translate-x-0.5 group-data-[size=sm]/switch:data-unchecked:translate-x-0.5 dark:data-unchecked:bg-foreground"

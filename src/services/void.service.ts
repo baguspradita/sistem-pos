@@ -1,3 +1,24 @@
+/**
+ * @file void.service.ts
+ * Layanan pembatalan transaksi penjualan (`void`) beserta pengembalian stok secara atomik.
+ *
+ * Arsitektur berlapis:
+ * Route/Action -> Validator Zod (`@/lib/validators/sale`) -> `void.service.ts`
+ *   -> Repository (`sale`, `stock`) -> MySQL, disertai pencatatan `audit_logs`.
+ *
+ * Jaminan keamanan dan integritas akuntansi/stok:
+ * 1. RBAC: khusus pemegang izin `sales:void` (`owner`).
+ * 2. Idempotency dan anti double-void: baris transaksi dikunci (`FOR UPDATE`) lalu diubah
+ *    dengan conditional update `WHERE status = 'completed'` agar dua request paralel
+ *    tidak bisa mengembalikan stok dua kali.
+ * 3. Pengembalian stok atomik (`void_return`): seluruh potongan stok bertipe `sale`
+ *    yang tercatat saat checkout dikembalikan sebagai baris ledger kompensasi baru
+ *    (`referenceType: "void"`, `referenceId: saleId`) tanpa menghapus histori lama.
+ * 4. Anti-deadlock: daftar ledger diurutkan berdasarkan `itemId` menaik sebelum
+ *    mengunci `stock_levels` (`FOR UPDATE`), mengikuti urutan penguncian di checkout.
+ * 5. Snapshot shift tetap utuh: total shift yang sudah ditutup tidak diubah secara retroaktif;
+ *    laporan shift/penjualan memfilter `sales.status = 'completed'`.
+ */
 import { v7 as uuidv7 } from "uuid";
 import { db } from "@/db";
 import {
@@ -26,20 +47,38 @@ import { getActorName } from "./actor";
 import { recordAuditLog } from "./audit.service";
 import type { TenantContext } from "./tenant-context";
 
+/**
+ * Hasil pembatalan transaksi penjualan yang dikembalikan ke API route atau UI.
+ */
 export interface VoidSaleResultDto {
+  /** ID transaksi yang dibatalkan (UUIDv7). */
   id: string;
+  /** Nomor struk transaksi yang dibatalkan. */
   receiptNumber: string;
+  /** Status baru transaksi (selalu `"voided"`). */
   status: "voided";
+  /** Alasan pembatalan yang diisi pemilik usaha. */
   voidReason: string;
+  /** ID pengguna (`owner`) yang melakukan void. */
   voidedBy: string;
+  /** Waktu resmi pembatalan tercatat di server. */
   voidedAt: Date;
+  /** Jumlah entri potongan stok item yang berhasil dikembalikan lewat ledger `void_return`. */
   restoredItemsCount: number;
 }
 
 /**
- * Membatalkan transaksi penjualan oleh owner. Mengembalikan stok item
- * yang sebelumnya terpotong melalui ledger void_return tanpa mengubah snapshot
- * total shift yang sudah ada.
+ * Membatalkan transaksi penjualan oleh owner secara atomik.
+ * Mengembalikan stok item yang sebelumnya terpotong melalui ledger kompensasi `void_return`
+ * tanpa menghapus histori ledger lama atau mengubah snapshot total shift yang sudah ditutup.
+ *
+ * @param ctx Konteks tenant dan peran pengguna (`owner`).
+ * @param saleId ID transaksi yang ingin dibatalkan.
+ * @param input Input pembatalan berisi alasan (`reason`) yang sudah tervalidasi.
+ * @returns Ringkasan transaksi berstatus `voided` beserta jumlah item yang stoknya dipulihkan.
+ * @throws {ForbiddenError} Jika peran tidak memiliki izin `sales:void`.
+ * @throws {NotFoundError} Jika transaksi tidak ditemukan pada tenant ini.
+ * @throws {ConflictError} Jika transaksi sudah dibatalkan, data stok outlet hilang, atau update stok gagal.
  */
 export async function voidSale(
   ctx: TenantContext,
@@ -56,6 +95,7 @@ export async function voidSale(
   const voidedAt = new Date();
 
   return db.transaction(async (tx) => {
+    // Kunci baris transaksi (FOR UPDATE) agar pembatalan paralel tidak saling mendahului.
     const sale = await findSaleByIdForUpdate(tx, ctx.tenantId, saleId);
     if (!sale) {
       throw new NotFoundError("Transaksi tidak ditemukan.");
@@ -65,6 +105,7 @@ export async function voidSale(
       throw new ConflictError("Transaksi sudah dibatalkan sebelumnya.");
     }
 
+    // Guard kondisional (`WHERE status = 'completed'`) menjadi pengaman ganda terhadap double-void.
     const updated = await markSaleVoided(tx, {
       tenantId: ctx.tenantId,
       saleId,
@@ -76,13 +117,16 @@ export async function voidSale(
       throw new ConflictError("Transaksi sudah dibatalkan sebelumnya.");
     }
 
+    // Ambil jejak pengurangan stok asli dari transaksi ini (referensi `sale`).
     const ledgerEntries = await listStockLedgerByReference(
       tx,
       ctx.tenantId,
       "sale",
       saleId,
     );
-    // Urutkan per itemId menaik agar urutan row lock konsisten dengan checkout.
+    // Hanya kembalikan entri pengurangan (`type === "sale"` dan delta negatif).
+    // Urutkan per itemId menaik agar urutan row lock `stock_levels` konsisten dengan checkout
+    // dan mencegah deadlock bila void serta checkout berjalan bersamaan.
     const deductedEntries = ledgerEntries
       .filter(
         (entry) =>
@@ -94,6 +138,7 @@ export async function voidSale(
 
     for (const entry of deductedEntries) {
       const restoredQty = absQuantityDecimal(entry.quantityDelta);
+      // Lewati entri bernilai nol agar tidak membuat baris ledger kompensasi yang tidak bermakna.
       if (quantityToMillis(restoredQty) === 0) {
         continue;
       }
@@ -118,6 +163,7 @@ export async function voidSale(
 
       const quantityAfter = addQuantityDecimal(stock.quantity, restoredQty);
 
+      // Catat baris ledger baru bertipe `void_return` (append-only) sebagai kompensasi dari potongan `sale`.
       await insertStockLedger(tx, {
         id: uuidv7(),
         tenantId: ctx.tenantId,

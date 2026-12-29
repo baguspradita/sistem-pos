@@ -1,3 +1,18 @@
+/**
+ * @file login-form.tsx
+ * Form masuk pengguna (Client Component) pada alur autentikasi Next.js 16 App Router.
+ *
+ * Mengapa memakai directive `"use client"`?
+ * Karena komponen ini menggunakan state React (`useState`), efek timer hitung mundur
+ * (`useEffect`), event handler browser (`onSubmit`, `onChange`, `onClick`), dan navigasi
+ * sisi klien (`useRouter`).
+ *
+ * Fitur utama:
+ * - Pengiriman kredensial via `POST /api/auth/login`.
+ * - Penanganan batas percobaan (rate limit HTTP `429`) lengkap dengan countdown `MM:SS`.
+ * - Tombol lihat/sembunyikan kata sandi yang ramah aksesibilitas (`aria-label` & `aria-pressed`).
+ * - Perlindungan double-submit lewat state `isSubmitting`.
+ */
 "use client";
 
 import { AlertCircle, Eye, EyeOff, Loader2, LogIn } from "lucide-react";
@@ -6,17 +21,35 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 
+/**
+ * Bentuk respons error JSON dari endpoint `/api/auth/login`.
+ */
 interface ApiErrorPayload {
+  /** Pesan error utama yang siap ditampilkan kepada pengguna. */
   error?: string;
+  /** Sisa waktu tunggu dalam detik saat server mengembalikan status HTTP `429` (rate limit). */
   retryAfterSeconds?: number;
 }
 
+/**
+ * Memformat jumlah detik tersisa menjadi teks `MM:SS` (misalnya `95` menjadi `"01:35"`).
+ * `padStart(2, "0")` memastikan angka satu digit tetap diberi nol di depan.
+ *
+ * @param totalSeconds Sisa waktu tunggu dalam satuan detik.
+ * @returns String countdown berformat `MM:SS`.
+ */
 function formatCountdown(totalSeconds: number): string {
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 }
 
+/**
+ * Komponen form login interaktif.
+ *
+ * @param props Properti yang diteruskan dari Server Component `LoginPage`.
+ * @param props.registrationOpen Menentukan apakah tautan pendaftaran usaha baru ditampilkan.
+ */
 export function LoginForm({
   registrationOpen = true,
 }: {
@@ -28,21 +61,31 @@ export function LoginForm({
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // Menyimpan sisa detik blokir rate limit; saat > 0, tombol Masuk dinonaktifkan sementara.
   const [retrySeconds, setRetrySeconds] = useState<number>(0);
 
+  // Timer hitung mundur rate limit: berkurang 1 detik setiap 1000 ms hingga menyentuh 0.
   useEffect(() => {
     if (retrySeconds <= 0) {
       return;
     }
 
     const timerId = window.setInterval(() => {
+      // Memakai updater fungsional agar selalu membaca nilai `previous` terbaru tanpa closure usang.
       setRetrySeconds((previous) => (previous <= 1 ? 0 : previous - 1));
     }, 1000);
 
+    // Bersihkan interval saat nilai berubah atau komponen unmount agar tidak terjadi kebocoran timer.
     return () => window.clearInterval(timerId);
   }, [retrySeconds]);
 
+  /**
+   * Menangani pengiriman form login ke API server.
+   *
+   * @param event Event submit form HTML.
+   */
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    // Cegah perilaku reload halaman bawaan form HTML agar proses berjalan via `fetch`.
     event.preventDefault();
     setErrorMessage(null);
     setIsSubmitting(true);
@@ -54,9 +97,11 @@ export function LoginForm({
         body: JSON.stringify({ email, password }),
       });
 
+      // Gunakan `.catch(() => ({}))` agar tetap aman jika respons error dari server bukan JSON valid.
       const payload = (await response.json().catch(() => ({}))) as ApiErrorPayload;
 
       if (!response.ok) {
+        // HTTP 429 (Too Many Requests): aktifkan countdown sesuai `retryAfterSeconds` dari backend.
         if (response.status === 429 && typeof payload.retryAfterSeconds === "number") {
           setRetrySeconds(payload.retryAfterSeconds);
         }
@@ -66,6 +111,7 @@ export function LoginForm({
         return;
       }
 
+      // Pindah ke dasbor, lalu `router.refresh()` agar Server Component membaca ulang cookie sesi baru.
       router.push("/dashboard");
       router.refresh();
     } catch {
@@ -78,12 +124,15 @@ export function LoginForm({
   }
 
   return (
+    /* `noValidate` menonaktifkan tooltip bawaan browser agar semua pesan error tampil lewat komponen `<Alert />` */
     <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+      {/* Tampilkan kotak pesan error hanya ketika `errorMessage` terisi */}
       {errorMessage ? (
         <Alert variant="destructive">
           <AlertCircle className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
           <AlertDescription className="space-y-1 [&_p:not(:last-child)]:mb-0">
             <p className="font-medium">{errorMessage}</p>
+            {/* Tampilkan timer hitung mundur tambahan ketika pengguna terkena rate limit */}
             {retrySeconds > 0 ? (
               <p className="text-xs text-rose-800">
                 Silakan tunggu{" "}
@@ -125,6 +174,7 @@ export function LoginForm({
           Kata Sandi
         </label>
         <div className="relative">
+          {/* Ubah `type` antara `"password"` dan `"text"` sesuai state `showPassword` */}
           <input
             id="login-password"
             name="password"
@@ -136,6 +186,7 @@ export function LoginForm({
             placeholder="Masukkan kata sandi"
             className="block w-full min-h-12 rounded-xl border border-control-border bg-card pl-4 pr-12 text-base text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
           />
+          {/* Tombol ikon mata untuk melihat/menyembunyikan sandi; `type="button"` agar tidak ikut men-submit form */}
           <button
             type="button"
             onClick={() => setShowPassword((prev) => !prev)}
@@ -152,6 +203,7 @@ export function LoginForm({
         </div>
       </div>
 
+      {/* Nonaktifkan tombol selama request berlangsung atau masa tunggu rate limit belum habis */}
       <button
         type="submit"
         disabled={isSubmitting || retrySeconds > 0}
@@ -170,6 +222,7 @@ export function LoginForm({
         )}
       </button>
 
+      {/* Tautan pendaftaran hanya muncul bila mode sistem masih membuka usaha baru */}
       {registrationOpen ? (
         <p className="text-center text-sm text-ink-secondary">
           Belum punya akun usaha?{" "}

@@ -1,3 +1,15 @@
+/**
+ * @file Halaman tampilan Log Audit aktivitas sensitif (`/dashboard/audit`).
+ *
+ * File ini adalah **Client Component** (`"use client"`) yang menerima data log
+ * awal dari Server Component, lalu menangani:
+ * - Penyaringan berdasarkan aksi, entitas, pelaku, dan rentang tanggal.
+ * - Paginasi sisi server melalui `GET /api/audit-logs`.
+ * - Dialog detail untuk melihat perbandingan perubahan field (**sebelum/sesudah**)
+ *   beserta data teknis JSON mentah.
+ *
+ * Seluruh tampilan bersifat **hanya baca** (read-only) untuk Pemilik usaha.
+ */
 "use client";
 
 import {
@@ -59,36 +71,64 @@ import {
 } from "@/lib/constants/audit-labels";
 import { TIMEZONE_SHORT_LABELS } from "@/lib/constants/business";
 
+/**
+ * Opsi dropdown pelaku aktivitas yang dikirim dari server.
+ */
 export interface SerializedAuditLogActorOption {
+  /** ID unik pengguna pelaku. */
   id: string;
+  /** Nama tampilan pengguna pelaku. */
   name: string;
+  /** Peran pengguna saat ini, atau `null` bila tidak tersedia. */
   role: string | null;
 }
 
+/**
+ * Satu entri log audit ter-serialisasi dari API/database.
+ */
 export interface SerializedAuditLogDto {
+  /** ID unik entri log audit. */
   id: string;
+  /** ID usaha (tenant) tempat aktivitas terjadi. */
   tenantId: string;
+  /** ID pengguna pelaku, atau `null` jika aksi dijalankan otomatis oleh sistem. */
   actorId: string | null;
+  /** Snapshot nama pelaku saat kejadian agar tetap akurat meski nama akun berubah. */
   actorNameSnapshot: string;
+  /** Snapshot peran pelaku saat kejadian. */
   actorRole: string | null;
+  /** Alamat IP sumber permintaan jika tercatat. */
   ipAddress: string | null;
+  /** Header User-Agent browser/perangkat pelaku jika tercatat. */
   userAgent: string | null;
+  /** Kode aksi audit (contoh: `"item.price_changed"`). */
   action: string;
+  /** Jenis entitas yang terdampak (contoh: `"item"`, `"sale"`). */
   entityType: string;
+  /** ID entitas yang terdampak. */
   entityId: string;
+  /** Cuplikan nilai data sebelum perubahan, atau `null` jika aksi buat baru. */
   beforeValue: Record<string, unknown> | null;
+  /** Cuplikan nilai data sesudah perubahan, atau `null` jika aksi hapus. */
   afterValue: Record<string, unknown> | null;
+  /** Waktu kejadian dalam format string ISO 8601. */
   createdAt: string;
 }
 
+/**
+ * Bentuk respons daftar log audit lengkap dengan info paginasi dan opsi filter.
+ */
 export interface SerializedAuditLogListResult {
+  /** Baris log audit untuk halaman aktif. */
   items: SerializedAuditLogDto[];
+  /** Metadata paginasi sisi server. */
   pagination: {
     page: number;
     limit: number;
     total: number;
     totalPages: number;
   };
+  /** Daftar opsi filter yang ditemukan oleh server untuk mengisi dropdown. */
   filters: {
     actions: string[];
     entityTypes: string[];
@@ -96,12 +136,21 @@ export interface SerializedAuditLogListResult {
   };
 }
 
+/**
+ * Props awal dari Server Component halaman `/dashboard/audit`.
+ */
 interface AuditLogsViewProps {
+  /** Nama usaha yang ditampilkan pada subjudul halaman. */
   tenantName: string;
+  /** Zona waktu usaha untuk memformat kolom waktu log. */
   timezone: TenantTimezone;
+  /** Hasil query halaman pertama log audit dari server. */
   initialData: SerializedAuditLogListResult;
 }
 
+/**
+ * Kumpulan nilai filter yang sudah diterapkan saat tombol "Terapkan" ditekan.
+ */
 interface AppliedAuditFilters {
   action: string;
   entityType: string;
@@ -110,10 +159,19 @@ interface AppliedAuditFilters {
   dateTo: string;
 }
 
+// Nilai sentinel untuk mewakili pilihan "Semua" pada dropdown filter.
 const ALL_FILTER_VALUE = "__all__";
+// Jumlah maksimal baris log audit yang diminta per halaman.
 const DEFAULT_LIMIT = 25;
+// Ketebalan garis standar untuk ikon Lucide agar tampilan konsisten.
 const ICON_STROKE_WIDTH = 1.75;
 
+/**
+ * Memformat objek JSON sebelum/sesudah menjadi teks berindentasi agar mudah dibaca di modal detail.
+ *
+ * @param value - Objek JSON dari log audit atau `null`.
+ * @returns String JSON rapi dengan indentasi 2 spasi, atau `"null"` jika kosong.
+ */
 function formatJsonBlock(value: Record<string, unknown> | null): string {
   if (value === null) {
     return "null";
@@ -125,6 +183,12 @@ function formatJsonBlock(value: Record<string, unknown> | null): string {
   }
 }
 
+/**
+ * Mengubah kode peran (`role`) menjadi label Bahasa Indonesia jika terdaftar di `ROLE_LABELS`.
+ *
+ * @param role - Kode peran dari log audit.
+ * @returns Label peran ramah pengguna, kode asli bila tidak dikenal, atau `null`.
+ */
 function formatRoleLabel(role: string | null): string | null {
   if (!role) {
     return null;
@@ -135,11 +199,23 @@ function formatRoleLabel(role: string | null): string | null {
   return role;
 }
 
+/**
+ * Membentuk teks label opsi dropdown pelaku (contoh: `"Budi (Pemilik)"`).
+ *
+ * @param actor - Data opsi pelaku.
+ * @returns Nama pelaku beserta peran dalam tanda kurung bila tersedia.
+ */
 function formatActorOptionLabel(actor: SerializedAuditLogActorOption): string {
   const roleLabel = formatRoleLabel(actor.role);
   return roleLabel ? `${actor.name} (${roleLabel})` : actor.name;
 }
 
+/**
+ * Menentukan subjudul pelaku pada baris log; mengembalikan `"Sistem"` jika tanpa `actorId`.
+ *
+ * @param log - Satu entri log audit.
+ * @returns Teks `"Sistem"`, label peran, atau `null`.
+ */
 function getActorSubtitle(log: SerializedAuditLogDto): string | null {
   if (log.actorId === null) {
     return "Sistem";
@@ -147,11 +223,25 @@ function getActorSubtitle(log: SerializedAuditLogDto): string | null {
   return formatRoleLabel(log.actorRole);
 }
 
+/**
+ * Menggabungkan dua array string secara unik dan terurut tanpa menghilangkan opsi filter sebelumnya.
+ *
+ * @param existing - Opsi yang sudah terkumpul di state.
+ * @param incoming - Opsi baru dari respons API terbaru.
+ * @returns Array string unik yang sudah diurutkan.
+ */
 function mergeUniqueSorted(existing: string[], incoming: string[]): string[] {
   const merged = new Set<string>([...existing, ...incoming]);
   return Array.from(merged).sort((left, right) => left.localeCompare(right));
 }
 
+/**
+ * Menggabungkan opsi pelaku berdasarkan `id` unik dan melengkapi informasi `role` bila awalnya kosong.
+ *
+ * @param existing - Daftar pelaku yang sudah ada di state.
+ * @param incoming - Daftar pelaku dari respons API terbaru.
+ * @returns Daftar pelaku unik terurut berdasarkan nama (`id`) lalu `id`.
+ */
 function mergeUniqueActors(
   existing: SerializedAuditLogActorOption[],
   incoming: SerializedAuditLogActorOption[],
@@ -174,6 +264,12 @@ function mergeUniqueActors(
   );
 }
 
+/**
+ * Memilih ikon kecil yang sesuai dengan tingkat/jenis warna badge aksi audit.
+ *
+ * @param variant - Varian badge dari `getAuditActionBadgeVariant`.
+ * @returns Elemen ikon Lucide dekoratif (`aria-hidden="true"`).
+ */
 function renderActionBadgeIcon(variant: AuditActionBadgeVariant) {
   switch (variant) {
     case "success":
@@ -219,6 +315,13 @@ function renderActionBadgeIcon(variant: AuditActionBadgeVariant) {
   }
 }
 
+/**
+ * Menampilkan badge berwarna beserta ikon dan label Bahasa Indonesia untuk suatu aksi audit.
+ *
+ * @param props - Kode aksi audit mentah dari server.
+ * @param props.action - Nilai string `log.action`.
+ * @returns Komponen `Badge` yang mudah dipindai secara visual.
+ */
 function ActionBadge({ action }: { action: string }) {
   const variant = getAuditActionBadgeVariant(action);
   return (
@@ -232,12 +335,22 @@ function ActionBadge({ action }: { action: string }) {
   );
 }
 
+/**
+ * Komponen utama halaman Log Audit berisi filter, daftar responsif, paginasi, dan modal detail.
+ *
+ * @param props - Nama usaha, zona waktu, dan hasil query awal dari server.
+ * @param props.tenantName - Nama usaha untuk keterangan halaman.
+ * @param props.timezone - Zona waktu tampilan tanggal dan jam.
+ * @param props.initialData - Data awal halaman pertama beserta opsi filter.
+ * @returns Tampilan lengkap log audit hanya baca.
+ */
 export function AuditLogsView({
   tenantName,
   timezone,
   initialData,
 }: AuditLogsViewProps) {
   const [data, setData] = useState<SerializedAuditLogListResult>(initialData);
+  // Opsi dropdown disimpan terpisah dan digabung kumulatif agar pilihan tidak hilang saat hasil filter menyempit.
   const [availableActions, setAvailableActions] = useState<string[]>(
     initialData.filters.actions,
   );
@@ -248,11 +361,14 @@ export function AuditLogsView({
     SerializedAuditLogActorOption[]
   >(initialData.filters.actors);
 
+  // State draft input filter di form; baru dipakai untuk fetch ketika tombol "Terapkan" ditekan.
   const [actionFilter, setActionFilter] = useState(ALL_FILTER_VALUE);
   const [entityTypeFilter, setEntityTypeFilter] = useState(ALL_FILTER_VALUE);
   const [actorIdFilter, setActorIdFilter] = useState(ALL_FILTER_VALUE);
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
+  // Menyimpan snapshot filter yang sedang aktif agar perpindahan halaman tetap konsisten
+  // meskipun pengguna sudah mengubah input form tanpa menekan "Terapkan".
   const [appliedFilters, setAppliedFilters] = useState<AppliedAuditFilters>({
     action: ALL_FILTER_VALUE,
     entityType: ALL_FILTER_VALUE,
@@ -267,15 +383,19 @@ export function AuditLogsView({
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  // `abortControllerRef` membatalkan request sebelumnya dan `requestSeqRef` memastikan
+  // hanya respons dari permintaan terbaru yang boleh memperbarui state (mencegah race condition).
   const abortControllerRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
 
+  // Batalkan request yang masih berjalan bila pengguna meninggalkan halaman audit.
   useEffect(() => {
     return () => {
       abortControllerRef.current?.abort();
     };
   }, []);
 
+  // `useMemo` menjaga proses mapping dan pengurutan opsi tidak diulang di setiap render kecil.
   const sortedActionOptions = useMemo(
     () =>
       [...availableActions]
@@ -292,6 +412,7 @@ export function AuditLogsView({
     [availableEntityTypes],
   );
 
+  // Menghitung daftar perbedaan field sebelum vs sesudah hanya saat entri log yang dibuka berubah.
   const selectedLogChanges = useMemo(
     () =>
       selectedLog
@@ -303,7 +424,14 @@ export function AuditLogsView({
     [selectedLog],
   );
 
+  /**
+   * Mengambil halaman log audit dari `GET /api/audit-logs` sesuai filter yang diterapkan.
+   *
+   * @param filters - Snapshot filter yang dikirim sebagai query parameter.
+   * @param page - Nomor halaman berbasis 1 yang diminta.
+   */
   async function fetchAuditLogs(filters: AppliedAuditFilters, page: number) {
+    // Format `<input type="date">` selalu `YYYY-MM-DD`, sehingga perbandingan string akurat untuk urutan tanggal.
     if (
       filters.dateFrom &&
       filters.dateTo &&
@@ -351,6 +479,7 @@ export function AuditLogsView({
         signal: controller.signal,
       });
 
+      // Abaikan respons lama jika sudah ada panggilan `fetchAuditLogs` yang lebih baru.
       if (requestSeq !== requestSeqRef.current) {
         return;
       }
@@ -390,6 +519,11 @@ export function AuditLogsView({
     }
   }
 
+  /**
+   * Menerapkan nilai filter dari form dan memulai pencarian ulang dari halaman 1.
+   *
+   * @param event - Event submit formulir filter.
+   */
   function handleApplyFilters(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const nextFilters: AppliedAuditFilters = {
@@ -403,6 +537,7 @@ export function AuditLogsView({
     void fetchAuditLogs(nextFilters, 1);
   }
 
+  /** Mengosongkan seluruh filter draft maupun aktif lalu memuat ulang halaman 1. */
   function handleResetFilters() {
     const emptyFilters: AppliedAuditFilters = {
       action: ALL_FILTER_VALUE,
@@ -420,6 +555,11 @@ export function AuditLogsView({
     void fetchAuditLogs(emptyFilters, 1);
   }
 
+  /**
+   * Berpindah halaman menggunakan snapshot `appliedFilters` yang sedang aktif.
+   *
+   * @param nextPage - Nomor halaman tujuan.
+   */
   function handlePageChange(nextPage: number) {
     void fetchAuditLogs(appliedFilters, nextPage);
   }
@@ -843,7 +983,7 @@ export function AuditLogsView({
         </CardContent>
       </Card>
 
-      {/* Detail Dialog */}
+      {/* Dialog detail log audit: metadata pelaku/perangkat, diff sebelum-sesudah, dan JSON mentah. */}
       <Dialog
         open={selectedLog !== null}
         onOpenChange={(open) => {
@@ -940,7 +1080,7 @@ export function AuditLogsView({
                 ) : null}
               </div>
 
-              {/* Change Summary */}
+              {/* Ringkasan perbedaan field hasil perhitungan `computeAuditFieldChanges` */}
               <div className="min-w-0 space-y-2">
                 <h3 className="text-sm font-semibold text-foreground">
                   Ringkasan Perubahan
@@ -985,7 +1125,7 @@ export function AuditLogsView({
                 )}
               </div>
 
-              {/* Raw Technical JSON */}
+              {/* Bagian JSON mentah yang dapat dibuka/tutup dengan elemen HTML `<details>` */}
               <details className="group min-w-0 rounded-xl border border-border bg-card">
                 <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-sm font-medium text-foreground hover:bg-secondary/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
                   <span>Data Teknis (JSON)</span>

@@ -1,3 +1,21 @@
+/**
+ * @file Komponen halaman Manajemen Stok Barang (`/dashboard/stock`).
+ *
+ * File ini adalah **Client Component** (`"use client"`) yang menampilkan dua tab:
+ * - **Level Stok**: saldo stok saat ini tiap barang berpelacak stok beserta pencarian debounced.
+ * - **Riwayat Mutasi**: buku besar (ledger) seluruh perubahan stok (barang masuk,
+ *   penyesuaian manual, penjualan, dan retur pembatalan/void).
+ *
+ * Endpoint API yang digunakan:
+ * - `GET /api/stock?outletId=...&search=...`: memuat ulang level stok dan ledger.
+ * - `POST /api/stock/adjust`: mencatat mutasi `purchase_in` (restok positif) atau
+ *   `adjustment` (penyesuaian opname tambah/kurang).
+ *
+ * Konvensi umpan balik pengguna:
+ * - Peringatan akses outlet, status `moduleStock` nonaktif, error load, dan error form
+ *   modal ditampilkan sebagai `<Alert>` inline.
+ * - Konfirmasi sukses pencatatan mutasi stok memakai `toast.success(...)`.
+ */
 "use client";
 
 import {
@@ -85,55 +103,109 @@ import {
   type ApiErrorPayload,
 } from "./catalog-types";
 
+/**
+ * Opsi outlet untuk pemilih cabang di halaman Manajemen Stok.
+ */
 export interface StockOutletOption {
+  /** ID unik outlet. */
   id: string;
+  /** Nama outlet yang tampil di dropdown. */
   name: string;
 }
 
+/**
+ * Ringkasan saldo stok satu barang di outlet tertentu.
+ */
 export interface SerializedStockItem {
+  /** ID item katalog. */
   itemId: string;
+  /** Nama item barang. */
   name: string;
+  /** Kode SKU item, bila ada. */
   sku: string | null;
+  /** Kode barcode item, bila ada. */
   barcode: string | null;
+  /** Nama kategori item, atau `null` jika tidak berkategori. */
   categoryName: string | null;
+  /** ID satuan dasar item. */
   unitId: string;
+  /** Nama lengkap satuan (mis. Kilogram, Buah). */
   unitName: string;
+  /** Singkatan satuan (mis. kg, pcs). */
   unitSymbol: string;
+  /** Jika `false`, mutasi stok wajib berupa bilangan bulat tanpa desimal. */
   unitAllowDecimal: boolean;
+  /** Kuantitas stok sebagai string desimal untuk menjaga presisi milidetail (3 digit). */
   quantity: string;
+  /** Waktu pembaruan stok terakhir (string ISO), atau `null` jika belum pernah berubah. */
   updatedAt: string | null;
 }
 
+/**
+ * Satu baris catatan riwayat mutasi stok (ledger) yang bersifat historis dan permanen.
+ */
 export interface SerializedStockLedgerEntry {
+  /** ID unik baris ledger. */
   id: string;
+  /** ID item barang yang stoknya berubah. */
   itemId: string;
+  /** Nama barang pada riwayat mutasi. */
   itemName: string;
+  /** Simbol satuan barang. */
   unitSymbol: string;
+  /** Penanda apakah satuan mendukung angka desimal. */
   unitAllowDecimal: boolean;
+  /** Jenis mutasi (`purchase_in`, `adjustment`, `void_return`, atau `sale`). */
   type: StockLedgerType;
+  /** Selisih perubahan stok bertanda (`+` masuk, `-` keluar) sebagai string desimal. */
   quantityDelta: string;
+  /** Saldo akhir setelah mutasi selesai diterapkan. */
   quantityAfter: string;
+  /** Catatan alasan mutasi manual, bila ada. */
   reason: string | null;
+  /** Jenis dokumen referensi pemicu mutasi (mis. sale, manual). */
   referenceType: StockReferenceType;
+  /** ID record referensi terkait, bila ada. */
   referenceId: string | null;
+  /** ID pengguna pelaku mutasi, atau `null` jika dijalankan sistem. */
   createdBy: string | null;
+  /** Nama pengguna pelaku mutasi untuk ditampilkan di tabel. */
   actorName: string | null;
+  /** Waktu pencatatan mutasi dalam format string ISO. */
   createdAt: string;
 }
 
+/**
+ * Props awal untuk komponen `StockManagement` dari Server Component.
+ */
 export interface StockManagementProps {
+  /** Daftar outlet yang boleh diakses pengguna. */
   outlets: StockOutletOption[];
+  /** ID outlet aktif saat halaman pertama dibuka. */
   initialOutletId: string;
+  /** Daftar awal saldo stok barang hasil query server. */
   initialItems: SerializedStockItem[];
+  /** Daftar awal riwayat mutasi stok hasil query server. */
   initialLedger: SerializedStockLedgerEntry[];
+  /** Status aktif modul pelacakan stok otomatis saat checkout di Pengaturan Usaha. */
   moduleStock: boolean;
+  /** Zona waktu usaha untuk memformat stempel waktu ledger. */
   timezone: TenantTimezone;
 }
 
+// Formatter lokal Indonesia khusus bagian bilangan bulat agar pemisah ribuan berupa titik.
 const WHOLE_NUMBER_FORMATTER = new Intl.NumberFormat("id-ID", {
   maximumFractionDigits: 0,
 });
 
+/**
+ * Memformat string angka kuantitas ke gaya Indonesia (titik ribuan, koma desimal).
+ * Dikerjakan berbasis string agar presisi desimal hingga 3 angka di belakang koma tetap terjaga.
+ *
+ * @param rawQuantity Nilai kuantitas mentah dalam bentuk string (mis. `"1250.500"`).
+ * @param allowDecimal Jika `false`, bagian pecahan disembunyikan.
+ * @returns Teks angka terformat (mis. `"1.250,5"` atau `"1.250"`).
+ */
 function formatDecimalQuantity(
   rawQuantity: string,
   allowDecimal: boolean,
@@ -165,6 +237,13 @@ function formatDecimalQuantity(
   return isNegative && combined !== "0" ? `-${combined}` : combined;
 }
 
+/**
+ * Memformat delta perubahan stok dengan tanda eksplisit `+` untuk penambahan dan `-` untuk pengurangan.
+ *
+ * @param rawDelta Nilai selisih kuantitas dari ledger.
+ * @param allowDecimal Penanda apakah satuan mendukung angka desimal.
+ * @returns Teks bertanda serta flag `isPositive` dan `isNegative` untuk pewarnaan UI.
+ */
 function formatSignedDelta(
   rawDelta: string,
   allowDecimal: boolean,
@@ -184,6 +263,13 @@ function formatSignedDelta(
   };
 }
 
+/**
+ * Menentukan label dan status warna stok (Habis, Menipis, Tersedia).
+ * Konversi memakai `quantityToMillis` (integer seperseribu) untuk menghindari galat floating-point.
+ *
+ * @param quantity String kuantitas stok saat ini.
+ * @returns Objek label dan variasi status stok.
+ */
 function getStockStatusInfo(quantity: string): {
   label: string;
   variant: "empty" | "low" | "ok";
@@ -204,6 +290,12 @@ function getStockStatusInfo(quantity: string): {
   return { label: "Tersedia", variant: "ok" };
 }
 
+/**
+ * Memetakan jenis mutasi ledger ke label bahasa Indonesia, warna badge, dan ikon Lucide.
+ *
+ * @param type Kode jenis mutasi stok.
+ * @returns Metadata tampilan badge untuk baris ledger.
+ */
 function getLedgerTypeMeta(type: StockLedgerType): {
   label: string;
   variant: "success" | "info" | "warning" | "neutral";
@@ -237,6 +329,13 @@ function getLedgerTypeMeta(type: StockLedgerType): {
   }
 }
 
+/**
+ * Menyusun URL `GET /api/stock` dengan parameter `outletId` dan `search` yang sudah di-encode.
+ *
+ * @param outletId ID outlet yang sedang dilihat.
+ * @param search Kata kunci pencarian nama barang, SKU, atau barcode.
+ * @returns Path URL `/api/stock` lengkap dengan query string bila ada.
+ */
 function buildStockQueryUrl(outletId: string, search: string): string {
   const params = new URLSearchParams();
   if (outletId) {
@@ -250,6 +349,12 @@ function buildStockQueryUrl(outletId: string, search: string): string {
   return query ? `/api/stock?${query}` : "/api/stock";
 }
 
+/**
+ * Mengubah daftar error Zod menjadi objek error per field agar bisa dirender tepat di bawah input.
+ *
+ * @param issues Daftar isu hasil validasi `safeParse`.
+ * @returns Dictionary array pesan error berdasarkan nama field.
+ */
 function mapZodIssuesToFieldErrors(
   issues: ReadonlyArray<{ path: readonly PropertyKey[]; message: string }>,
 ): Record<string, string[]> {
@@ -263,17 +368,38 @@ function mapZodIssuesToFieldErrors(
   }
   return details;
 }
+/**
+ * Props untuk wrapper modal `StockAdjustDialog`.
+ */
 interface StockAdjustDialogProps {
+  /** Status buka/tutup modal mutasi stok. */
   open: boolean;
+  /** Callback buka/tutup modal. */
   onOpenChange: (open: boolean) => void;
+  /** ID outlet tujuan mutasi. */
   outletId: string;
+  /** Daftar item barang yang tersedia untuk dipilih. */
   items: SerializedStockItem[];
+  /** ID barang awal saat modal dibuka dari baris tabel tertentu. */
   initialItemId: string;
+  /** Jenis mutasi awal (`purchase_in` atau `adjustment`). */
   initialType: StockAdjustmentType;
+  /** Jika `true`, dropdown barang dikunci ke item baris yang diklik. */
   lockItemSelection: boolean;
+  /** Callback setelah mutasi berhasil tersimpan di server. */
   onSaved: () => void;
 }
 
+/**
+ * Isi form pencatatan mutasi stok (`purchase_in` vs `adjustment`).
+ *
+ * Perbedaan perilaku kedua jenis mutasi:
+ * - `purchase_in` (Barang Masuk/Restok): arah selalu penambahan positif, tombol arah disembunyikan.
+ * - `adjustment` (Penyesuaian Manual/Opname): menampilkan pilihan Tambah (+) atau Kurangi (-).
+ *
+ * @param props Konfigurasi outlet, item, jenis mutasi awal, dan callback simpan/tutup.
+ * @returns Elemen `<form>` mutasi stok dengan pratinjau saldo akhir secara langsung.
+ */
 function StockAdjustFormBody({
   outletId,
   items,
@@ -307,6 +433,9 @@ function StockAdjustFormBody({
     [itemId, items],
   );
 
+  // Menormalisasi string delta berdasarkan jenis mutasi:
+  // `purchase_in` selalu dikirim apa adanya (positif), sedangkan `adjustment`
+  // menambahkan awalan `-` bila pengguna memilih mode "Kurangi (-)" tanpa tanda sendiri.
   const normalizedCandidateDelta = useMemo(() => {
     const trimmed = quantityInput.trim();
     if (trimmed.length === 0) {
@@ -321,6 +450,9 @@ function StockAdjustFormBody({
     return direction === "decrease" ? `-${trimmed}` : trimmed;
   }, [direction, quantityInput, type]);
 
+  // Hitung pratinjau saldo akhir memakai integer milidetail (`computeStockAfterDelta`)
+  // agar bebas bug pembulatan float (mis. `0.1 + 0.2`) sekaligus mendeteksi stok negatif
+  // atau desimal ilegal lebih awal sebelum tombol Simpan ditekan.
   const previewResult = useMemo<
     | { kind: "ok"; quantityAfter: string }
     | { kind: "error"; error: string }
@@ -368,6 +500,11 @@ function StockAdjustFormBody({
     }
   }, [normalizedCandidateDelta, selectedItem, type]);
 
+  /**
+   * Memvalidasi mutasi stok dengan Zod dan aturan desimal satuan, lalu mengirim `POST /api/stock/adjust`.
+   *
+   * @param event Event submit form HTML.
+   */
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (isSubmitting) return;
@@ -489,6 +626,7 @@ function StockAdjustFormBody({
           onValueChange={(value) => {
             const nextType = value as StockAdjustmentType;
             setType(nextType);
+            // Saat berpindah ke `purchase_in`, kembalikan arah ke penambahan agar tidak ada sisa state `decrease`.
             if (nextType === "purchase_in") {
               setDirection("increase");
             }
@@ -511,6 +649,7 @@ function StockAdjustFormBody({
         ) : null}
       </div>
 
+      {/* Pilihan arah (+ / -) hanya relevan untuk penyesuaian manual, bukan barang masuk */}
       {type === "adjustment" ? (
         <div className="space-y-1.5">
           <span className="block text-sm font-medium text-foreground">
@@ -646,6 +785,12 @@ function StockAdjustFormBody({
   );
 }
 
+/**
+ * Wrapper modal pencatatan barang masuk dan penyesuaian stok manual.
+ *
+ * @param props Status buka dialog, outlet, daftar barang, jenis mutasi, dan callback simpan.
+ * @returns Elemen `Dialog` yang me-reset form otomatis lewat `key` saat item/jenis berubah.
+ */
 function StockAdjustDialog({
   open,
   onOpenChange,
@@ -671,6 +816,7 @@ function StockAdjustDialog({
           </DialogDescription>
         </DialogHeader>
 
+        {/* `key` gabungan membuat ulang state form saat outlet, item, atau jenis mutasi berganti */}
         {open ? (
           <StockAdjustFormBody
             key={`${outletId}-${initialItemId}-${initialType}`}
@@ -687,6 +833,13 @@ function StockAdjustDialog({
     </Dialog>
   );
 }
+/**
+ * Komponen utama halaman Manajemen Stok Barang dengan tab Level Stok, tab Riwayat Mutasi,
+ * filter outlet, pencarian debounced, dan dialog barang masuk / penyesuaian manual.
+ *
+ * @param props Data outlet, stok awal, ledger awal, status `moduleStock`, dan zona waktu usaha.
+ * @returns Tampilan lengkap halaman manajemen stok.
+ */
 export function StockManagement({
   outlets,
   initialOutletId,
@@ -719,10 +872,18 @@ export function StockManagement({
     lockItem: false,
   });
 
+  // `hasInteractedRef` mencegah fetch ganda saat mount awal karena data sudah dikirim dari SSR.
   const hasInteractedRef = useRef(false);
   const appliedSearchRef = useRef("");
   const abortControllerRef = useRef<AbortController | null>(null);
 
+  /**
+   * Mengambil saldo stok dan riwayat mutasi terbaru dari `GET /api/stock`.
+   *
+   * @param outletId ID outlet yang dipilih.
+   * @param searchQuery Kata kunci filter barang.
+   * @param signal Opsional `AbortSignal` untuk membatalkan request usang.
+   */
   const fetchOverview = useCallback(
     async (outletId: string, searchQuery: string, signal?: AbortSignal) => {
       if (!outletId) return;
@@ -761,6 +922,10 @@ export function StockManagement({
     [],
   );
 
+  /**
+   * Memuat ulang tampilan stok sesuai outlet dan kata kunci pencarian aktif sambil
+   * membatalkan request sebelumnya yang mungkin masih berjalan.
+   */
   const reloadCurrentOverview = useCallback(async () => {
     abortControllerRef.current?.abort();
     const controller = new AbortController();
@@ -768,6 +933,9 @@ export function StockManagement({
     await fetchOverview(selectedOutletId, search, controller.signal);
   }, [fetchOverview, search, selectedOutletId]);
 
+  // Efek debounce pencarian dan perpindahan outlet:
+  // Menunda request selama `SEARCH_DEBOUNCE_MS` saat pengguna mengetik kata kunci baru,
+  // namun langsung fetch tanpa jeda ketika mengganti outlet atau mengosongkan pencarian.
   useEffect(() => {
     if (!hasInteractedRef.current) {
       return;
@@ -790,6 +958,12 @@ export function StockManagement({
     };
   }, [fetchOverview, search, selectedOutletId]);
 
+  /**
+   * Membuka modal mutasi stok dengan jenis mutasi dan barang terpilih (jika dipicu dari baris tabel).
+   *
+   * @param type Jenis mutasi (`purchase_in` atau `adjustment`).
+   * @param item Barang target yang diklik pada baris tabel, jika ada.
+   */
   function openAdjustmentDialog(
     type: StockAdjustmentType,
     item?: SerializedStockItem,

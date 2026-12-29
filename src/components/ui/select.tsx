@@ -1,3 +1,11 @@
+/**
+ * @file Komponen dropdown pilihan (`Select`) bergaya shadcn/ui berbasis Radix UI.
+ *
+ * File ini memakai `"use client"` karena mengelola state buka/tutup menu,
+ * navigasi keyboard (panah atas/bawah, Enter, Escape), dan portal popup di browser.
+ * Ukuran pemicu bawaan dan setiap item menggunakan `min-h-11` (44px) agar nyaman
+ * disentuh pada layar mobile atau tablet kasir.
+ */
 "use client"
 
 import * as React from "react"
@@ -5,12 +13,24 @@ import { cn } from "cn"
 import { Select as SelectPrimitive } from "radix-ui"
 import { ChevronDownIcon, CheckIcon, ChevronUpIcon } from "lucide-react"
 
+/**
+ * Komponen akar yang menyimpan state nilai terpilih dan status buka/tutup dropdown.
+ *
+ * @param props - Props standar `SelectPrimitive.Root` (`value`, `onValueChange`, dll.).
+ * @returns Provider root dropdown Radix Select.
+ */
 function Select({
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Root>) {
   return <SelectPrimitive.Root data-slot="select" {...props} />
 }
 
+/**
+ * Mengelompokkan beberapa opsi di dalam dropdown (biasanya berpasangan dengan {@link SelectLabel}).
+ *
+ * @param props - Props standar `SelectPrimitive.Group`.
+ * @returns Elemen grup opsi dropdown.
+ */
 function SelectGroup({
   className,
   ...props
@@ -24,12 +44,25 @@ function SelectGroup({
   )
 }
 
+/**
+ * Menampilkan teks label dari opsi yang sedang dipilih di dalam {@link SelectTrigger}.
+ *
+ * @param props - Props standar `SelectPrimitive.Value` (termasuk `placeholder`).
+ * @returns Elemen nilai terpilih.
+ */
 function SelectValue({
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Value>) {
   return <SelectPrimitive.Value data-slot="select-value" {...props} />
 }
 
+/**
+ * Tombol pemicu untuk membuka atau menutup daftar opsi dropdown.
+ *
+ * @param props - Props standar `SelectPrimitive.Trigger` beserta ukuran tambahan.
+ * @param props.size - `"default"` (`min-h-11` = 44px untuk layar sentuh) atau `"sm"` (`min-h-9`).
+ * @returns Tombol pemicu lengkap dengan ikon panah bawah dekoratif.
+ */
 function SelectTrigger({
   className,
   size = "default",
@@ -49,6 +82,7 @@ function SelectTrigger({
       {...props}
     >
       {children}
+      {/* Ikon penanda dropdown dibungkus SelectPrimitive.Icon agar terkelola otomatis. */}
       <SelectPrimitive.Icon asChild>
         <ChevronDownIcon className="pointer-events-none size-4 text-muted-foreground" />
       </SelectPrimitive.Icon>
@@ -56,6 +90,14 @@ function SelectTrigger({
   )
 }
 
+/**
+ * Kontainer popup daftar opsi yang dirender lewat `Portal` agar tidak terpotong `overflow-hidden`.
+ *
+ * @param props - Props standar `SelectPrimitive.Content`.
+ * @param props.position - `"item-aligned"` (bawaan, sejajar dengan item aktif) atau `"popper"` (mengikuti posisi trigger).
+ * @param props.align - Perataan popup terhadap trigger (bawaan: `"center"`).
+ * @returns Panel popup dropdown lengkap dengan tombol gulir atas dan bawah.
+ */
 function SelectContent({
   className,
   children,
@@ -89,6 +131,12 @@ function SelectContent({
   )
 }
 
+/**
+ * Judul kecil non-interaktif untuk memberi nama kelompok opsi di dalam {@link SelectGroup}.
+ *
+ * @param props - Props standar `SelectPrimitive.Label`.
+ * @returns Elemen label grup.
+ */
 function SelectLabel({
   className,
   ...props
@@ -102,6 +150,15 @@ function SelectLabel({
   )
 }
 
+/**
+ * Satu baris opsi yang dapat dipilih pengguna di dalam {@link SelectContent}.
+ *
+ * Menggunakan tinggi minimal `min-h-11` (44px) agar mudah diketuk, serta
+ * menampilkan tanda centang di sisi kanan saat opsi sedang aktif.
+ *
+ * @param props - Props standar `SelectPrimitive.Item` (wajib menyertakan `value`).
+ * @returns Elemen opsi dropdown.
+ */
 function SelectItem({
   className,
   children,
@@ -116,6 +173,7 @@ function SelectItem({
       )}
       {...props}
     >
+      {/* Wadah absolut di kanan untuk menampilkan ikon centang saat item ini terpilih. */}
       <span className="pointer-events-none absolute right-2 flex size-4 items-center justify-center">
         <SelectPrimitive.ItemIndicator>
           <CheckIcon className="pointer-events-none" />
@@ -126,6 +184,12 @@ function SelectItem({
   )
 }
 
+/**
+ * Garis pemisah horizontal tipis antar kelompok opsi di dalam dropdown.
+ *
+ * @param props - Props standar `SelectPrimitive.Separator`.
+ * @returns Elemen garis pemisah.
+ */
 function SelectSeparator({
   className,
   ...props
@@ -139,6 +203,12 @@ function SelectSeparator({
   )
 }
 
+/**
+ * Tombol panah atas yang muncul otomatis saat daftar opsi melampaui tinggi maksimal ke atas.
+ *
+ * @param props - Props standar `SelectPrimitive.ScrollUpButton`.
+ * @returns Tombol gulir ke atas.
+ */
 function SelectScrollUpButton({
   className,
   ...props
@@ -158,6 +228,12 @@ function SelectScrollUpButton({
   )
 }
 
+/**
+ * Tombol panah bawah yang muncul otomatis saat daftar opsi masih bisa digulir ke bawah.
+ *
+ * @param props - Props standar `SelectPrimitive.ScrollDownButton`.
+ * @returns Tombol gulir ke bawah.
+ */
 function SelectScrollDownButton({
   className,
   ...props

@@ -1,3 +1,20 @@
+/**
+ * @file dashboard.service.ts
+ * Layanan agregasi KPI dan ringkasan operasional halaman dashboard secara paralel.
+ *
+ * Prinsip kinerja dan keamanan yang diterapkan:
+ * 1. Isolasi multi-tenant dan cakupan outlet: `owner` melihat seluruh outlet aktif
+ *    milik usaha, sedangkan kasir hanya melihat outlet tempat ia ditugaskan.
+ * 2. RBAC dan feature flag modul: metrik laporan (`todaySummary`, `yesterdaySummary`,
+ *    `paymentBreakdownToday`, `lowStock`) hanya dimuat bila user memiliki izin
+ *    `reports:view` (dan `moduleStock` aktif untuk stok); transaksi terbaru memerlukan
+ *    `sales:read`; data shift memerlukan `moduleShift`.
+ * 3. Bebas N+1: seluruh bagian dashboard dieksekusi paralel dengan `Promise.all`,
+ *    dan metode pembayaran transaksi terbaru diambil sekaligus (batch) lalu dipetakan
+ *    memakai `Map`.
+ * 4. Akurasi tanggal bisnis: perhitungan hari kemarin memakai aritmatika UTC murni
+ *    lalu dikonversi ke rentang waktu UTC sesuai `options.timezone`.
+ */
 import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
@@ -31,68 +48,137 @@ import { listUserOutlets } from "./outlet-context";
 import type { BusinessReportSummaryDto } from "./report.service";
 import type { TenantContext } from "./tenant-context";
 
+/** Jumlah maksimum transaksi terbaru yang ditampilkan pada widget dashboard. */
 const DASHBOARD_RECENT_SALES_LIMIT = 5;
+/** Jumlah maksimum item stok menipis yang ditampilkan pada widget dashboard. */
 const DASHBOARD_LOW_STOCK_LIMIT = 5;
+/** Pengali skala persen (0-100). */
 const PERCENT_SCALE = 100;
+/** Jumlah milidetik dalam satu hari kalender UTC. */
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
+/**
+ * Pengaturan tenant yang memengaruhi perhitungan dan visibilitas widget dashboard.
+ */
 export interface DashboardOptions {
+  /** Zona waktu bisnis usaha (mis. `Asia/Jakarta`). */
   timezone: TenantTimezone;
+  /** Penanda apakah modul inventaris/stok sedang diaktifkan. */
   moduleStock: boolean;
+  /** Penanda apakah modul manajemen shift kasir sedang diaktifkan. */
   moduleShift: boolean;
 }
 
+/**
+ * Ringkasan satu transaksi terbaru untuk daftar aktivitas dashboard.
+ */
 export interface DashboardRecentSaleDto {
+  /** ID unik transaksi penjualan (UUIDv7). */
   id: string;
+  /** Nomor struk yang tercetak. */
   receiptNumber: string;
+  /** Waktu transaksi selesai (UTC). */
   soldAt: Date;
+  /** Nama kasir yang melayani transaksi. */
   cashierName: string;
+  /** Nama metode pembayaran utama (pertama dibuat), atau `null` bila belum ada. */
   paymentMethodName: string | null;
+  /** Status transaksi (`completed`, `voided`, dll.). */
   status: SaleStatus;
+  /** Total nominal transaksi (dalam rupiah integer). */
   total: number;
+  /** Nama outlet tempat transaksi terjadi. */
   outletName: string;
 }
 
+/**
+ * Ringkasan satu item barang yang stoknya mencapai atau di bawah ambang batas minimum.
+ */
 export interface DashboardLowStockItemDto {
+  /** ID unik item katalog. */
   itemId: string;
+  /** Nama item barang. */
   name: string;
+  /** Simbol satuan (mis. `pcs`, `kg`). */
   unitSymbol: string;
+  /** Penanda apakah satuan item mendukung kuantitas pecahan/desimal. */
   unitAllowDecimal: boolean;
+  /** Sisa stok terformat string desimal 3 angka di belakang koma (mis. `"2.000"`). */
   quantity: string;
+  /** Nama outlet pemilik stok tersebut. */
   outletName: string;
 }
 
+/**
+ * Rincian porsi omzet hari ini berdasarkan metode pembayaran.
+ */
 export interface DashboardPaymentBreakdownItemDto {
+  /** Bernilai `null` karena agregasi dikelompokkan berdasarkan snapshot nama + tipe. */
   paymentMethodId: string | null;
+  /** Nama metode pembayaran hasil snapshot transaksi. */
   methodName: string;
+  /** Tipe metode (`cash` atau `non_cash`), atau `null` jika tidak tercatat. */
   methodType: PaymentMethodType | null;
+  /** Total nominal pembayaran dari transaksi selesai. */
   totalAmount: number;
+  /** Jumlah transaksi yang memakai metode ini. */
   transactionCount: number;
+  /** Persentase porsi omzet terhadap total pembayaran hari ini (0-100). */
   percentage: number;
 }
 
+/**
+ * Ringkasan shift kasir milik pengguna saat ini yang masih berstatus terbuka (`open`).
+ */
 export interface DashboardOpenShiftDto {
+  /** ID unik shift (UUIDv7). */
   id: string;
+  /** ID outlet tempat shift dibuka. */
   outletId: string;
+  /** Nama outlet tempat shift dibuka. */
   outletName: string;
+  /** Modal kas awal saat membuka shift. */
   openingCash: number;
+  /** Waktu shift dibuka (UTC). */
   openedAt: Date;
 }
 
+/**
+ * Kumpulan lengkap metrik dan daftar ringkas yang ditampilkan di halaman dashboard.
+ */
 export interface DashboardOperationalDataDto {
+  /** Kunci tanggal bisnis hari ini (`YYYY-MM-DD`) sesuai zona waktu usaha. */
   todayDateKey: string;
+  /** Ringkasan penjualan hari ini, atau `null` bila user tidak punya izin `reports:view`. */
   todaySummary: BusinessReportSummaryDto | null;
+  /** Ringkasan penjualan kemarin sebagai pembanding tren, atau `null`. */
   yesterdaySummary: BusinessReportSummaryDto | null;
+  /** Persentase perubahan omzet dibanding kemarin, atau `null` jika kemarin 0 / tak berizin. */
   revenueDeltaPercent: number | null;
+  /** Distribusi pembayaran hari ini per nama + tipe metode. */
   paymentBreakdownToday: DashboardPaymentBreakdownItemDto[];
+  /** Daftar maksimal 5 transaksi terbaru di cakupan outlet pengguna. */
   recentSales: DashboardRecentSaleDto[];
+  /** Jumlah unik item barang aktif yang stoknya berada pada atau di bawah ambang minimum. */
   lowStockCount: number;
+  /** Daftar maksimal 5 kombinasi item-outlet dengan sisa stok paling kritis. */
   lowStockItems: DashboardLowStockItemDto[];
+  /** Total shift yang sedang terbuka di seluruh outlet cakupan pengguna. */
   openShiftCount: number;
+  /** Shift terbuka paling baru milik pengguna saat ini, atau `null` bila tidak ada. */
   myOpenShift: DashboardOpenShiftDto | null;
+  /** Banyaknya outlet aktif yang masuk dalam cakupan data dashboard pengguna. */
   scopedOutletCount: number;
 }
 
+/**
+ * Menggeser tanggal bisnis berformat `YYYY-MM-DD` sebanyak `deltaDays` hari.
+ *
+ * @param dateKey Tanggal awal berformat `YYYY-MM-DD`.
+ * @param deltaDays Selisih hari (negatif untuk mundur, mis. `-1` untuk kemarin).
+ * @returns Tanggal hasil geser berformat `YYYY-MM-DD`.
+ * @throws {RangeError} Bila format `dateKey` tidak sesuai pola tanggal.
+ */
 function shiftBusinessDateKey(dateKey: string, deltaDays: number): string {
   const match = DATE_ONLY_PATTERN.exec(dateKey);
   if (!match) {
@@ -113,6 +199,9 @@ function shiftBusinessDateKey(dateKey: string, deltaDays: number): string {
   return `${shiftedYear}-${shiftedMonth}-${shiftedDay}`;
 }
 
+/**
+ * Membuat ringkasan KPI bernilai nol ketika pengguna belum memiliki outlet aktif.
+ */
 function createEmptySummary(): BusinessReportSummaryDto {
   return {
     completedRevenue: 0,
@@ -123,11 +212,16 @@ function createEmptySummary(): BusinessReportSummaryDto {
   };
 }
 
+/**
+ * Mengubah baris agregasi mentah repository menjadi DTO ringkasan lengkap
+ * dengan tambahan nilai rata-rata belanja per transaksi (`averageTicket`).
+ */
 function toBusinessReportSummary(
   row: SalesSummaryAggRow,
 ): BusinessReportSummaryDto {
   return {
     ...row,
+    // Cegah pembagian dengan nol ketika belum ada transaksi selesai.
     averageTicket:
       row.completedCount > 0
         ? Math.round(row.completedRevenue / row.completedCount)
@@ -135,6 +229,11 @@ function toBusinessReportSummary(
   };
 }
 
+/**
+ * Menghitung persentase pertumbuhan atau penurunan omzet hari ini dibanding kemarin.
+ * Mengembalikan `null` jika salah satu ringkasan tidak tersedia atau omzet kemarin `<= 0`
+ * (agar tidak memunculkan persentase tak terdefinisi / pembagian dengan nol).
+ */
 function calculateRevenueDeltaPercent(
   todaySummary: BusinessReportSummaryDto | null,
   yesterdaySummary: BusinessReportSummaryDto | null,
@@ -153,6 +252,9 @@ function calculateRevenueDeltaPercent(
   );
 }
 
+/**
+ * Membentuk daftar proporsi pembayaran hari ini lengkap dengan persentase bulat.
+ */
 function buildPaymentBreakdown(
   rows: PaymentMethodReportRow[],
 ): DashboardPaymentBreakdownItemDto[] {
@@ -172,6 +274,10 @@ function buildPaymentBreakdown(
   }));
 }
 
+/**
+ * Menentukan daftar ID outlet aktif yang menjadi cakupan KPI pengguna.
+ * Owner mencakup semua outlet aktif tenant; kasir hanya outlet yang ditugaskan.
+ */
 async function resolveScopedOutletIds(ctx: TenantContext): Promise<string[]> {
   if (ctx.role === "owner") {
     const activeOutlets = await listActiveOutletsByTenant(db, ctx.tenantId);
@@ -182,6 +288,10 @@ async function resolveScopedOutletIds(ctx: TenantContext): Promise<string[]> {
   return assignedOutlets.map((outlet) => outlet.id);
 }
 
+/**
+ * Mengambil maksimal `DASHBOARD_RECENT_SALES_LIMIT` transaksi terbaru beserta
+ * nama metode pembayaran utamanya tanpa memicu query N+1.
+ */
 async function fetchRecentSales(
   ctx: TenantContext,
   outletIds: string[],
@@ -215,6 +325,7 @@ async function fetchRecentSales(
     return [];
   }
 
+  // Ambil seluruh pembayaran dari transaksi terbaru dalam satu query batch.
   const paymentRows = await listPaymentsBySaleIds(
     db,
     ctx.tenantId,
@@ -241,6 +352,7 @@ async function fetchRecentSales(
   }));
 }
 
+/** Kondisi join bersama untuk membatasi pengecekan stok ke outlet aktif cakupan pengguna. */
 function buildLowStockOutletJoin(tenantId: string, outletIds: string[]) {
   return and(
     eq(outlets.tenantId, tenantId),
@@ -249,6 +361,11 @@ function buildLowStockOutletJoin(tenantId: string, outletIds: string[]) {
   );
 }
 
+/**
+ * Klausa WHERE bersama bagi query hitung dan daftar stok menipis.
+ * Hanya mengevaluasi item barang aktif dengan `trackStock = true`, dan memakai
+ * `COALESCE(..., 0)` agar item yang belum punya baris di `stock_levels` tetap terdeteksi.
+ */
 function buildLowStockWhereClause(tenantId: string) {
   return and(
     eq(items.tenantId, tenantId),
@@ -259,11 +376,15 @@ function buildLowStockWhereClause(tenantId: string) {
   );
 }
 
-// Memakai ambang global LOW_STOCK_THRESHOLD_UNITS karena tabel items belum memiliki ambang per item.
+/**
+ * Menghitung banyaknya item unik yang stoknya menipis di minimal satu outlet cakupan.
+ * Memakai ambang global `LOW_STOCK_THRESHOLD_UNITS` karena tabel `items` belum memiliki ambang per item.
+ */
 async function countLowStockItems(
   ctx: TenantContext,
   outletIds: string[],
 ): Promise<number> {
+  // Pakai COUNT(DISTINCT items.id) agar satu item yang menipis di dua outlet dihitung satu jenis item.
   const [row] = await db
     .select({ total: sql<number>`COUNT(DISTINCT ${items.id})` })
     .from(items)
@@ -281,10 +402,14 @@ async function countLowStockItems(
   return Number(row?.total ?? 0);
 }
 
+/**
+ * Mengambil maksimal `DASHBOARD_LOW_STOCK_LIMIT` baris item-outlet dengan stok terendah.
+ */
 async function fetchLowStockItems(
   ctx: TenantContext,
   outletIds: string[],
 ): Promise<DashboardLowStockItemDto[]> {
+  // Cast eksplisit ke DECIMAL(12,3) supaya pengurutan numerik dan format string konsisten.
   const quantityDecimalExpr = sql<string>`CAST(COALESCE(${stockLevels.quantity}, 0) AS DECIMAL(12,3))`;
 
   const rows = await db
@@ -324,6 +449,9 @@ async function fetchLowStockItems(
   }));
 }
 
+/**
+ * Menghitung jumlah shift berstatus `open` di seluruh outlet cakupan pengguna.
+ */
 async function countOpenShifts(
   ctx: TenantContext,
   outletIds: string[],
@@ -342,6 +470,9 @@ async function countOpenShifts(
   return Number(row?.total ?? 0);
 }
 
+/**
+ * Mencari shift terbuka paling baru milik pengguna yang sedang login.
+ */
 async function findMyOpenShift(
   ctx: TenantContext,
   outletIds: string[],
@@ -380,6 +511,10 @@ async function findMyOpenShift(
 /**
  * Mengambil seluruh data operasional dashboard secara paralel dengan isolasi
  * tenant dan cakupan outlet tunggal tanpa query N+1.
+ *
+ * @param ctx Konteks tenant, pengguna, dan peran dari sesi aktif.
+ * @param options Pengaturan zona waktu dan status modul aktif tenant (`stock`, `shift`).
+ * @returns Kumpulan metrik KPI, tren harian, stok menipis, shift, dan transaksi terbaru.
  */
 export async function getDashboardOperationalData(
   ctx: TenantContext,
@@ -391,6 +526,8 @@ export async function getDashboardOperationalData(
   const yesterdayDateKey = shiftBusinessDateKey(todayDateKey, -1);
 
   const outletIds = await resolveScopedOutletIds(ctx);
+  // Kembalikan struktur kosong lebih awal bila pengguna belum punya outlet aktif
+  // (sekaligus mencegah query SQL `IN ()` yang tidak valid).
   if (outletIds.length === 0) {
     return {
       todayDateKey,
@@ -407,6 +544,7 @@ export async function getDashboardOperationalData(
     };
   }
 
+  // Konversi tanggal bisnis lokal menjadi rentang UTC semi-terbuka agar indeks terpakai.
   const todayRange = parseBusinessDateRangeToUtc(
     todayDateKey,
     todayDateKey,
@@ -433,6 +571,8 @@ export async function getDashboardOperationalData(
 
   const shouldLoadLowStock = canViewReports && options.moduleStock;
 
+  // Eksekusi semua query independen secara paralel; lewati query untuk fitur yang
+  // tidak diizinkan oleh RBAC atau sedang dinonaktifkan pada pengaturan modul.
   const [
     todaySummaryAgg,
     yesterdaySummaryAgg,

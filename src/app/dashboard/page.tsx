@@ -1,3 +1,17 @@
+/**
+ * @file Halaman Utama Dashboard (`/dashboard`).
+ *
+ * File ini adalah **Server Component** Next.js 16 App Router yang menyajikan
+ * ringkasan operasional usaha sesuai peran (RBAC) pengguna yang login:
+ * - Pengguna dengan izin `reports:view` (Pemilik): melihat hierarki KPI omzet
+ *   hari ini vs kemarin, stok menipis, status shift, jumlah menu aktif, transaksi
+ *   terbaru, dan komposisi pembayaran.
+ * - Pengguna operasional/kasir (tanpa `reports:view`): melihat status shift milik
+ *   sendiri beserta daftar transaksi terbaru.
+ *
+ * Seluruh pengambilan data berjalan di server agar kredensial, query database,
+ * dan logika otorisasi tidak pernah terkirim ke browser.
+ */
 import {
   AlertTriangle,
   ArrowRight,
@@ -17,20 +31,160 @@ import {
   XCircle,
 } from "lucide-react";
 import Link from "next/link";
+/**
+ * @file Halaman Utama Dashboard (`/dashboard`).
+ *
+ * File ini adalah **Server Component** Next.js 16 App Router yang menyajikan
+ * ringkasan operasional usaha sesuai peran (RBAC) pengguna yang login:
+ * - Pengguna dengan izin `reports:view` (Pemilik): melihat hierarki KPI omzet
+ *   hari ini vs kemarin, stok menipis, status shift, jumlah menu aktif, transaksi
+ *   terbaru, dan komposisi pembayaran.
+ * - Pengguna operasional/kasir (tanpa `reports:view`): melihat status shift milik
+ *   sendiri beserta daftar transaksi terbaru.
+ *
+ * Seluruh pengambilan data berjalan di server agar kredensial, query database,
+ * dan logika otorisasi tidak pernah terkirim ke browser.
+ */
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
+/**
+ * @file Halaman Utama Dashboard (`/dashboard`).
+ *
+ * File ini adalah **Server Component** Next.js 16 App Router yang menyajikan
+ * ringkasan operasional usaha sesuai peran (RBAC) pengguna yang login:
+ * - Pengguna dengan izin `reports:view` (Pemilik): melihat hierarki KPI omzet
+ *   hari ini vs kemarin, stok menipis, status shift, jumlah menu aktif, transaksi
+ *   terbaru, dan komposisi pembayaran.
+ * - Pengguna operasional/kasir (tanpa `reports:view`): melihat status shift milik
+ *   sendiri beserta daftar transaksi terbaru.
+ *
+ * Seluruh pengambilan data berjalan di server agar kredensial, query database,
+ * dan logika otorisasi tidak pernah terkirim ke browser.
+ */
 import { formatQuantityDisplay } from "@/components/pos/pos-types";
+/**
+ * @file Halaman Utama Dashboard (`/dashboard`).
+ *
+ * File ini adalah **Server Component** Next.js 16 App Router yang menyajikan
+ * ringkasan operasional usaha sesuai peran (RBAC) pengguna yang login:
+ * - Pengguna dengan izin `reports:view` (Pemilik): melihat hierarki KPI omzet
+ *   hari ini vs kemarin, stok menipis, status shift, jumlah menu aktif, transaksi
+ *   terbaru, dan komposisi pembayaran.
+ * - Pengguna operasional/kasir (tanpa `reports:view`): melihat status shift milik
+ *   sendiri beserta daftar transaksi terbaru.
+ *
+ * Seluruh pengambilan data berjalan di server agar kredensial, query database,
+ * dan logika otorisasi tidak pernah terkirim ke browser.
+ */
 import { Badge } from "@/components/ui/badge";
 import type { TenantTimezone } from "@/db/schema.mysql";
+/**
+ * @file Halaman Utama Dashboard (`/dashboard`).
+ *
+ * File ini adalah **Server Component** Next.js 16 App Router yang menyajikan
+ * ringkasan operasional usaha sesuai peran (RBAC) pengguna yang login:
+ * - Pengguna dengan izin `reports:view` (Pemilik): melihat hierarki KPI omzet
+ *   hari ini vs kemarin, stok menipis, status shift, jumlah menu aktif, transaksi
+ *   terbaru, dan komposisi pembayaran.
+ * - Pengguna operasional/kasir (tanpa `reports:view`): melihat status shift milik
+ *   sendiri beserta daftar transaksi terbaru.
+ *
+ * Seluruh pengambilan data berjalan di server agar kredensial, query database,
+ * dan logika otorisasi tidak pernah terkirim ke browser.
+ */
 import { canAccess, ROLE_LABELS } from "@/lib/auth/permissions";
+/**
+ * @file Halaman Utama Dashboard (`/dashboard`).
+ *
+ * File ini adalah **Server Component** Next.js 16 App Router yang menyajikan
+ * ringkasan operasional usaha sesuai peran (RBAC) pengguna yang login:
+ * - Pengguna dengan izin `reports:view` (Pemilik): melihat hierarki KPI omzet
+ *   hari ini vs kemarin, stok menipis, status shift, jumlah menu aktif, transaksi
+ *   terbaru, dan komposisi pembayaran.
+ * - Pengguna operasional/kasir (tanpa `reports:view`): melihat status shift milik
+ *   sendiri beserta daftar transaksi terbaru.
+ *
+ * Seluruh pengambilan data berjalan di server agar kredensial, query database,
+ * dan logika otorisasi tidak pernah terkirim ke browser.
+ */
 import { AuthError, requireAuth } from "@/lib/auth/rbac";
+/**
+ * @file Halaman Utama Dashboard (`/dashboard`).
+ *
+ * File ini adalah **Server Component** Next.js 16 App Router yang menyajikan
+ * ringkasan operasional usaha sesuai peran (RBAC) pengguna yang login:
+ * - Pengguna dengan izin `reports:view` (Pemilik): melihat hierarki KPI omzet
+ *   hari ini vs kemarin, stok menipis, status shift, jumlah menu aktif, transaksi
+ *   terbaru, dan komposisi pembayaran.
+ * - Pengguna operasional/kasir (tanpa `reports:view`): melihat status shift milik
+ *   sendiri beserta daftar transaksi terbaru.
+ *
+ * Seluruh pengambilan data berjalan di server agar kredensial, query database,
+ * dan logika otorisasi tidak pernah terkirim ke browser.
+ */
 import {
   BUSINESS_TYPE_LABELS,
   TIMEZONE_SHORT_LABELS,
 } from "@/lib/constants/business";
+/**
+ * @file Halaman Utama Dashboard (`/dashboard`).
+ *
+ * File ini adalah **Server Component** Next.js 16 App Router yang menyajikan
+ * ringkasan operasional usaha sesuai peran (RBAC) pengguna yang login:
+ * - Pengguna dengan izin `reports:view` (Pemilik): melihat hierarki KPI omzet
+ *   hari ini vs kemarin, stok menipis, status shift, jumlah menu aktif, transaksi
+ *   terbaru, dan komposisi pembayaran.
+ * - Pengguna operasional/kasir (tanpa `reports:view`): melihat status shift milik
+ *   sendiri beserta daftar transaksi terbaru.
+ *
+ * Seluruh pengambilan data berjalan di server agar kredensial, query database,
+ * dan logika otorisasi tidak pernah terkirim ke browser.
+ */
 import { LOW_STOCK_THRESHOLD_UNITS } from "@/lib/constants/limits";
+/**
+ * @file Halaman Utama Dashboard (`/dashboard`).
+ *
+ * File ini adalah **Server Component** Next.js 16 App Router yang menyajikan
+ * ringkasan operasional usaha sesuai peran (RBAC) pengguna yang login:
+ * - Pengguna dengan izin `reports:view` (Pemilik): melihat hierarki KPI omzet
+ *   hari ini vs kemarin, stok menipis, status shift, jumlah menu aktif, transaksi
+ *   terbaru, dan komposisi pembayaran.
+ * - Pengguna operasional/kasir (tanpa `reports:view`): melihat status shift milik
+ *   sendiri beserta daftar transaksi terbaru.
+ *
+ * Seluruh pengambilan data berjalan di server agar kredensial, query database,
+ * dan logika otorisasi tidak pernah terkirim ke browser.
+ */
 import { TIMEZONE_UTC_OFFSETS } from "@/lib/datetime";
+/**
+ * @file Halaman Utama Dashboard (`/dashboard`).
+ *
+ * File ini adalah **Server Component** Next.js 16 App Router yang menyajikan
+ * ringkasan operasional usaha sesuai peran (RBAC) pengguna yang login:
+ * - Pengguna dengan izin `reports:view` (Pemilik): melihat hierarki KPI omzet
+ *   hari ini vs kemarin, stok menipis, status shift, jumlah menu aktif, transaksi
+ *   terbaru, dan komposisi pembayaran.
+ * - Pengguna operasional/kasir (tanpa `reports:view`): melihat status shift milik
+ *   sendiri beserta daftar transaksi terbaru.
+ *
+ * Seluruh pengambilan data berjalan di server agar kredensial, query database,
+ * dan logika otorisasi tidak pernah terkirim ke browser.
+ */
 import { formatRupiah } from "@/lib/money";
+/**
+ * @file Halaman Utama Dashboard (`/dashboard`).
+ *
+ * File ini adalah **Server Component** Next.js 16 App Router yang menyajikan
+ * ringkasan operasional usaha sesuai peran (RBAC) pengguna yang login:
+ * - Pengguna dengan izin `reports:view` (Pemilik): melihat hierarki KPI omzet
+ *   hari ini vs kemarin, stok menipis, status shift, jumlah menu aktif, transaksi
+ *   terbaru, dan komposisi pembayaran.
+ * - Pengguna operasional/kasir (tanpa `reports:view`): melihat status shift milik
+ *   sendiri beserta daftar transaksi terbaru.
+ *
+ * Seluruh pengambilan data berjalan di server agar kredensial, query database,
+ * dan logika otorisasi tidak pernah terkirim ke browser.
+ */
 import {
   getDashboardOperationalData,
   type DashboardLowStockItemDto,
@@ -38,15 +192,49 @@ import {
   type DashboardPaymentBreakdownItemDto,
   type DashboardRecentSaleDto,
 } from "@/services/dashboard.service";
+/**
+ * @file Halaman Utama Dashboard (`/dashboard`).
+ *
+ * File ini adalah **Server Component** Next.js 16 App Router yang menyajikan
+ * ringkasan operasional usaha sesuai peran (RBAC) pengguna yang login:
+ * - Pengguna dengan izin `reports:view` (Pemilik): melihat hierarki KPI omzet
+ *   hari ini vs kemarin, stok menipis, status shift, jumlah menu aktif, transaksi
+ *   terbaru, dan komposisi pembayaran.
+ * - Pengguna operasional/kasir (tanpa `reports:view`): melihat status shift milik
+ *   sendiri beserta daftar transaksi terbaru.
+ *
+ * Seluruh pengambilan data berjalan di server agar kredensial, query database,
+ * dan logika otorisasi tidak pernah terkirim ke browser.
+ */
 import { toTenantContext } from "@/services/tenant-context";
+/**
+ * @file Halaman Utama Dashboard (`/dashboard`).
+ *
+ * File ini adalah **Server Component** Next.js 16 App Router yang menyajikan
+ * ringkasan operasional usaha sesuai peran (RBAC) pengguna yang login:
+ * - Pengguna dengan izin `reports:view` (Pemilik): melihat hierarki KPI omzet
+ *   hari ini vs kemarin, stok menipis, status shift, jumlah menu aktif, transaksi
+ *   terbaru, dan komposisi pembayaran.
+ * - Pengguna operasional/kasir (tanpa `reports:view`): melihat status shift milik
+ *   sendiri beserta daftar transaksi terbaru.
+ *
+ * Seluruh pengambilan data berjalan di server agar kredensial, query database,
+ * dan logika otorisasi tidak pernah terkirim ke browser.
+ */
 import {
   getOnboardingStatus,
   getTenantSettings,
 } from "@/services/tenant.service";
 
+/**
+ * Memaksa halaman selalu dirender dinamis pada setiap request karena ringkasan
+ * omzet, shift, stok, dan sesi pengguna berubah secara real-time.
+ */
 export const dynamic = "force-dynamic";
 
+// Ketebalan garis ikon Lucide yang diseragamkan di seluruh kartu dashboard.
 const ICON_STROKE_WIDTH = 1.75;
+// Palet kelas warna untuk batang komposisi metode pembayaran (berulang via modulo).
 const PAYMENT_BAR_COLOR_CLASSES = [
   "bg-primary",
   "bg-chart-2",
@@ -54,6 +242,13 @@ const PAYMENT_BAR_COLOR_CLASSES = [
   "bg-chart-4",
 ] as const;
 
+/**
+ * Mengambil sesi pengguna terautentikasi di sisi server.
+ *
+ * `AuthError` diubah menjadi `null` agar pemanggil dapat mengarahkan pengguna ke
+ * `/login` dengan aman, sementara error teknis lain tetap dilempar ulang supaya
+ * tertangkap oleh error boundary Next.js.
+ */
 async function resolveAuthenticatedSession() {
   try {
     return await requireAuth();
@@ -65,6 +260,13 @@ async function resolveAuthenticatedSession() {
   }
 }
 
+/**
+ * Memformat kunci tanggal bisnis (`YYYY-MM-DD`) menjadi label tanggal bahasa
+ * Indonesia lengkap beserta singkatan zona waktu tenant (WIB/WITA/WIT).
+ *
+ * Offset UTC tenant ditambahkan pada anchor tengah malam agar tanggal tidak
+ * bergeser satu hari ketika zona waktu server berbeda dari zona waktu usaha.
+ */
 function formatBusinessDateLabel(
   dateKey: string,
   timezone: TenantTimezone,
@@ -82,6 +284,10 @@ function formatBusinessDateLabel(
   return `${formatted} · ${TIMEZONE_SHORT_LABELS[timezone]}`;
 }
 
+/**
+ * Memformat objek `Date` menjadi jam lokal `HH:mm` (format 24 jam) mengikuti
+ * zona waktu tenant supaya waktu transaksi dan jam buka shift selalu konsisten.
+ */
 function formatLocalTime(date: Date, timezone: TenantTimezone): string {
   const parts = new Intl.DateTimeFormat("id-ID", {
     hour: "2-digit",
@@ -95,6 +301,10 @@ function formatLocalTime(date: Date, timezone: TenantTimezone): string {
   return `${hour}:${minute}`;
 }
 
+/**
+ * Menyusun teks subjudul kartu "Status Shift" berdasarkan jumlah outlet aktif,
+ * apakah modul shift diaktifkan, dan jumlah shift yang sedang terbuka.
+ */
 function getShiftCardSubtitle(
   moduleShift: boolean,
   openShiftCount: number,
@@ -113,6 +323,10 @@ function getShiftCardSubtitle(
     : "Buka kasir sebelum transaksi";
 }
 
+/**
+ * Merender pill indikator perubahan omzet hari ini dibanding kemarin
+ * (naik, turun, atau sama).
+ */
 function renderRevenueDeltaPill(revenueDeltaPercent: number): ReactNode {
   if (revenueDeltaPercent > 0) {
     return (
@@ -159,6 +373,11 @@ interface KpiCardProps {
   children: ReactNode;
 }
 
+/**
+ * Merender kartu KPI standar. Jika `href` diberikan (pengguna memiliki izin dan
+ * modul aktif), seluruh kartu menjadi tautan `<Link>` yang dapat diklik; jika
+ * `null`, kartu dirender sebagai `<div>` statis.
+ */
 function renderKpiCard({ label, href, actionHint, children }: KpiCardProps) {
   const content = (
     <>
@@ -207,6 +426,11 @@ interface RecentSalesSectionProps {
   canOperatePos: boolean;
 }
 
+/**
+ * Merender panel "Transaksi Terbaru" berisi maksimal 5 transaksi terakhir,
+ * lengkap dengan badge status (Lunas/Batal), nama kasir, metode bayar, dan
+ * empty state dengan pintasan ke layar Kasir.
+ */
 function renderRecentSalesSection({
   recentSales,
   timezone,
@@ -354,6 +578,11 @@ interface LowStockSectionProps {
   canManageStock: boolean;
 }
 
+/**
+ * Merender panel "Perlu Perhatian Stok" untuk item yang habis atau menipis
+ * dibanding konstanta `LOW_STOCK_THRESHOLD_UNITS`, termasuk jumlah sisa item
+ * lain yang tidak muat di ringkasan.
+ */
 function renderLowStockSection({
   lowStockCount,
   lowStockItems,
@@ -468,6 +697,11 @@ function renderLowStockSection({
   );
 }
 
+/**
+ * Merender panel "Komposisi Pembayaran Hari Ini" berupa daftar metode bayar dan
+ * batang proporsi horizontal. Lebar batang dijaga pada rentang 0% sampai 100%
+ * agar tidak meluber dari kontainer akibat pembulatan persentase.
+ */
 function renderPaymentBreakdownSection(
   paymentBreakdownToday: DashboardPaymentBreakdownItemDto[],
 ) {
@@ -552,6 +786,11 @@ interface CashierShiftSectionProps {
   canOperatePos: boolean;
 }
 
+/**
+ * Merender panel "Status Shift Anda" untuk tampilan kasir/operasional (ketika
+ * pengguna tidak memiliki akses `reports:view`), mencakup jam buka, kas awal,
+ * dan tombol pintasan ke `/pos`.
+ */
 function renderCashierShiftSection({
   moduleShift,
   myOpenShift,
@@ -651,12 +890,27 @@ function renderCashierShiftSection({
   );
 }
 
+/**
+ * Komponen halaman utama dashboard berbasis server.
+ *
+ * Alur eksekusi:
+ * 1. Verifikasi autentikasi; bila belum login, redirect ke `/login`.
+ * 2. Hitung bendera izin RBAC per fitur untuk menyesuaikan kontrol dan tata letak.
+ * 3. Ambil pengaturan tenant dan status onboarding secara paralel (`Promise.all`).
+ * 4. Muat data operasional dashboard dengan konfigurasi zona waktu dan modul dari
+ *    pengaturan tenant (berurutan karena bergantung pada hasil langkah 3).
+ * 5. Tampilkan tata letak KPI Pemilik atau ringkasan shift kasir sesuai izin.
+ */
 export default async function DashboardPage() {
+  // Langkah 1: Guard autentikasi; hentikan render dan alihkan ke `/login` jika
+  // sesi tidak valid atau belum tersedia.
   const session = await resolveAuthenticatedSession();
   if (!session) {
     redirect("/login");
   }
 
+  // Langkah 2: Susun konteks tenant dan evaluasi hak akses fitur di server agar
+  // elemen UI dan data yang ditampilkan sesuai peran pengguna.
   const ctx = toTenantContext(session);
   const canViewReports = canAccess(session.role, "reports:view");
   const canReadSales = canAccess(session.role, "sales:read");
@@ -664,17 +918,23 @@ export default async function DashboardPage() {
   const canManageStock = canAccess(session.role, "stock:manage");
   const canViewItems = canAccess(session.role, "items:view");
 
+  // Langkah 3: Jalankan query pengaturan dan status onboarding secara paralel
+  // dengan `Promise.all` untuk menghindari request waterfall.
   const [settings, onboardingStatus] = await Promise.all([
     getTenantSettings(ctx),
     getOnboardingStatus(ctx),
   ]);
 
+  // Langkah 4: Query ini dijalankan setelah `settings` selesai karena membutuhkan
+  // `timezone`, `moduleStock`, dan `moduleShift` milik tenant aktif.
   const dashboardData = await getDashboardOperationalData(ctx, {
     timezone: settings.timezone,
     moduleStock: settings.moduleStock,
     moduleShift: settings.moduleShift,
   });
 
+  // Nama outlet hanya ditampilkan bila pengguna mencakup lebih dari satu outlet
+  // agar tampilan usaha satu outlet tetap ringkas.
   const showOutletName = dashboardData.scopedOutletCount > 1;
   const todaySummary = dashboardData.todaySummary;
   const yesterdaySummary = dashboardData.yesterdaySummary;
@@ -752,7 +1012,7 @@ export default async function DashboardPage() {
         </div>
       </div>
 
-      {/* Asymmetric KPI Hierarchy & Two-Zone Operational Grid for Owner */}
+      {/* Hierarki KPI asimetris dan grid operasional dua zona untuk Pemilik; selain itu tampilkan panel shift kasir */}
       {canViewReports && todaySummary ? (
         <>
           <section aria-label="Ringkasan kinerja hari ini">

@@ -1,3 +1,23 @@
+/**
+ * @file Form Pengaturan Usaha untuk halaman `/dashboard/settings`.
+ *
+ * File ini adalah **Client Component** (`"use client"`) yang mengelola:
+ * - Profil usaha (nama, telepon, alamat) serta unggah/hapus logo toko.
+ * - Unggah/hapus gambar QRIS statis yang ditampilkan di layar kasir.
+ * - Pengaturan struk thermal (lebar kertas 58/80 mm, header, footer) dengan pratinjau langsung.
+ * - Informasi kuota paket & cabang (hanya-baca) serta sakelar modul Stok dan Shift.
+ *
+ * Endpoint API yang digunakan:
+ * - `POST` / `DELETE /api/tenant/logo`: unggah atau hapus logo usaha secara langsung (`FormData`).
+ * - `POST` / `DELETE /api/tenant/qris`: unggah atau hapus gambar QRIS secara langsung (`FormData`).
+ * - `PATCH /api/tenant/settings`: menyimpan perubahan teks profil, lebar/teks struk, URL logo,
+ *   dan status modul operasional.
+ *
+ * Konvensi umpan balik pengguna:
+ * - Error simpan form utama dan error unggah/hapus logo memakai `<Alert variant="destructive">`
+ *   di bagian atas form.
+ * - Error unggah/hapus QRIS dan seluruh konfirmasi sukses memakai `toast`.
+ */
 "use client";
 
 import {
@@ -54,7 +74,13 @@ const ALLOWED_IMAGE_MIME_TYPES = new Set([
 const ALLOWED_QRIS_EXTENSION_PATTERN = /\.(png|jpe?g|webp)$/i;
 const MAX_QRIS_URL_LENGTH = 512;
 
-// Keep this client-side instead of importing from validators/auth, which imports schema.mysql at runtime.
+// Disimpan di sisi klien agar tidak mengimpor validators/auth yang menarik schema.mysql ke bundle browser.
+/**
+ * Memeriksa apakah URL gambar QRIS aman untuk dirender (URL internal hasil upload atau HTTPS).
+ *
+ * @param value URL gambar QRIS dari server atau state lokal.
+ * @returns `true` bila pola URL valid dan panjangnya masih dalam batas aman.
+ */
 function isSafeTenantQrisUrl(
   value: string | null | undefined,
 ): value is string {
@@ -76,6 +102,13 @@ function isSafeTenantQrisUrl(
   }
 }
 
+/**
+ * Memvalidasi file gambar QRIS sebelum diunggah ke server (format PNG/JPEG/WebP, tidak kosong,
+ * dan ukuran tidak melebihi `MAX_TENANT_QRIS_BYTES`).
+ *
+ * @param file File gambar dari input `<input type="file">`.
+ * @returns Pesan error berbahasa Indonesia jika tidak valid, atau `null` jika valid.
+ */
 function validateQrisFile(file: File): string | null {
   const normalizedType = file.type.trim().toLowerCase();
   if (normalizedType.length > 0) {
@@ -97,39 +130,79 @@ function validateQrisFile(file: File): string | null {
   return null;
 }
 
+/**
+ * Data pengaturan usaha yang sudah diserialisasi dari Server Component `/dashboard/settings`.
+ */
 export interface SerializedTenantSettings {
+  /** ID unik tenant/usaha. */
   id: string;
+  /** Nama usaha yang tampil di dashboard dan header struk. */
   name: string;
+  /** Jenis usaha (mis. F&B, ritel, jasa). */
   businessType: BusinessType;
+  /** Zona waktu operasional usaha. */
   timezone: TenantTimezone;
+  /** Kode mata uang usaha (mis. `IDR`). */
   currency: string;
+  /** Paket langganan aktif (menentukan apakah multi-cabang diizinkan). */
   plan: TenantPlan;
+  /** Batas maksimal outlet aktif sesuai paket. */
   maxOutlets: number;
+  /** Jumlah outlet aktif saat ini. */
   activeOutletCount: number;
+  /** Penanda `true` jika tenant berada di mode paket 1 toko. */
   isSingleStorePlan: boolean;
+  /** Nomor telepon/WhatsApp usaha, bila diisi. */
   phone: string | null;
+  /** Alamat usaha untuk dicetak di struk, bila diisi. */
   address: string | null;
+  /** URL logo usaha saat ini, atau `null` jika belum ada. */
   logoUrl: string | null;
+  /** URL gambar QRIS statis usaha, atau `null` jika belum diunggah. */
   qrisImageUrl: string | null;
+  /** Lebar kertas printer thermal (`58` atau `80` mm). */
   receiptWidth: ReceiptWidth;
+  /** Teks tambahan di bagian atas struk, bila ada. */
   receiptHeader: string | null;
+  /** Teks penutup di bagian bawah struk, bila ada. */
   receiptFooter: string | null;
+  /** Status aktif fitur pelacakan stok otomatis saat checkout. */
   moduleStock: boolean;
+  /** Status aktif kewajiban buka/tutup shift kasir. */
   moduleShift: boolean;
 }
 
+/**
+ * Props awal untuk komponen `TenantSettingsForm`.
+ */
 interface TenantSettingsFormProps {
+  /** Data pengaturan usaha hasil render awal di server. */
   initialSettings: SerializedTenantSettings;
 }
 
+/**
+ * Props untuk sakelar modul operasional (`ModuleSwitch`).
+ */
 interface ModuleSwitchProps {
+  /** ID elemen `<button>` yang terhubung dengan `<label htmlFor>`. */
   id: string;
+  /** Judul singkat modul. */
   label: string;
+  /** Penjelasan singkat fungsi modul. */
   description: string;
+  /** Status aktif/nonaktif sakelar saat ini. */
   checked: boolean;
+  /** Callback saat sakelar ditekan pengguna. */
   onToggle: () => void;
 }
 
+/**
+ * Komponen tombol switch aksesibel (`role="switch"` dan `aria-checked`)
+ * untuk menyalakan atau mematikan modul opsional usaha.
+ *
+ * @param props Identitas label, deskripsi, nilai boolean, dan callback toggle.
+ * @returns Elemen kartu switch interaktif.
+ */
 function ModuleSwitch({
   id,
   label,
@@ -168,6 +241,10 @@ function ModuleSwitch({
   );
 }
 
+/**
+ * Snapshot field yang ikut disimpan lewat tombol "Simpan Pengaturan" (`PATCH /api/tenant/settings`).
+ * Gambar QRIS tidak masuk snapshot karena unggah/hapus QRIS langsung tersimpan ke server.
+ */
 interface SettingsFormSnapshot {
   name: string;
   phone: string;
@@ -180,6 +257,12 @@ interface SettingsFormSnapshot {
   moduleShift: boolean;
 }
 
+/**
+ * Membentuk snapshot awal dari data server sebagai acuan deteksi perubahan belum disimpan (`isDirty`).
+ *
+ * @param settings Pengaturan awal usaha dari server.
+ * @returns Objek snapshot dengan nilai `null` dinormalisasi menjadi string kosong.
+ */
 function createSettingsSnapshot(
   settings: SerializedTenantSettings,
 ): SettingsFormSnapshot {
@@ -196,6 +279,13 @@ function createSettingsSnapshot(
   };
 }
 
+/**
+ * Form lengkap Pengaturan Usaha yang menggabungkan profil toko, unggah/hapus logo dan QRIS,
+ * pengaturan struk dengan pratinjau thermal langsung, kuota paket, dan sakelar modul.
+ *
+ * @param props Pengaturan awal tenant dari Server Component.
+ * @returns Elemen `<form>` pengaturan usaha lengkap.
+ */
 export function TenantSettingsForm({
   initialSettings,
 }: TenantSettingsFormProps) {
@@ -211,6 +301,7 @@ export function TenantSettingsForm({
   const [logoUrlInput, setLogoUrlInput] = useState(
     initialSettings.logoUrl ?? "",
   );
+  // Melacak URL gambar yang gagal dimuat (`onError`) agar bisa jatuh ke placeholder ikon.
   const [brokenLogoUrl, setBrokenLogoUrl] = useState<string | null>(null);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [isDeletingLogo, setIsDeletingLogo] = useState(false);
@@ -235,9 +326,11 @@ export function TenantSettingsForm({
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
+  // Referensi ke `<input type="file">` tersembunyi agar bisa dibuka dari tombol bergaya khusus.
   const logoFileInputRef = useRef<HTMLInputElement | null>(null);
   const qrisFileInputRef = useRef<HTMLInputElement | null>(null);
 
+  // `isDirty` bernilai `true` jika ada perubahan field PATCH yang belum disimpan pengguna.
   const isDirty =
     name !== savedValues.name ||
     phone !== savedValues.phone ||
@@ -249,6 +342,8 @@ export function TenantSettingsForm({
     moduleStock !== savedValues.moduleStock ||
     moduleShift !== savedValues.moduleShift;
 
+  // Tampilkan dialog konfirmasi browser saat pengguna mencoba menutup/reload tab
+  // ketika masih ada perubahan pengaturan yang belum disimpan.
   useEffect(() => {
     if (!isDirty) {
       return;
@@ -291,6 +386,12 @@ export function TenantSettingsForm({
     ? "Mode 1 toko aktif. Hubungi admin untuk mengaktifkan paket Multi-Cabang dan menambah outlet."
     : "Kuota cabang sudah penuh. Hubungi admin untuk menambah slot cabang pada paket Anda.";
 
+  /**
+   * Mengunggah file logo usaha langsung ke `POST /api/tenant/logo` (terpisah dari tombol Simpan).
+   * Setelah sukses, `savedValues.logoUrlInput` ikut disinkronkan agar form tidak dianggap kotor.
+   *
+   * @param event Event perubahan pada input file logo tersembunyi.
+   */
   async function handleLogoFileChange(event: ChangeEvent<HTMLInputElement>) {
     const selectedFile = event.target.files?.[0];
     if (!selectedFile) {
@@ -359,10 +460,15 @@ export function TenantSettingsForm({
       setErrorMessage("Tidak dapat terhubung ke server.");
     } finally {
       setIsUploadingLogo(false);
+      // Kosongkan nilai input agar pengguna tetap bisa memilih ulang file yang sama setelah gagal/hapus.
       event.target.value = "";
     }
   }
 
+  /**
+   * Menghapus logo usaha yang tersimpan di server lewat `DELETE /api/tenant/logo`
+   * dan mengosongkan snapshot `logoUrlInput`.
+   */
   async function handleDeleteLogo() {
     if (isLogoBusy) {
       return;
@@ -398,6 +504,13 @@ export function TenantSettingsForm({
     }
   }
 
+  /**
+   * Mengunggah gambar QRIS statis ke `POST /api/tenant/qris` menggunakan `FormData`.
+   * Berbeda dengan error logo yang memakai `<Alert>` inline di atas form, error QRIS
+   * ditampilkan lewat `toast.error` karena section QRIS berada lebih bawah.
+   *
+   * @param event Event perubahan pada input file QRIS tersembunyi.
+   */
   async function handleQrisFileChange(event: ChangeEvent<HTMLInputElement>) {
     const selectedFile = event.target.files?.[0];
     if (!selectedFile || isQrisBusy) {
@@ -439,10 +552,14 @@ export function TenantSettingsForm({
       toast.error("Tidak dapat terhubung ke server.");
     } finally {
       setIsUploadingQris(false);
+      // Kosongkan nilai input file agar file yang sama bisa dipilih ulang bila diperlukan.
       event.target.value = "";
     }
   }
 
+  /**
+   * Menghapus gambar QRIS statis dari server melalui `DELETE /api/tenant/qris`.
+   */
   async function handleDeleteQris() {
     if (isQrisBusy) {
       return;
@@ -474,6 +591,12 @@ export function TenantSettingsForm({
     }
   }
 
+  /**
+   * Menyimpan perubahan profil usaha, URL logo manual, pengaturan struk, dan sakelar modul
+   * ke `PATCH /api/tenant/settings`, lalu menyegarkan data server dan snapshot `savedValues`.
+   *
+   * @param event Event submit form HTML.
+   */
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setErrorMessage(null);
@@ -562,6 +685,7 @@ export function TenantSettingsForm({
         </div>
       </div>
 
+      {/* Error simpan utama dan error logo ditampilkan persisten sebagai Alert inline */}
       {errorMessage ? (
         <Alert variant="destructive">
           <AlertCircle className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
@@ -970,7 +1094,7 @@ export function TenantSettingsForm({
         </div>
 
         <div className="space-y-6 lg:col-span-5">
-          {/* Paket & Cabang (read-only entitlement) */}
+          {/* Paket & Cabang (informasi kuota hanya-baca dari server) */}
           <section
             aria-labelledby="settings-plan-heading"
             className="space-y-4 rounded-xl border border-border bg-card p-6"

@@ -1,3 +1,18 @@
+/**
+ * @file pos-workspace.tsx
+ * Orkestrator utama (Client Component) layar kasir `/pos`.
+ *
+ * Tanggung jawab utama:
+ * - Menyatukan seluruh sub-komponen POS (`PosTopBar`, `PosCatalogGrid`, `PosCartPanel`,
+ *   `PosPaymentDialog`, `PosReceiptDialog`, dan `PosShiftDialog`).
+ * - Menyimpan keranjang dan mode tampilan katalog secara persisten di `localStorage` via
+ *   `useSyncExternalStore`, serta menyinkronkannya (rekonsiliasi) terhadap harga dan stok server terbaru.
+ * - Mengelola pergantian cabang/outlet (dengan konfirmasi pengosongan keranjang dan pembatalan
+ *   request lama melalui `AbortController`).
+ * - Menangani pintasan keyboard global (`Ctrl+K`, `F2`, `/`, `F4`), pencocokan barcode/SKU (`Enter`),
+ *   manipulasi kuantitas desimal/bulat, fitur "Urungkan" saat hapus cepat, dan kunci idempotensi
+ *   checkout (UUIDv7) agar transaksi aman dari klik ganda maupun retry.
+ */
 "use client";
 
 import { useRouter } from "next/navigation";
@@ -60,6 +75,7 @@ import {
   type SerializedShift,
 } from "./pos-types";
 
+/** Bentuk item katalog yang diterima dari respons `GET /api/items`. */
 interface ApiCatalogItemPayload {
   id: string;
   categoryId: string | null;
@@ -77,26 +93,48 @@ interface ApiCatalogItemPayload {
   isFavorite: boolean;
 }
 
+/** Bentuk payload ringkasan stok outlet dari respons `GET /api/stock?outletId=...`. */
 interface ApiStockOverviewPayload {
+  /** Daftar saldo stok per item dalam format string desimal. */
   items?: Array<{
     itemId: string;
     quantity: string;
   }>;
 }
 
+/**
+ * Properti komponen {@link PosWorkspace} yang dipasok dari Server Component `src/app/pos/page.tsx`.
+ */
 interface PosWorkspaceProps {
+  /** Nama pengguna/kasir yang sedang masuk. */
   userName: string;
+  /** Email pengguna/kasir. */
   userEmail: string;
+  /** Peran RBAC pengguna untuk mengontrol akses menu dan tautan Katalog. */
   userRole: UserRole;
+  /** Informasi toko dan konfigurasi modul aktif (`moduleStock`, `moduleShift`). */
   tenant: PosTenantInfo;
+  /** Daftar outlet yang boleh dioperasikan pengguna. */
   outlets: PosOutletOption[];
+  /** ID outlet awal yang dipilih di server. */
   initialOutletId: string;
+  /** Daftar produk aktif awal beserta saldo stok outlet awal. */
   initialItems: PosCatalogItem[];
+  /** Daftar kategori produk awal. */
   initialCategories: PosCategoryOption[];
+  /** Daftar metode pembayaran aktif. */
   paymentMethods: PosPaymentMethod[];
+  /** Data shift aktif awal di outlet tersebut, atau `null` jika belum dibuka. */
   initialShift: SerializedShift | null;
 }
 
+/**
+ * Mengecek apakah target event keyboard adalah elemen input teks sehingga shortcut
+ * satu karakter seperti `/` tidak membajak ketikan kasir.
+ *
+ * @param target Elemen DOM sumber event.
+ * @returns `true` jika fokus sedang berada di input, textarea, select, atau elemen `contentEditable`.
+ */
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
     return false;
@@ -110,6 +148,13 @@ function isEditableElement(target: EventTarget | null): boolean {
   );
 }
 
+/**
+ * Mengonversi saldo stok mentah string dari API menjadi bilangan bulat skala millis.
+ *
+ * @param trackStock Apakah stok item ini dilacak.
+ * @param rawQuantity String stok dari API `/api/stock`.
+ * @returns Stok dalam millis (`null` bila tidak dilacak, `0` bila belum ada catatan/gagal diparse).
+ */
 function parseOutletStockMillis(
   trackStock: boolean,
   rawQuantity: string | undefined,
@@ -127,11 +172,24 @@ function parseOutletStockMillis(
   }
 }
 
+/**
+ * Mendaftarkan listener event `storage` agar perubahan `localStorage` dari tab browser lain
+ * ikut memicu pembaruan snapshot di `useSyncExternalStore`.
+ *
+ * @param callback Fungsi pemicu re-render dari React.
+ * @returns Fungsi cleanup untuk melepas listener `storage`.
+ */
 function subscribeStorageEvents(callback: () => void): () => void {
   window.addEventListener("storage", callback);
   return () => window.removeEventListener("storage", callback);
 }
 
+/**
+ * Membaca nilai satu kunci dari `localStorage` secara aman (tahan error mode privat).
+ *
+ * @param key Kunci `localStorage` yang dibaca.
+ * @returns Isi string tersimpan, atau `null` bila kosong/tidak dapat diakses.
+ */
 function getStorageItemSnapshot(key: string): string | null {
   try {
     return window.localStorage.getItem(key);
@@ -140,14 +198,23 @@ function getStorageItemSnapshot(key: string): string | null {
   }
 }
 
+/** Snapshot SSR kosong untuk data keranjang `localStorage` agar bebas hydration mismatch. */
 function getStorageServerSnapshot(): null {
   return null;
 }
 
+/** Snapshot SSR default mode tampilan katalog (`"compact"`). */
 function getViewModeServerSnapshot(): PosViewMode {
   return "compact";
 }
 
+/**
+ * Menghitung total tagihan keranjang sementara di sisi klien dengan helper uang presisi.
+ * Server tetap menghitung ulang total resmi saat checkout disimpan.
+ *
+ * @param lines Daftar baris keranjang saat ini.
+ * @returns Total nominal dalam Rupiah bulat.
+ */
 function getCartTotalAmount(lines: PosCartLine[]): number {
   if (lines.length === 0) {
     return 0;
@@ -160,6 +227,12 @@ function getCartTotalAmount(lines: PosCartLine[]): number {
   ).total;
 }
 
+/**
+ * Komponen utama ruang kerja kasir POS yang mengelola seluruh state transaksi di sisi klien.
+ *
+ * @param props Data awal outlet, katalog, kategori, metode bayar, dan shift dari server.
+ * @returns Seluruh antarmuka layar kasir `/pos`.
+ */
 export function PosWorkspace({
   userName,
   userEmail,
@@ -181,6 +254,8 @@ export function PosWorkspace({
   );
   const [selectedCategoryId, setSelectedCategoryId] = useState(ALL_CATEGORIES_TAB);
   const [searchQuery, setSearchQuery] = useState("");
+  // `cartOverride` menyimpan state keranjang hasil interaksi sesi ini per outlet;
+  // bila belum ada override, UI membaca snapshot `localStorage` yang sudah direkonsiliasi.
   const [cartOverride, setCartOverride] = useState<{
     outletId: string;
     lines: PosCartLine[];
@@ -189,6 +264,8 @@ export function PosWorkspace({
     tenantId: string;
     mode: PosViewMode;
   } | null>(null);
+  // Kunci idempotensi UUIDv7 dibuat satu kali per sesi keranjang/checkout dan di-reset
+  // setiap kali keranjang berubah atau transaksi berhasil agar retry tetap aman.
   const [checkoutIdempotencyKey, setCheckoutIdempotencyKey] = useState<
     string | null
   >(null);
@@ -268,6 +345,8 @@ export function PosWorkspace({
       ? cartOverride.lines
       : persistedCartState.lines;
 
+  // Ref digunakan di callback asinkron (mis. toast "Urungkan") agar selalu membaca nilai terbaru
+  // tanpa terjebak closure basi (stale closure).
   const cartLinesRef = useRef<PosCartLine[]>(cartLines);
   const selectedOutletIdRef = useRef<string>(selectedOutletId);
 
@@ -348,6 +427,8 @@ export function PosWorkspace({
     };
   }, []);
 
+  // Sinkronkan kembali `localStorage` bila data tersimpan sebelumnya tidak rapi atau
+  // berubah setelah direkonsiliasi terhadap katalog/stok terbaru.
   useEffect(() => {
     if (cartOverride && cartOverride.outletId === selectedOutletId) {
       return;
@@ -362,6 +443,11 @@ export function PosWorkspace({
     );
   }, [cartOverride, persistedCartState, selectedOutletId, tenant.id]);
 
+  /**
+   * Memuat ulang katalog produk, saldo stok outlet, dan status shift secara paralel.
+   * Membatalkan request sebelumnya dengan `AbortController` agar respons outlet lama tidak
+   * menimpa state outlet yang baru dipilih kasir (mencegah race condition).
+   */
   const loadOutletState = useCallback(
     async (outletId: string, showLoadingSkeleton: boolean) => {
       outletReloadControllerRef.current?.abort();
@@ -415,6 +501,7 @@ export function PosWorkspace({
           { shift?: SerializedShift | null },
         ];
 
+        // Gunakan `Map` agar pencocokan stok ke setiap produk katalog berjalan O(1).
         const stockMap = new Map<string, string>();
         for (const stockItem of stockData.items ?? []) {
           stockMap.set(stockItem.itemId, stockItem.quantity);
@@ -437,6 +524,7 @@ export function PosWorkspace({
         setCatalogError(null);
 
         if (showLoadingSkeleton) {
+          // Saat berpindah outlet, pulihkan keranjang tersimpan milik outlet tujuan lalu rekonsiliasi.
           const savedForOutlet = readPosCartFromStorage(tenant.id, outletId);
           const restoredLines = reconcilePosCartWithCatalog(
             savedForOutlet,
@@ -448,6 +536,7 @@ export function PosWorkspace({
             writePosCartToStorage(tenant.id, outletId, restoredLines);
           }
         } else {
+          // Saat sinkronisasi latar belakang (mis. setelah checkout), perbarui stok/harga keranjang aktif.
           setCartOverride((prev) => {
             if (!prev || prev.outletId !== outletId || prev.lines.length === 0) {
               return prev;
@@ -482,6 +571,10 @@ export function PosWorkspace({
     [handleSessionExpired, tenant.id, tenant.moduleStock],
   );
 
+  /**
+   * Menjalankan perpindahan outlet secara penuh: membersihkan keranjang outlet asal,
+   * menutup modal aktif, mereset kunci idempotensi, lalu memuat katalog/stok/shift outlet tujuan.
+   */
   const commitOutletSwitch = useCallback(
     (nextOutletId: string) => {
       clearPosCartStorage(tenant.id, selectedOutletId);
@@ -499,6 +592,10 @@ export function PosWorkspace({
     [focusSearchInput, loadOutletState, selectedOutletId, tenant.id],
   );
 
+  /**
+   * Menangani permintaan ganti outlet; bila keranjang masih berisi item, tampilkan dialog
+   * konfirmasi terlebih dahulu agar transaksi sementara tidak hilang tanpa sengaja.
+   */
   const handleOutletChange = useCallback(
     (nextOutletId: string) => {
       if (nextOutletId === selectedOutletId) {
@@ -513,6 +610,11 @@ export function PosWorkspace({
     [cartLines.length, commitOutletSwitch, selectedOutletId],
   );
 
+  /**
+   * Menambahkan item ke keranjang (atau menaikkan jumlah +1 unit bila sudah ada).
+   * Memeriksa status buka shift, batas maksimal baris (`MAX_SALE_LINES`), dan sisa stok outlet;
+   * untuk barang desimal yang stoknya < 1 unit, otomatis memasukkan sisa stok yang tersedia.
+   */
   const handleAddItem = useCallback(
     (item: PosCatalogItem) => {
       if (tenant.moduleShift && !currentShift) {
@@ -626,6 +728,9 @@ export function PosWorkspace({
     ],
   );
 
+  /**
+   * Mengubah jumlah baris sebesar `deltaWhole` unit penuh (mis. `+1` atau `-1`) sambil menjaga batas stok.
+   */
   const handleStepLine = useCallback(
     (itemId: string, deltaWhole: number) => {
       const target = cartLines.find((line) => line.itemId === itemId);
@@ -677,6 +782,9 @@ export function PosWorkspace({
     [cartLines, commitCartLines, tenant.moduleStock],
   );
 
+  /**
+   * Menetapkan kuantitas baris secara langsung (termasuk pecahan/desimal) yang sudah divalidasi input.
+   */
   const handleSetLineQuantity = useCallback(
     (itemId: string, nextQuantity: string) => {
       const target = cartLines.find((line) => line.itemId === itemId);
@@ -734,6 +842,10 @@ export function PosWorkspace({
     [announceCartChange, cartLines, commitCartLines],
   );
 
+  /**
+   * Menghapus item secara langsung tanpa dialog konfirmasi dan menampilkan toast "Urungkan"
+   * yang mampu memulihkan baris ke indeks semula selama kasir belum berpindah outlet.
+   */
   const handleQuickRemoveLine = useCallback(
     (removedLine: PosCartLine) => {
       const originalIndex = cartLines.findIndex(
@@ -799,6 +911,11 @@ export function PosWorkspace({
     setCartAnnouncement("Keranjang dikosongkan");
   }, [clearCurrentOutletCart]);
 
+  /**
+   * Menangani tombol `Enter` di kolom pencarian/barcode:
+   * memprioritaskan kecocokan persis barcode lalu SKU untuk langsung menambah item ke keranjang,
+   * atau menampilkan pesan error jika tidak ada produk yang cocok sama sekali.
+   */
   const handleSearchEnter = useCallback(() => {
     const trimmed = searchQuery.trim();
     if (!trimmed) {
@@ -833,6 +950,10 @@ export function PosWorkspace({
     }
   }, [catalogItems, focusSearchInput, handleAddItem, searchQuery]);
 
+  /**
+   * Membuka modal pembayaran setelah memastikan keranjang tidak kosong dan shift sudah dibuka.
+   * Membuat `checkoutIdempotencyKey` (UUIDv7) bila belum tersedia agar pengiriman aman dari duplikasi.
+   */
   const handleOpenPayment = useCallback(() => {
     if (cartLines.length === 0) {
       return;
@@ -855,6 +976,10 @@ export function PosWorkspace({
     tenant.moduleShift,
   ]);
 
+  /**
+   * Menindaklanjuti transaksi sukses: kosongkan keranjang, reset kunci idempotensi,
+   * buka pratinjau struk, dan segarkan saldo stok serta shift di latar belakang.
+   */
   const handleSaleCreated = useCallback(
     (sale: SerializedCheckoutSale) => {
       clearCurrentOutletCart();
@@ -872,6 +997,12 @@ export function PosWorkspace({
     focusSearchInput();
   }, [focusSearchInput]);
 
+  /**
+   * Pintasan keyboard global layar kasir:
+   * - `Ctrl+K` / `Cmd+K`: buka/tutup dialog pencarian cepat (selama modal transaksi tidak terbuka).
+   * - `F2` atau `/` (di luar kolom input): fokus ke kolom pencarian/scanner barcode.
+   * - `F4`: buka modal pembayaran (checkout).
+   */
   useEffect(() => {
     function onGlobalKeyDown(event: globalThis.KeyboardEvent) {
       const modalActive =

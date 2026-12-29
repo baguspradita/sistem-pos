@@ -1,3 +1,11 @@
+/**
+ * @file Komponen navigasi tab (`Tabs`) bergaya shadcn/ui berbasis Radix UI.
+ *
+ * File ini memakai `"use client"` karena mengelola perpindahan tab aktif dan
+ * navigasi keyboard (panah kiri/kanan atau atas/bawah) di browser. Mendukung
+ * orientasi horizontal/vertikal serta dua varian tampilan daftar tab (`default`
+ * dan `line`).
+ */
 "use client"
 
 import * as React from "react"
@@ -5,6 +13,16 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
 import { Tabs as TabsPrimitive } from "radix-ui"
 
+/**
+ * Komponen akar yang menyimpan state tab aktif dan arah tata letak (`orientation`).
+ *
+ * Memakai `group/tabs` sehingga komponen anak dapat menyesuaikan gaya otomatis
+ * berdasarkan `data-orientation` (`horizontal` atau `vertical`).
+ *
+ * @param props - Props standar `TabsPrimitive.Root`.
+ * @param props.orientation - Arah susunan tab: `"horizontal"` (bawaan) atau `"vertical"`.
+ * @returns Provider root navigasi tab.
+ */
 function Tabs({
   className,
   orientation = "horizontal",
@@ -23,6 +41,12 @@ function Tabs({
   )
 }
 
+/**
+ * Definisi varian CSS (`class-variance-authority`) untuk komponen {@link TabsList}.
+ *
+ * - `"default"`: tab berbentuk pill di atas wadah berlatar `bg-muted`.
+ * - `"line"`: tab minimalis transparan dengan garis indikator aktif di bawah/samping.
+ */
 const tabsListVariants = cva(
   "group/tabs-list inline-flex w-fit items-center justify-center rounded-lg p-1 text-muted-foreground group-data-horizontal/tabs:min-h-11 group-data-horizontal/tabs:h-auto group-data-vertical/tabs:h-fit group-data-vertical/tabs:flex-col data-[variant=line]:rounded-none",
   {
@@ -38,6 +62,15 @@ const tabsListVariants = cva(
   }
 )
 
+/**
+ * Baris atau kolom wadah untuk kumpulan tombol {@link TabsTrigger}.
+ *
+ * Menetapkan `min-h-11` (44px) pada orientasi horizontal agar nyaman disentuh.
+ *
+ * @param props - Props standar `TabsPrimitive.List` ditambah varian visual.
+ * @param props.variant - Pilihan gaya daftar tab: `"default"` (bawaan) atau `"line"`.
+ * @returns Kontainer daftar pemicu tab.
+ */
 function TabsList({
   className,
   variant = "default",
@@ -54,6 +87,15 @@ function TabsList({
   )
 }
 
+/**
+ * Satu tombol pemicu untuk mengaktifkan panel {@link TabsContent} yang sesuai (`value`).
+ *
+ * Menggunakan `min-h-11` (44px) sebagai target sentuh ramah mobile, serta
+ * pseudo-elemen `after:` untuk menggambar garis aktif khusus varian `"line"`.
+ *
+ * @param props - Props standar `TabsPrimitive.Trigger` (wajib menyertakan `value`).
+ * @returns Elemen tombol tab.
+ */
 function TabsTrigger({
   className,
   ...props
@@ -73,6 +115,12 @@ function TabsTrigger({
   )
 }
 
+/**
+ * Panel konten yang hanya ditampilkan ketika tab dengan `value` yang sama sedang aktif.
+ *
+ * @param props - Props standar `TabsPrimitive.Content` (wajib menyertakan `value`).
+ * @returns Elemen isi tab.
+ */
 function TabsContent({
   className,
   ...props
