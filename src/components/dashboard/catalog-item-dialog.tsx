@@ -1,3 +1,29 @@
+/**
+ * Dialog (modal) tambah & edit item katalog (`/dashboard/catalog`).
+ *
+ * File ini adalah **Client Component** karena diawali directive `"use client"`.
+ * Artinya kode ini dijalankan di browser pengguna agar bisa menangani interaksi
+ * seperti mengetik di form, memilih kategori, mengunggah foto, dan menampilkan
+ * notifikasi secara langsung tanpa memuat ulang seluruh halaman.
+ *
+ * Alur koneksi komponen di Next.js App Router:
+ * 1. Halaman server `src/app/dashboard/catalog/page.tsx` mengambil data awal
+ *    (daftar item, kategori, satuan, dan status modul stok) dari database.
+ * 2. Data tersebut dikirim ke Client Component `CatalogManagement`.
+ * 3. Saat pengguna menekan tombol tambah atau edit, `CatalogManagement`
+ *    membuka `CatalogItemDialog` ini dan menyediakan callback `onSaved`.
+ *
+ * Endpoint API yang dipanggil oleh komponen ini:
+ * - `GET /api/items/next-sku`: mengambil pratinjau SKU otomatis per kategori.
+ * - `POST /api/items/[id]/image`: mengunggah file foto menu (memakai `FormData`).
+ * - `DELETE /api/items/[id]/image`: menghapus foto menu yang sudah tersimpan.
+ * - `POST /api/items`: menyimpan item baru (mode tambah).
+ * - `PATCH /api/items/[id]`: memperbarui item yang sudah ada (mode edit).
+ *
+ * Sebelum dikirim ke server, data form divalidasi terlebih dahulu memakai
+ * **Zod** (`createItemSchema` / `updateItemSchema`) agar pengguna langsung
+ * mendapat pesan error yang jelas jika ada isian yang keliru.
+ */
 "use client";
 
 import {
@@ -60,32 +86,65 @@ import {
   type SerializedUnit,
 } from "./catalog-types";
 
+/**
+ * Props (data dan callback dari komponen induk `CatalogManagement`) untuk
+ * mengatur dialog tambah/edit item katalog.
+ */
 interface CatalogItemDialogProps {
+  /** Status buka/tutup modal dialog (`true` = tampil, `false` = tersembunyi). */
   open: boolean;
+  /** Callback saat modal diminta buka atau tutup oleh pengguna/sistem. */
   onOpenChange: (open: boolean) => void;
+  /** Data item yang sedang diedit, atau `null` jika sedang menambah item baru. */
   editingItem: SerializedItemSummary | null;
+  /** Daftar kategori milik usaha untuk dropdown pilihan kategori. */
   categories: SerializedCategory[];
+  /** Daftar satuan (misalnya pcs, cup, porsi) untuk dropdown satuan wajib. */
   units: SerializedUnit[];
+  /** Menandakan apakah fitur/modul pelacakan stok usaha sedang aktif. */
   moduleStock: boolean;
+  /**
+   * Callback setelah item atau fotonya berhasil disimpan/dihapus di server.
+   * Komponen induk memakainya untuk memuat ulang daftar katalog.
+   */
   onSaved: (item: SerializedItemSummary, isEdit: boolean) => void;
 }
 
+// Nilai khusus dropdown kategori ketika item tidak dikelompokkan ke kategori
+// mana pun. Nantinya nilai ini diubah menjadi `null` saat dikirim ke API.
 const NO_CATEGORY_VALUE = "none";
+// Tipe item bawaan saat membuat item baru adalah `"barang"` (fisik), bukan `"jasa"`.
 const DEFAULT_ITEM_TYPE: ItemType = "barang";
+// `Set` dipakai agar pengecekan format file gambar (MIME type) cepat dan rapi.
 const ALLOWED_ITEM_IMAGE_MIME_TYPES = new Set([
   "image/png",
   "image/jpeg",
   "image/webp",
 ]);
+// Cadangan pengecekan lewat ekstensi nama file jika browser tidak mengisi `file.type`.
 const ALLOWED_ITEM_IMAGE_EXTENSION_PATTERN = /\.(png|jpe?g|webp)$/i;
 const IMAGE_URL_TOO_LONG_MESSAGE = `URL foto item maksimal ${MAX_ITEM_IMAGE_URL_LENGTH} karakter`;
 const IMAGE_URL_INVALID_MESSAGE =
   "URL foto harus berupa /images/menu/..., tautan https://..., atau foto hasil unggahan yang valid";
 
+/**
+ * Hasil operasi unggah foto menu.
+ * Pola union seperti ini (`ok: true` atau `ok: false`) memudahkan TypeScript
+ * memastikan kita hanya mengakses `imageUrl` saat unggahan sukses, dan `error`
+ * saat gagal.
+ */
 type UploadItemImageResult =
   | { ok: true; imageUrl: string }
   | { ok: false; error: string };
 
+/**
+ * Memeriksa apakah file foto menu yang dipilih pengguna memenuhi syarat
+ * sebelum dikirim ke server (format PNG/JPEG/WebP, tidak kosong, dan ukuran
+ * tidak melebihi batas maksimal).
+ *
+ * @param file File gambar yang dipilih dari input `<input type="file">`.
+ * @returns Pesan error berbahasa Indonesia jika tidak valid, atau `null` jika valid.
+ */
 function validateItemImageFile(file: File): string | null {
   const normalizedType = file.type.trim().toLowerCase();
   if (normalizedType.length > 0) {
@@ -107,11 +166,22 @@ function validateItemImageFile(file: File): string | null {
   return null;
 }
 
+/**
+ * Mengunggah satu file foto menu ke endpoint `POST /api/items/[id]/image`.
+ *
+ * Menggunakan `FormData` (format standar browser untuk mengirim file biner
+ * lewat HTTP multipart, bukan JSON biasa).
+ *
+ * @param itemId ID item yang sudah ada di database.
+ * @param file File gambar yang sudah lolos validasi.
+ * @returns Objek hasil unggah berisi `imageUrl` saat sukses atau pesan `error` saat gagal.
+ */
 async function uploadItemImageFile(
   itemId: string,
   file: File,
 ): Promise<UploadItemImageResult> {
   try {
+    // Bungkus file ke `FormData` dengan nama field `"file"` sesuai yang dibaca API.
     const formData = new FormData();
     formData.append("file", file);
 
@@ -120,6 +190,7 @@ async function uploadItemImageFile(
       body: formData,
     });
 
+    // Jika respons bukan JSON valid, fallback ke `{}` agar tidak memicu crash.
     const payload = (await response.json().catch(() => ({}))) as {
       imageUrl?: string | null;
       error?: string;
@@ -141,6 +212,13 @@ async function uploadItemImageFile(
   }
 }
 
+/**
+ * Memvalidasi URL foto menu yang diketik manual oleh pengguna.
+ * Kolom URL bersifat opsional sehingga teks kosong dianggap valid (`null`).
+ *
+ * @param trimmedValue Nilai URL yang sudah dibersihkan dari spasi di awal/akhir.
+ * @returns Pesan error jika terlalu panjang atau polanya tidak aman, selain itu `null`.
+ */
 function getImageUrlValidationError(trimmedValue: string): string | null {
   if (trimmedValue.length === 0) {
     return null;
@@ -151,6 +229,15 @@ function getImageUrlValidationError(trimmedValue: string): string | null {
   return isSafeItemImageUrl(trimmedValue) ? null : IMAGE_URL_INVALID_MESSAGE;
 }
 
+/**
+ * Menentukan ID satuan awal untuk form.
+ * - Mode edit: pakai satuan milik item yang sedang diedit.
+ * - Mode tambah: prioritaskan satuan `"pcs"` jika tersedia, lalu satuan pertama.
+ *
+ * @param editingItem Item yang sedang diedit, atau `null` saat tambah item baru.
+ * @param units Daftar satuan yang tersedia di usaha.
+ * @returns ID satuan bawaan, atau string kosong jika belum ada satuan sama sekali.
+ */
 function resolveDefaultUnitId(
   editingItem: SerializedItemSummary | null,
   units: readonly SerializedUnit[],
@@ -162,6 +249,15 @@ function resolveDefaultUnitId(
   return pcsUnit?.id ?? units[0]?.id ?? "";
 }
 
+/**
+ * Mengubah daftar error hasil validasi **Zod** menjadi objek yang dikelompokkan
+ * per nama field (misalnya `{ name: ["Nama wajib diisi"], price: [...] }`).
+ * Bentuk ini sama dengan format `details` error dari server agar pesan error
+ * bisa langsung ditampilkan tepat di bawah masing-masing input.
+ *
+ * @param issues Daftar temuan error (`validation.error.issues`) dari `safeParse`.
+ * @returns Objek dictionary berisi array pesan error per field (atau `_form` untuk error umum).
+ */
 function mapZodIssuesToFieldErrors(
   issues: ReadonlyArray<{ path: readonly PropertyKey[]; message: string }>,
 ): Record<string, string[]> {
@@ -176,15 +272,37 @@ function mapZodIssuesToFieldErrors(
   return details;
 }
 
+/**
+ * Props internal untuk isi form di dalam modal `CatalogItemDialog`.
+ * Dipisah dari wrapper `Dialog` agar seluruh state form bisa di-reset otomatis
+ * lewat prop `key` React setiap kali modal berpindah antara mode tambah dan edit.
+ */
 interface CatalogItemFormBodyProps {
+  /** Data item yang diedit, atau `null` untuk mode tambah item baru. */
   editingItem: SerializedItemSummary | null;
+  /** Daftar kategori pilihan untuk item. */
   categories: SerializedCategory[];
+  /** Daftar satuan pilihan untuk item. */
   units: SerializedUnit[];
+  /** Status aktif/tidaknya modul stok pada pengaturan usaha. */
   moduleStock: boolean;
+  /** Callback untuk menutup dialog modal. */
   onClose: () => void;
+  /** Callback untuk memberi tahu induk bahwa item/foto berhasil berubah. */
   onSaved: (item: SerializedItemSummary, isEdit: boolean) => void;
 }
 
+/**
+ * Isi form tambah dan edit item katalog.
+ *
+ * Komponen ini menyimpan seluruh state input (`useState`), mengambil pratinjau
+ * SKU otomatis (`useEffect` + `AbortController`), mengelola pratinjau serta
+ * unggah/hapus foto menu, lalu memvalidasi dan mengirim data ke API saat form
+ * disubmit.
+ *
+ * @param props Data awal item, opsi dropdown, status modul stok, dan callback.
+ * @returns Elemen `<form>` lengkap yang dirender di dalam `DialogContent`.
+ */
 function CatalogItemFormBody({
   editingItem,
   categories,
@@ -195,8 +313,13 @@ function CatalogItemFormBody({
 }: CatalogItemFormBodyProps) {
   const isEdit = editingItem !== null;
   const itemType: ItemType = editingItem?.type ?? DEFAULT_ITEM_TYPE;
+  // Item bertipe `"jasa"` tidak memiliki stok fisik sehingga pelacakan stok selalu nonaktif.
   const isServiceItem = itemType === "jasa";
 
+  // `useState` adalah hook React untuk menyimpan data yang bisa memicu render ulang.
+  // Dengan memberikan fungsi `() => ({ ... })` (lazy initializer), snapshot nilai
+  // awal hanya dihitung sekali saat form pertama kali dibuka sehingga aman dipakai
+  // sebagai pembanding apakah ada perubahan (`isDirty`).
   const [initialSnapshot] = useState(() => ({
     name: editingItem?.name ?? "",
     sku: editingItem?.sku ?? "",
@@ -216,16 +339,22 @@ function CatalogItemFormBody({
   const initialSku = initialSnapshot.sku;
   const initialCategoryId = initialSnapshot.categoryId;
 
+  // State nilai field form yang diedit pengguna.
   const [name, setName] = useState(initialSnapshot.name);
   const [suggestedAutoSku, setSuggestedAutoSku] = useState<string | null>(null);
   const [loadingAutoSku, setLoadingAutoSku] = useState<boolean>(false);
   const [barcode, setBarcode] = useState(initialSnapshot.barcode);
   const [imageUrl, setImageUrl] = useState(initialSnapshot.imageUrl);
+  // `savedImageUrl` mencatat URL foto yang benar-benar sudah tersimpan di server,
+  // terpisah dari `imageUrl` yang bisa berubah saat pengguna mengetik URL manual.
   const [savedImageUrl, setSavedImageUrl] = useState(initialSnapshot.imageUrl);
+  // Khusus mode tambah: file foto ditahan sementara di memori sampai item punya ID.
   const [pendingImageFile, setPendingImageFile] = useState<File | null>(null);
+  // URL sementara (`blob:...`) untuk menampilkan pratinjau file lokal sebelum diunggah.
   const [pendingPreviewUrl, setPendingPreviewUrl] = useState<string | null>(
     null,
   );
+  // Menyimpan URL gambar yang gagal dimuat agar bisa menampilkan ikon pengganti.
   const [brokenImageUrl, setBrokenImageUrl] = useState<string | null>(null);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [isDeletingImage, setIsDeletingImage] = useState(false);
@@ -242,16 +371,28 @@ function CatalogItemFormBody({
     initialSnapshot.isFavorite,
   );
 
+  // State proses simpan dan pesan error validasi (umum maupun per field).
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
+  // `useRef` menyimpan referensi nilai tanpa memicu render ulang saat berubah.
+  // Dipakai untuk memicu `<input type="file">` tersembunyi dari tombol khusus.
   const imageFileInputRef = useRef<HTMLInputElement | null>(null);
+  // Menyimpan URL pratinjau `blob:...` aktif agar fungsi cleanup bisa membebaskannya
+  // dengan nilai terbaru meskipun komponen sudah akan di-unmount.
   const pendingPreviewUrlRef = useRef<string | null>(null);
 
+  // Aturan SKU otomatis:
+  // - Pada mode edit, jika item sudah punya SKU dan kategorinya tidak diubah,
+  //   SKU lama tetap dipertahankan agar referensi stok/transaksi tidak berubah.
+  // - Selain itu (item baru, SKU kosong, atau kategori berubah), sistem membuat SKU baru.
   const shouldKeepExistingSku =
     isEdit && initialSku !== "" && categoryId === initialCategoryId;
   const willAutoGenerateSku = !shouldKeepExistingSku;
 
+  // `isDirty` bernilai `true` jika ada perubahan yang belum disimpan dibanding
+  // `initialSnapshot`. Perubahan kategori saat mode edit ikut dihitung kotor
+  // karena memicu pembuatan ulang SKU otomatis (`willAutoGenerateSku`).
   const isDirty =
     name !== initialSnapshot.name ||
     (isEdit && willAutoGenerateSku) ||
@@ -264,6 +405,9 @@ function CatalogItemFormBody({
     trackStock !== initialSnapshot.trackStock ||
     isFavorite !== initialSnapshot.isFavorite;
 
+  // `useEffect` dengan dependency kosong `[]` hanya menjalankan fungsi return
+  // (cleanup) saat form ditutup/di-unmount. Kita memanggil `URL.revokeObjectURL`
+  // agar memori browser yang dipakai URL pratinjau lokal tidak bocor (memory leak).
   useEffect(() => {
     return () => {
       if (pendingPreviewUrlRef.current) {
@@ -273,6 +417,8 @@ function CatalogItemFormBody({
     };
   }, []);
 
+  // `useEffect` untuk memperingatkan pengguna (`beforeunload`) jika mencoba
+  // menutup atau me-refresh tab browser saat masih ada perubahan belum disimpan.
   useEffect(() => {
     if (!isDirty) {
       return;
@@ -284,11 +430,17 @@ function CatalogItemFormBody({
     }
 
     window.addEventListener("beforeunload", handleBeforeUnload);
+    // Hapus event listener saat `isDirty` kembali false atau modal ditutup.
     return () => {
       window.removeEventListener("beforeunload", handleBeforeUnload);
     };
   }, [isDirty]);
 
+  // `useEffect` untuk mengambil saran SKU berikutnya dari server setiap kali
+  // `willAutoGenerateSku` aktif atau kategori berubah.
+  // Kita memakai `AbortController` untuk membatalkan request sebelumnya jika
+  // pengguna mengganti kategori dengan cepat. Ini mencegah **race condition**
+  // (respons kategori lama yang datang terlambat menimpa SKU kategori terbaru).
   useEffect(() => {
     if (!willAutoGenerateSku) {
       return;
@@ -303,6 +455,7 @@ function CatalogItemFormBody({
     async function fetchNextAutoSku() {
       setLoadingAutoSku(true);
       try {
+        // `cache: "no-store"` memastikan browser selalu menanyakan urutan terbaru ke server.
         const response = await fetch(`/api/items/next-sku${query}`, {
           cache: "no-store",
           signal: controller.signal,
@@ -316,6 +469,7 @@ function CatalogItemFormBody({
         }
 
         const data = (await response.json()) as { sku?: unknown };
+        // Abaikan hasil jika request ini sudah dibatalkan saat menunggu JSON.
         if (controller.signal.aborted) {
           return;
         }
@@ -326,6 +480,7 @@ function CatalogItemFormBody({
           setSuggestedAutoSku(null);
         }
       } catch (error) {
+        // Error bertipe `AbortError` adalah hal normal saat kita sengaja membatalkan fetch.
         if (
           controller.signal.aborted ||
           (error instanceof Error && error.name === "AbortError")
@@ -341,11 +496,13 @@ function CatalogItemFormBody({
     }
 
     void fetchNextAutoSku();
+    // Cleanup: batalkan fetch yang masih berjalan saat kategori berganti atau modal ditutup.
     return () => {
       controller.abort();
     };
   }, [willAutoGenerateSku, categoryId]);
 
+  // Nilai turunan (dihitung ulang setiap render, tanpa perlu `useState` tambahan).
   const parsedPricePreview = parseNonNegativeInteger(priceInput);
   const selectedCategoryName =
     categoryId === NO_CATEGORY_VALUE
@@ -356,6 +513,7 @@ function CatalogItemFormBody({
   const trimmedImageUrl = imageUrl.trim();
   const isImageUrlSafe = isSafeItemImageUrl(trimmedImageUrl);
   const imageUrlClientError = getImageUrlValidationError(trimmedImageUrl);
+  // Prioritaskan error dari server (`fieldErrors`), lalu error validasi lokal.
   const imageUrlError = fieldErrors.imageUrl?.[0] ?? imageUrlClientError;
   const activePreviewUrl =
     pendingPreviewUrl ?? (isImageUrlSafe ? trimmedImageUrl : null);
@@ -365,8 +523,12 @@ function CatalogItemFormBody({
   const hasSavedImage = isEdit && savedImageUrl.length > 0;
   const hasAnyPhoto = isPendingPreview || imageUrl.length > 0 || hasSavedImage;
   const isImageBusy = isUploadingImage || isDeletingImage;
+  // Gabungkan status sibuk form dan foto agar semua kontrol terkait ikut terkunci.
   const isFormBusy = isSubmitting || isImageBusy;
 
+  // Mengganti atau menghapus file foto lokal yang sedang antre untuk diunggah.
+  // URL lama selalu dibebaskan (`URL.revokeObjectURL`) sebelum membuat URL baru
+  // (`URL.createObjectURL`) agar memori browser tetap bersih.
   function replacePendingImage(file: File | null) {
     if (pendingPreviewUrlRef.current) {
       URL.revokeObjectURL(pendingPreviewUrlRef.current);
@@ -383,6 +545,8 @@ function CatalogItemFormBody({
     setPendingPreviewUrl(null);
   }
 
+  // Menangani perubahan kategori dan langsung mengosongkan pratinjau SKU lama
+  // agar pengguna tidak melihat SKU dari kategori sebelumnya saat loading.
   function handleCategoryChange(nextCategoryId: string) {
     if (nextCategoryId === categoryId) {
       return;
@@ -391,6 +555,7 @@ function CatalogItemFormBody({
     setSuggestedAutoSku(null);
   }
 
+  // Menghapus pesan error khusus field `imageUrl` tanpa menghapus error field lain.
   function clearImageUrlFieldError() {
     setFieldErrors((previous) => {
       if (!previous.imageUrl) {
@@ -402,6 +567,8 @@ function CatalogItemFormBody({
     });
   }
 
+  // Saat pengguna mengetik URL foto secara manual, batalkan file lokal yang
+  // sedang antre supaya tidak ada dua sumber foto yang saling bertabrakan.
   function handleImageUrlChange(nextValue: string) {
     if (pendingImageFile !== null || pendingPreviewUrl !== null) {
       replacePendingImage(null);
@@ -416,6 +583,11 @@ function CatalogItemFormBody({
     clearImageUrlFieldError();
   }
 
+  // Menangani pemilihan file dari komputer/HP:
+  // 1. Validasi format dan ukuran di sisi klien.
+  // 2. Mode edit (item sudah punya ID): langsung unggah ke `POST /api/items/[id]/image`.
+  // 3. Mode tambah (belum punya ID): tahan file sementara sebagai pratinjau lokal,
+  //    lalu unggah otomatis setelah item berhasil dibuat saat tombol Simpan diklik.
   async function handleImageFileChange(event: ChangeEvent<HTMLInputElement>) {
     const selectedFile = event.target.files?.[0];
     if (!selectedFile) {
@@ -428,6 +600,7 @@ function CatalogItemFormBody({
     const fileError = validateItemImageFile(selectedFile);
     if (fileError) {
       setImageUploadError(fileError);
+      // Kosongkan input file agar pengguna tetap bisa memilih ulang file yang sama.
       event.target.value = "";
       return;
     }
@@ -453,13 +626,17 @@ function CatalogItemFormBody({
       return;
     }
 
-    // Hold the selected file locally in create mode until the item receives an ID.
+    // Mode tambah: simpan file secara lokal dulu sampai item memperoleh ID dari server.
     replacePendingImage(selectedFile);
     setImageUrl("");
     setBrokenImageUrl(null);
     event.target.value = "";
   }
 
+  // Menghapus foto menu:
+  // - Jika item sedang diedit dan foto sudah tersimpan di server, kirim
+  //   request `DELETE /api/items/[id]/image` agar file fisik dan URL DB ikut terhapus.
+  // - Jika foto baru berupa pratinjau lokal atau URL belum disimpan, cukup reset state.
   async function handleRemoveImage() {
     if (isFormBusy) {
       return;
@@ -510,7 +687,11 @@ function CatalogItemFormBody({
     }
   }
 
+  // Menangani pengiriman form (`onSubmit`):
+  // validasi klien dengan Zod -> cegah double-submit -> kirim POST/PATCH ->
+  // (opsional) unggah foto tertunda -> tampilkan toast & refresh katalog.
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    // Hentikan perilaku bawaan browser yang me-refresh halaman saat form disubmit.
     event.preventDefault();
     setFormError(null);
     setFieldErrors({});
@@ -538,12 +719,18 @@ function CatalogItemFormBody({
       trackStock: isServiceItem ? false : trackStock,
       isFavorite,
     };
+    // Perbedaan payload SKU antara mode tambah (`POST`) dan mode edit (`PATCH`):
+    // - Tambah baru (`POST`): kirim `sku: null` agar server membuat SKU otomatis.
+    // - Edit + ganti kategori (`PATCH`): kirim `autoGenerateSku: true` agar SKU
+    //   dibuat ulang mengikuti awalan kategori yang baru.
+    // - Edit tanpa ganti kategori (`PATCH`): kirim `sku: initialSku` agar SKU lama tetap.
     const candidatePayload = isEdit
       ? willAutoGenerateSku
         ? { ...basePayload, autoGenerateSku: true }
         : { ...basePayload, sku: initialSku }
       : { ...basePayload, sku: null };
 
+    // `safeParse` dari Zod mengembalikan `{ success, data | error }` tanpa melempar exception.
     const validation = isEdit
       ? updateItemSchema.safeParse(candidatePayload)
       : createItemSchema.safeParse(candidatePayload);
@@ -557,6 +744,7 @@ function CatalogItemFormBody({
           imageUrlClientError ?? IMAGE_URL_INVALID_MESSAGE,
         ];
       }
+      // Beri pesan harga yang lebih spesifik untuk kasus kosong vs bukan bilangan bulat.
       if (priceInput.trim() === "") {
         mappedErrors.price = ["Harga jual wajib diisi."];
       } else if (parsedPrice === null) {
@@ -571,8 +759,11 @@ function CatalogItemFormBody({
       return;
     }
 
+    // Aktifkan kunci `isSubmitting` untuk mencegah double-submit (klik ganda)
+    // selama request simpan masih berjalan di jaringan.
     setIsSubmitting(true);
     try {
+      // Gunakan `PATCH` saat memperbarui item yang ada dan `POST` saat membuat baru.
       const endpoint = isEdit ? `/api/items/${editingItem.id}` : "/api/items";
       const method = isEdit ? "PATCH" : "POST";
 
@@ -586,6 +777,8 @@ function CatalogItemFormBody({
         item?: SerializedItemSummary;
       } & ApiErrorPayload;
 
+      // Tangani error HTTP dari server (mis. 400 validasi, 409 duplikat, 500 server)
+      // dan petakan `payload.details` agar error muncul di field yang bermasalah.
       if (!response.ok || !payload.item) {
         const message =
           payload.error ??
@@ -599,6 +792,8 @@ function CatalogItemFormBody({
         return;
       }
 
+      // Khusus mode tambah: jika pengguna sempat memilih file foto sebelum item
+      // dibuat, unggah foto tersebut sekarang menggunakan ID item yang baru turun.
       if (!isEdit && pendingImageFile) {
         setIsUploadingImage(true);
         const uploadResult = await uploadItemImageFile(
@@ -619,6 +814,8 @@ function CatalogItemFormBody({
           return;
         }
 
+        // Item sudah tersimpan meskipun unggah foto gagal, jadi pakai toast peringatan
+        // agar pengguna tahu datanya tidak hilang dan bisa mengunggah ulang lewat Edit.
         toast.warning(
           `Item "${payload.item.name}" berhasil disimpan, tetapi foto gagal diunggah (${uploadResult.error}). Anda dapat mengunggah ulang lewat Edit item.`,
         );
@@ -632,11 +829,13 @@ function CatalogItemFormBody({
           ? `Item "${payload.item.name}" berhasil diperbarui.`
           : `Item "${payload.item.name}" berhasil ditambahkan.`,
       );
+      // Beri tahu `CatalogManagement` agar tabel katalog dan data server disegarkan.
       onSaved(payload.item, isEdit);
       onClose();
     } catch {
       setFormError("Tidak dapat terhubung ke server.");
     } finally {
+      // Blok `finally` selalu dijalankan (sukses maupun gagal) agar tombol tidak terkunci selamanya.
       setIsUploadingImage(false);
       setIsSubmitting(false);
     }
@@ -644,6 +843,7 @@ function CatalogItemFormBody({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+      {/* Banner error umum form dan peringatan jika usaha belum memiliki satuan */}
       {formError ? (
         <Alert variant="destructive">
           <AlertCircle className="h-4 w-4" />
@@ -663,6 +863,7 @@ function CatalogItemFormBody({
         </Alert>
       ) : null}
 
+      {/* Bagian: Identitas Item (Satuan & Nama) */}
       <div className="space-y-1.5">
         <Label htmlFor="item-unit">Satuan</Label>
         <Select
@@ -703,6 +904,7 @@ function CatalogItemFormBody({
         ) : null}
       </div>
 
+      {/* Bagian: Kategori & Harga Jual */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor="item-category">Kategori (Opsional)</Label>
@@ -752,6 +954,7 @@ function CatalogItemFormBody({
         </div>
       </div>
 
+      {/* Bagian: SKU Otomatis & Barcode */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="min-w-0 space-y-1.5">
           <div className="flex min-h-5 items-center justify-between gap-2">
@@ -799,6 +1002,7 @@ function CatalogItemFormBody({
         </div>
       </div>
 
+      {/* Bagian: Foto Menu (Pratinjau, Unggah/Hapus File, dan Input URL Manual) */}
       <div className="space-y-3 rounded-xl border border-border bg-muted/30 p-3.5">
         <div className="space-y-0.5">
           <p className="text-sm font-medium text-foreground">
@@ -978,6 +1182,7 @@ function CatalogItemFormBody({
         </div>
       </div>
 
+      {/* Bagian: Pengaturan Stok & Item Favorit */}
       <div className="space-y-3 pt-1">
         <div className="flex min-h-11 items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 px-3.5 py-2.5">
           <div className="space-y-0.5">
@@ -1017,6 +1222,7 @@ function CatalogItemFormBody({
         </div>
       </div>
 
+      {/* Bagian: Tombol Aksi Modal (Batal & Simpan) */}
       <DialogFooter className="pt-2">
         <Button
           type="button"
@@ -1049,6 +1255,22 @@ function CatalogItemFormBody({
   );
 }
 
+/**
+ * Komponen dialog (modal) publik untuk menambah atau mengedit item katalog.
+ *
+ * Kenapa `CatalogItemFormBody` dipasang di dalam kondisi `{open ? ... : null}`
+ * dengan prop `key={editingItem?.id ?? "new-item"}`?
+ * - Di React, mengganti nilai `key` membuat komponen lama dibongkar (unmount)
+ *   dan komponen baru dibuat ulang dari nol (mount ulang).
+ * - Hasilnya, seluruh isi form, pesan error, dan pratinjau foto otomatis bersih
+ *   setiap kali pengguna berpindah dari "Tambah Item Baru" ke "Edit Item A" atau
+ *   "Edit Item B", tanpa perlu menulis `useEffect` reset state yang rawan bug.
+ * - Kondisi `open ? ... : null` juga memastikan cleanup (pembatalan fetch SKU
+ *   dan pembersihan URL pratinjau foto) langsung berjalan saat modal ditutup.
+ *
+ * @param props Status buka/tutup modal, item yang diedit, data referensi, dan callback simpan.
+ * @returns Komponen modal `Dialog` yang membungkus `CatalogItemFormBody`.
+ */
 export function CatalogItemDialog({
   open,
   onOpenChange,

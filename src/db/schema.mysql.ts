@@ -1,3 +1,37 @@
+/**
+ * Skema Database MySQL (Drizzle ORM) untuk Aplikasi POS UMKM.
+ *
+ * File ini mendefinisikan seluruh model relasional yang terdiri dari 20 tabel:
+ * - Inti tenant & akses (6): `tenants`, `outlets`, `users`, `user_outlets`,
+ *   `user_sessions`, `login_attempts`.
+ * - Katalog & harga (4): `units`, `categories`, `items`, `price_history`.
+ * - Pembayaran & shift (2): `payment_methods`, `shifts`.
+ * - Transaksi penjualan (4): `sale_counters`, `sales`, `sale_items`, `payments`.
+ * - Persediaan (2): `stock_levels`, `stock_ledger`.
+ * - Audit & analitik (2): `audit_logs`, `analytics_events`.
+ *
+ * Prinsip arsitektur utama yang dipakai secara konsisten di seluruh tabel:
+ * 1. Isolasi multi-tenant: hampir semua tabel operasional dan master menyimpan
+ *    `tenant_id` (kecuali `tenants` sebagai induk dan `login_attempts` yang
+ *    bersifat global per email dan IP) agar query selalu bisa dibatasi per usaha.
+ * 2. Primary key UUIDv7 (`CHAR(36)`): diurutkan berdasarkan waktu pembuatan
+ *    sehingga ramah indeks B-Tree InnoDB sekaligus aman dibuat di sisi klien.
+ * 3. Timestamp UTC `DATETIME(3)`: semua kolom waktu memakai presisi milidetik
+ *    (`fsp: 3`) dengan default `UTC_TIMESTAMP(3)` dan mode default `"date"` di
+ *    Drizzle (mengembalikan objek `Date` JS), sehingga konsisten walau zona waktu
+ *    sesi server MySQL berbeda.
+ * 4. Uang dalam bilangan bulat Rupiah: kolom harga/total memakai
+ *    `BIGINT` (`mode: "number"`) tanpa pecahan float agar bebas galat pembulatan.
+ * 5. Kuantitas berskala milis (3 angka desimal): kolom qty memakai
+ *    `DECIMAL(12, 3)` agar mendukung satuan curah (misalnya kg/liter) secara presisi.
+ * 6. Aturan penghapusan foreign key (FK):
+ *    - Tanpa opsi `onDelete` -> default MySQL `RESTRICT` / `NO ACTION` untuk
+ *      mencegah penghapusan induk yang masih dipakai data anak.
+ *    - `onDelete: "set null"` -> mempertahankan riwayat transaksi/audit/harga
+ *      meski referensi opsional (kategori, user, shift, item, metode bayar) dihapus.
+ *    - `onDelete: "cascade"` -> hanya dipakai pada `user_sessions` agar sesi
+ *      otomatis terhapus bila tenant atau user dihapus.
+ */
 import { relations, sql } from "drizzle-orm";
 import {
   bigint,
@@ -16,6 +50,7 @@ import {
 } from "drizzle-orm/mysql-core";
 import { v7 as uuidv7 } from "uuid";
 
+/** Daftar jenis usaha yang dipilih tenant saat pendaftaran atau onboarding. */
 export const BUSINESS_TYPES = [
   "retail",
   "fnb",
@@ -25,25 +60,35 @@ export const BUSINESS_TYPES = [
   "other",
 ] as const;
 
+/** Zona waktu resmi Indonesia yang didukung untuk tanggal bisnis dan laporan. */
 export const TENANT_TIMEZONES = [
   "Asia/Jakarta",
   "Asia/Makassar",
   "Asia/Jayapura",
 ] as const;
 
+/** Peran pengguna dalam satu tenant: `owner` (akses penuh) dan `cashier` (operasional kasir). */
 export const USER_ROLES = ["owner", "cashier"] as const;
+/** Klasifikasi item katalog: `barang` (dapat dilacak stoknya) atau `jasa` (non-stok). */
 export const ITEM_TYPES = ["barang", "jasa"] as const;
+/** Kelompok metode pembayaran untuk rekap kas vs non-tunai pada shift dan laporan. */
 export const PAYMENT_METHOD_TYPES = ["cash", "non_cash"] as const;
+/** Status siklus hidup shift kasir: masih berjalan (`open`) atau sudah ditutup (`closed`). */
 export const SHIFT_STATUSES = ["open", "closed"] as const;
+/** Status transaksi penjualan: sah (`completed`) atau dibatalkan (`voided`). */
 export const SALE_STATUSES = ["completed", "voided"] as const;
+/** Jenis pergerakan stok yang dicatat pada buku besar (`stock_ledger`). */
 export const STOCK_LEDGER_TYPES = [
   "sale",
   "purchase_in",
   "adjustment",
   "void_return",
 ] as const;
+/** Sumber referensi yang memicu entri pergerakan stok di `stock_ledger`. */
 export const STOCK_REFERENCE_TYPES = ["sale", "manual", "void"] as const;
 
+// Kumpulan tipe union yang diturunkan langsung dari konstanta tuple di atas
+// agar validasi runtime dan tipe TypeScript selalu bersumber dari satu definisi.
 export type BusinessType = (typeof BUSINESS_TYPES)[number];
 export type TenantTimezone = (typeof TENANT_TIMEZONES)[number];
 export type UserRole = (typeof USER_ROLES)[number];
@@ -53,26 +98,56 @@ export type ShiftStatus = (typeof SHIFT_STATUSES)[number];
 export type SaleStatus = (typeof SALE_STATUSES)[number];
 export type StockLedgerType = (typeof STOCK_LEDGER_TYPES)[number];
 export type StockReferenceType = (typeof STOCK_REFERENCE_TYPES)[number];
+/** Lebar kertas printer thermal struk dalam milimeter (58 mm atau 80 mm). */
 export type ReceiptWidth = 58 | 80;
 
-// Use UTC_TIMESTAMP(3) in DATETIME(3) defaults so timestamps stay in UTC
-// regardless of the MySQL server session time_zone.
+// Gunakan UTC_TIMESTAMP(3) pada default DATETIME(3) agar seluruh stempel waktu
+// selalu tersimpan dalam UTC tanpa terpengaruh pengaturan time_zone sesi MySQL.
 const utcNowSql = sql`(UTC_TIMESTAMP(3))`;
 
+/**
+ * Helper kolom primary key `id` bertipe `CHAR(36)` berisi UUIDv7.
+ * UUIDv7 dibuat di sisi aplikasi (`$defaultFn`) agar urut waktu dan aman untuk insert paralel.
+ */
 const uuidPrimaryKey = () =>
   char("id", { length: 36 })
     .primaryKey()
     .$defaultFn(() => uuidv7());
 
+/**
+ * Helper kolom `created_at` bertipe `DATETIME(3)` UTC (mode default `"date"` di Drizzle).
+ * Terisi otomatis oleh MySQL melalui `UTC_TIMESTAMP(3)` saat baris dibuat.
+ */
 const createdAtColumn = () =>
   datetime("created_at", { fsp: 3 }).notNull().default(utcNowSql);
 
+/**
+ * Helper kolom `updated_at` bertipe `DATETIME(3)` UTC (mode default `"date"` di Drizzle).
+ * Default memakai `UTC_TIMESTAMP(3)` saat insert dan diperbarui Drizzle (`new Date()`) saat update.
+ */
 const updatedAtColumn = () =>
   datetime("updated_at", { fsp: 3 })
     .notNull()
     .default(utcNowSql)
     .$onUpdateFn(() => new Date());
 
+/**
+ * Tabel 1: `tenants` (Akar isolasi multi-tenant).
+ *
+ * Menyimpan profil usaha, paket langganan (`single` / `multi_outlet`), batas
+ * outlet (`maxOutlets`), konfigurasi tampilan struk dan QRIS, serta feature
+ * flag modul opsional (`moduleStock`, `moduleShift`, `moduleCustomer`, `moduleTax`).
+ *
+ * Kolom kunci:
+ * - `id`: UUIDv7 sebagai acuan `tenant_id` di tabel lain.
+ * - `timezone`: zona waktu bisnis (default `Asia/Jakarta`) untuk tanggal laporan
+ *   dan penomoran struk harian.
+ * - `receiptWidth`: lebar kertas thermal (`58` atau `80` mm).
+ * - `onboardingCompleted`: penanda apakah setup awal usaha sudah selesai.
+ *
+ * Tabel ini tidak memiliki FK keluar; hampir semua tabel lain merujuk ke sini
+ * dengan aturan default `RESTRICT` (kecuali `user_sessions` yang `cascade`).
+ */
 export const tenants = mysqlTable("tenants", {
   id: uuidPrimaryKey(),
   name: varchar("name", { length: 160 }).notNull(),
@@ -101,6 +176,16 @@ export const tenants = mysqlTable("tenants", {
   updatedAt: updatedAtColumn(),
 });
 
+/**
+ * Tabel 2: `outlets` (Cabang atau lokasi toko milik tenant).
+ *
+ * Setiap shift, transaksi penjualan, penomoran struk, serta stok dicatat per outlet
+ * agar usaha multi-cabang dapat memisahkan operasional dan laporan per lokasi.
+ *
+ * Aturan FK: `tenantId -> tenants.id` memakai default `RESTRICT` agar tenant
+ * yang masih memiliki outlet tidak terhapus secara tidak sengaja.
+ * Indeks: `outlets_tenant_active_idx` mempercepat daftar outlet aktif per tenant.
+ */
 export const outlets = mysqlTable(
   "outlets",
   {
@@ -118,6 +203,19 @@ export const outlets = mysqlTable(
   (t) => [index("outlets_tenant_active_idx").on(t.tenantId, t.isActive)],
 );
 
+/**
+ * Tabel 3: `users` (Akun pengguna pemilik dan kasir).
+ *
+ * Menyimpan kredensial login (`email`, `passwordHash`), opsi PIN cepat (`pinHash`),
+ * peran (`role`), dan status aktif (`isActive`). Penonaktifan dilakukan lewat
+ * `isActive = false` agar riwayat transaksi dan audit tetap utuh.
+ *
+ * Aturan FK: `tenantId -> tenants.id` memakai default `RESTRICT`.
+ * Indeks & unik:
+ * - `users_email_unique`: email bersifat unik secara global untuk proses login.
+ * - `users_tenant_active_idx` & `users_tenant_role_idx`: mempercepat filter daftar
+ *   pengguna aktif dan pengecekan jumlah pemilik/kasir di dalam tenant.
+ */
 export const users = mysqlTable(
   "users",
   {
@@ -141,6 +239,18 @@ export const users = mysqlTable(
   ],
 );
 
+/**
+ * Tabel 4: `user_outlets` (Tabel penghubung banyak-ke-banyak user dan outlet).
+ *
+ * Menentukan outlet mana saja yang boleh diakses oleh seorang pengguna.
+ * `tenantId` turut disimpan untuk konsistensi filter dan isolasi multi-tenant.
+ *
+ * Aturan FK: `tenantId`, `userId`, dan `outletId` semuanya memakai default
+ * `RESTRICT` sehingga penugasan harus dicabut eksplisit sebelum data induk dihapus.
+ * Indeks & unik:
+ * - `user_outlets_tenant_user_outlet_unique`: mencegah duplikasi penugasan yang sama.
+ * - `user_outlets_tenant_outlet_idx`: mempercepat pencarian seluruh staf per outlet.
+ */
 export const userOutlets = mysqlTable(
   "user_outlets",
   {
@@ -166,6 +276,18 @@ export const userOutlets = mysqlTable(
   ],
 );
 
+/**
+ * Tabel 5: `user_sessions` (Sesi autentikasi aktif di server).
+ *
+ * `id` berupa token/UUID sesi yang dibuat saat login (tidak memakai `$defaultFn`)
+ * sehingga sesi dapat dicabut (`revokedAt`) atau kedaluwarsa (`expiresAt`) kapan saja.
+ *
+ * Aturan FK: `tenantId -> tenants.id` dan `userId -> users.id` memakai
+ * `onDelete: "cascade"`. Sesi bersifat sementara sehingga aman ikut terhapus
+ * secara otomatis ketika akun user atau tenant dihapus.
+ * Indeks: `user_sessions_tenant_user_idx` mempercepat pencabutan seluruh sesi
+ * milik satu pengguna (misalnya saat ganti password atau nonaktifkan akun).
+ */
 export const userSessions = mysqlTable(
   "user_sessions",
   {
@@ -183,6 +305,19 @@ export const userSessions = mysqlTable(
   (t) => [index("user_sessions_tenant_user_idx").on(t.tenantId, t.userId)],
 );
 
+/**
+ * Tabel 6: `login_attempts` (Pembatas laju / rate limit percobaan login).
+ *
+ * Mencatat jumlah gagal login (`attempts`), waktu penguncian sementara
+ * (`lockedUntil`), dan percobaan terakhir (`lastAttemptAt`) per pasangan email
+ * dan alamat IP. Tabel ini sengaja tanpa `tenantId` karena pengguna belum
+ * terautentikasi saat mencoba masuk.
+ *
+ * Indeks & unik:
+ * - `login_attempts_email_ip_unique`: memastikan satu penghitung per kombinasi
+ *   email + IP untuk mencegah brute-force sekaligus mendukung upsert atomik.
+ * - `login_attempts_email_idx`: mempercepat audit/reset percobaan per email.
+ */
 export const loginAttempts = mysqlTable(
   "login_attempts",
   {
@@ -201,6 +336,15 @@ export const loginAttempts = mysqlTable(
   ],
 );
 
+/**
+ * Tabel 7: `units` (Master satuan item, misalnya Pcs, Kg, Porsi, Liter).
+ *
+ * Kolom `allowDecimal` menentukan apakah kuantitas penjualan dan stok boleh
+ * memakai pecahan desimal (misalnya 0.500 kg) atau harus bilangan bulat.
+ *
+ * Aturan FK: `tenantId -> tenants.id` memakai default `RESTRICT`.
+ * Unik: `units_tenant_name_unique` mencegah nama satuan ganda dalam satu tenant.
+ */
 export const units = mysqlTable(
   "units",
   {
@@ -216,6 +360,16 @@ export const units = mysqlTable(
   (t) => [uniqueIndex("units_tenant_name_unique").on(t.tenantId, t.name)],
 );
 
+/**
+ * Tabel 8: `categories` (Master kategori produk untuk pengelompokan katalog & POS).
+ *
+ * Kolom `sortOrder` mengatur urutan tampil tab kategori di layar kasir.
+ *
+ * Aturan FK: `tenantId -> tenants.id` memakai default `RESTRICT`.
+ * Indeks & unik:
+ * - `categories_tenant_name_unique`: mencegah nama kategori duplikat per tenant.
+ * - `categories_tenant_sort_idx`: mempercepat pengurutan kategori di POS/katalog.
+ */
 export const categories = mysqlTable(
   "categories",
   {
@@ -233,6 +387,28 @@ export const categories = mysqlTable(
   ],
 );
 
+/**
+ * Tabel 9: `items` (Master katalog barang dan jasa yang dijual).
+ *
+ * Kolom kunci:
+ * - `type`: `barang` atau `jasa`; bila `jasa`, pelacakan stok (`trackStock`) dimatikan.
+ * - `price`: harga jual saat ini dalam bilangan bulat Rupiah (`BIGINT`).
+ * - `sku` & `barcode`: kode opsional untuk pencarian cepat dan pemindaian barcode.
+ * - `isActive`: soft-delete agar riwayat penjualan lama tetap merujuk item yang valid.
+ *
+ * Aturan FK:
+ * - `tenantId -> tenants.id` dan `unitId -> units.id`: default `RESTRICT` agar
+ *   satuan yang masih digunakan item tidak bisa terhapus.
+ * - `categoryId -> categories.id`: `onDelete: "set null"` sehingga menghapus
+ *   kategori tidak ikut menghapus item, hanya mengosongkan kolom kategorinya.
+ *
+ * Indeks:
+ * - `items_tenant_active_idx`, `items_tenant_category_idx`, `items_tenant_name_idx`:
+ *   mempercepat filter katalog aktif, filter per kategori, dan pengurutan nama.
+ * - `items_tenant_sku_idx` & `items_tenant_barcode_idx`: mempercepat pencarian
+ *   kode (sengaja non-unik di level DB karena null/case-insensitive dicek di
+ *   service sambil mengunci baris tenant).
+ */
 export const items = mysqlTable(
   "items",
   {
@@ -268,6 +444,22 @@ export const items = mysqlTable(
   ],
 );
 
+/**
+ * Tabel 10: `price_history` (Riwayat perubahan harga jual item).
+ *
+ * Baris baru ditambahkan saat item dibuat (harga awal dicatat sebagai `oldPrice`
+ * dan `newPrice`) serta setiap kali harga jual diubah. Nominal `oldPrice` dan
+ * `newPrice` disimpan sebagai bilangan bulat Rupiah (`BIGINT`).
+ *
+ * Aturan FK:
+ * - `tenantId -> tenants.id` dan `itemId -> items.id`: default `RESTRICT` demi
+ *   menjaga keutuhan jejak harga item.
+ * - `changedBy -> users.id`: `onDelete: "set null"` agar riwayat perubahan harga
+ *   tetap tersimpan meskipun akun pengubah sudah dihapus.
+ *
+ * Indeks: `price_history_tenant_item_created_idx` mempercepat tampilan riwayat
+ * harga terbaru per item secara kronologis.
+ */
 export const priceHistory = mysqlTable(
   "price_history",
   {
@@ -294,6 +486,19 @@ export const priceHistory = mysqlTable(
   ],
 );
 
+/**
+ * Tabel 11: `payment_methods` (Master metode pembayaran per tenant).
+ *
+ * Contoh: Tunai (`cash`), QRIS, Transfer Bank, Debit (`non_cash`).
+ * Kolom `requiresReference` menandai metode yang wajib mengisi nomor referensi
+ * (misalnya kode approval EDC atau ID transaksi QRIS) saat checkout.
+ *
+ * Aturan FK: `tenantId -> tenants.id` memakai default `RESTRICT`.
+ * Indeks & unik:
+ * - `payment_methods_tenant_name_unique`: mencegah nama metode duplikat per tenant.
+ * - `payment_methods_tenant_active_sort_idx`: mempercepat daftar metode aktif
+ *   sesuai urutan tampilan di kasir.
+ */
 export const paymentMethods = mysqlTable(
   "payment_methods",
   {
@@ -318,6 +523,20 @@ export const paymentMethods = mysqlTable(
   ],
 );
 
+/**
+ * Tabel 12: `shifts` (Sesi kerja kasir dan rekonsiliasi laci kas).
+ *
+ * Mencatat modal awal (`openingCash`), saldo kas teoritis sistem (`expectedCash`),
+ * hitungan fisik saat tutup shift (`actualCash`), serta selisihnya (`cashDifference`).
+ * Seluruh nilai uang berupa bilangan bulat Rupiah (`BIGINT`).
+ *
+ * Aturan FK: `tenantId`, `outletId`, dan `cashierId` memakai default `RESTRICT`
+ * agar riwayat pertanggungjawaban kas tidak kehilangan referensi induknya.
+ * Indeks:
+ * - `shifts_tenant_cashier_status_idx`: mempercepat pengecekan shift `open`
+ *   milik kasir tertentu.
+ * - `shifts_tenant_outlet_opened_idx`: mempercepat laporan shift per outlet dan tanggal.
+ */
 export const shifts = mysqlTable(
   "shifts",
   {
@@ -354,6 +573,17 @@ export const shifts = mysqlTable(
   ],
 );
 
+/**
+ * Tabel 13: `sale_counters` (Penghitung urut nomor struk harian per outlet).
+ *
+ * Menyimpan angka urut terakhir (`lastNumber`) untuk setiap kombinasi tenant,
+ * outlet, dan tanggal bisnis (`dateKey`) agar nomor struk berurutan dan bebas
+ * bentrok saat dua transaksi masuk bersamaan (dikunci saat transaksi checkout).
+ *
+ * Aturan FK: `tenantId` dan `outletId` memakai default `RESTRICT`.
+ * Unik: `sale_counters_tenant_outlet_date_unique` menjamin tepat satu baris
+ * penghitung per outlet per hari bisnis.
+ */
 export const saleCounters = mysqlTable(
   "sale_counters",
   {
@@ -378,10 +608,35 @@ export const saleCounters = mysqlTable(
   ],
 );
 
+/**
+ * Tabel 14: `sales` (Header transaksi penjualan).
+ *
+ * Kolom kunci:
+ * - `id`: UUIDv7 buatan klien sehingga retry/sinkronisasi offline memakai PK yang sama.
+ * - `idempotencyKey`: kunci unik klien untuk mencegah transaksi ganda saat jaringan ulang.
+ * - `receiptNumber`: nomor struk unik per outlet hasil dari `sale_counters`.
+ * - `subtotal`, `total`, `clientTotal`: nominal bulat Rupiah (`BIGINT`);
+ *   `hasPriceDiscrepancy` menandai bila total hitungan klien berbeda dengan harga server.
+ * - `status`: `completed` atau `voided` (disertai `voidReason`, `voidedBy`, `voidedAt`).
+ * - `soldAt`: waktu transaksi sebenarnya (UTC `DATETIME(3)`), bisa berbeda dari
+ *   `createdAt` saat transaksi disinkronkan dari mode offline.
+ *
+ * Aturan FK:
+ * - `tenantId`, `outletId`, dan `cashierId`: default `RESTRICT`.
+ * - `shiftId -> shifts.id` dan `voidedBy -> users.id`: `onDelete: "set null"`
+ *   agar riwayat penjualan tetap utuh walau referensi opsional tersebut dihapus.
+ *
+ * Indeks & unik:
+ * - `sales_tenant_idempotency_unique`: jaminan idempotensi per tenant.
+ * - `sales_tenant_outlet_receipt_unique`: mencegah duplikasi nomor struk di satu outlet.
+ * - `sales_tenant_sold_at_idx`, `sales_tenant_outlet_sold_at_idx`,
+ *   `sales_tenant_shift_idx`, `sales_tenant_status_idx`: mempercepat laporan
+ *   rentang tanggal, filter outlet, rekap shift, dan penyaringan status void.
+ */
 export const sales = mysqlTable(
   "sales",
   {
-    // Client-generated UUID v7 so offline/retried submissions share one PK.
+    // UUIDv7 dibuat di sisi klien agar pengiriman ulang/offline tetap merujuk satu PK yang sama.
     id: char("id", { length: 36 }).primaryKey(),
     tenantId: char("tenant_id", { length: 36 })
       .notNull()
@@ -433,6 +688,23 @@ export const sales = mysqlTable(
   ],
 );
 
+/**
+ * Tabel 15: `sale_items` (Rincian baris item di dalam satu transaksi penjualan).
+ *
+ * Menyimpan snapshot data saat transaksi terjadi (`itemNameSnapshot`,
+ * `unitNameSnapshot`, `unitAllowDecimalSnapshot`, `priceSnapshot`) agar struk
+ * dan laporan historis tidak berubah ketika nama, satuan, atau harga item diedit
+ * di kemudian hari. `quantity` memakai `DECIMAL(12, 3)` (skala milis) dan
+ * `subtotal` memakai `BIGINT` Rupiah.
+ *
+ * Aturan FK:
+ * - `tenantId -> tenants.id` dan `saleId -> sales.id`: default `RESTRICT`.
+ * - `itemId -> items.id`: `onDelete: "set null"` agar baris struk lama tetap
+ *   aman karena seluruh atribut tampilan sudah di-snapshot.
+ *
+ * Indeks: `sale_items_tenant_sale_idx` mempercepat muat detail struk, dan
+ * `sale_items_tenant_item_idx` mempercepat laporan penjualan per produk.
+ */
 export const saleItems = mysqlTable(
   "sale_items",
   {
@@ -460,6 +732,22 @@ export const saleItems = mysqlTable(
   ],
 );
 
+/**
+ * Tabel 16: `payments` (Rincian pembayaran untuk satu transaksi penjualan).
+ *
+ * Mendukung pembayaran tunggal maupun split payment (beberapa baris per `saleId`).
+ * Nama dan tipe metode di-snapshot (`methodNameSnapshot`, `methodType`) agar
+ * laporan historis tetap akurat walau master metode pembayaran diubah.
+ * `amount`, `cashReceived`, dan `changeAmount` memakai `BIGINT` Rupiah.
+ *
+ * Aturan FK:
+ * - `tenantId -> tenants.id` dan `saleId -> sales.id`: default `RESTRICT`.
+ * - `paymentMethodId -> paymentMethods.id`: `onDelete: "set null"` agar arsip
+ *   pembayaran tetap valid bila master metode pembayaran dihapus.
+ *
+ * Indeks: `payments_tenant_sale_idx` (muat pembayaran per transaksi) dan
+ * `payments_tenant_method_type_idx` (agregasi kas vs non-tunai pada shift/laporan).
+ */
 export const payments = mysqlTable(
   "payments",
   {
@@ -490,6 +778,17 @@ export const payments = mysqlTable(
   ],
 );
 
+/**
+ * Tabel 17: `stock_levels` (Saldo stok terkini per outlet dan item).
+ *
+ * Berfungsi sebagai read-model/saldo berjalan agar pengecekan dan penjumlahan
+ * stok tidak perlu memindai seluruh riwayat `stock_ledger` setiap saat.
+ * `quantity` memakai `DECIMAL(12, 3)` (skala milis) dengan default `"0.000"`.
+ *
+ * Aturan FK: `tenantId`, `outletId`, dan `itemId` memakai default `RESTRICT`.
+ * Unik: `stock_levels_tenant_outlet_item_unique` menjamin tepat satu baris
+ * saldo stok untuk setiap kombinasi tenant, outlet, dan item.
+ */
 export const stockLevels = mysqlTable(
   "stock_levels",
   {
@@ -517,6 +816,24 @@ export const stockLevels = mysqlTable(
   ],
 );
 
+/**
+ * Tabel 18: `stock_ledger` (Buku besar mutasi stok yang bersifat append-only).
+ *
+ * Setiap perubahan stok (penjualan, stok masuk, penyesuaian manual, atau
+ * pengembalian akibat void) dicatat sebagai baris baru beserta `quantityDelta`
+ * (nilai positif/negatif) dan saldo sesudahnya (`quantityAfter`) dalam
+ * `DECIMAL(12, 3)` (skala milis) untuk jejak audit inventori yang dapat ditelusuri.
+ *
+ * Aturan FK:
+ * - `tenantId`, `outletId`, dan `itemId`: default `RESTRICT`.
+ * - `createdBy -> users.id`: `onDelete: "set null"` agar buku besar stok tetap
+ *   utuh meski akun pembuat catatan dihapus.
+ *
+ * Indeks:
+ * - `stock_ledger_tenant_outlet_item_created_idx`: mempercepat kartu stok per item.
+ * - `stock_ledger_tenant_reference_idx`: mempercepat pelacakan mutasi berdasarkan
+ *   dokumen sumber (`referenceType` + `referenceId`, misalnya ID penjualan/void).
+ */
 export const stockLedger = mysqlTable(
   "stock_ledger",
   {
@@ -562,6 +879,23 @@ export const stockLedger = mysqlTable(
   ],
 );
 
+/**
+ * Tabel 19: `audit_logs` (Jejak audit tindakan penting di dalam tenant).
+ *
+ * Merekam pelaku (`actorNameSnapshot`, `actorRole`), konteks permintaan
+ * (`ipAddress`, `userAgent`), jenis aksi (`action`), entitas target
+ * (`entityType`, `entityId`), serta snapshot JSON `beforeValue` dan `afterValue`
+ * untuk kebutuhan pengawasan pemilik dan investigasi perubahan data.
+ *
+ * Aturan FK:
+ * - `tenantId -> tenants.id`: default `RESTRICT`.
+ * - `actorId -> users.id`: `onDelete: "set null"` agar riwayat audit tidak ikut
+ *   hilang jika akun pengguna dihapus (nama pelaku sudah di-snapshot).
+ *
+ * Indeks: `audit_logs_tenant_created_idx` (linimasa terbaru),
+ * `audit_logs_tenant_entity_idx` (riwayat satu record tertentu), dan
+ * `audit_logs_tenant_actor_idx` (filter aktivitas per pengguna).
+ */
 export const auditLogs = mysqlTable(
   "audit_logs",
   {
@@ -596,6 +930,16 @@ export const auditLogs = mysqlTable(
   ],
 );
 
+/**
+ * Tabel 20: `analytics_events` (Catatan event analitik ringan per tenant).
+ *
+ * Menyimpan kejadian penggunaan fitur (misalnya `item_created`) beserta metadata
+ * JSON fleksibel (`properties`) tanpa menambah beban join ke tabel transaksi.
+ *
+ * Aturan FK: `tenantId -> tenants.id` memakai default `RESTRICT`.
+ * Indeks: `analytics_events_tenant_event_created_idx` mempercepat agregasi
+ * jumlah event berdasarkan nama event dan rentang waktu.
+ */
 export const analyticsEvents = mysqlTable(
   "analytics_events",
   {
@@ -616,8 +960,15 @@ export const analyticsEvents = mysqlTable(
   ],
 );
 
-// Relational definitions for Drizzle relational queries (db.query.*)
+// ============================================================================
+// Definisi relasi Drizzle untuk query relasional (`db.query.*`).
+// Catatan: bagian ini tidak mengubah skema SQL maupun constraint FK di database,
+// melainkan memberi tahu Drizzle cara menghubungkan tabel saat melakukan eager load.
+// Dua tabel tidak memiliki definisi relasi (`login_attempts` yang global tanpa
+// tenant dan `sale_counters` yang hanya diakses langsung lewat query atomik).
+// ============================================================================
 
+/** Relasi `tenants` sebagai induk satu-ke-banyak ke seluruh tabel domain utama. */
 export const tenantsRelations = relations(tenants, ({ many }) => ({
   outlets: many(outlets),
   users: many(users),
@@ -632,6 +983,7 @@ export const tenantsRelations = relations(tenants, ({ many }) => ({
   analyticsEvents: many(analyticsEvents),
 }));
 
+/** Relasi `outlets` ke tenant induk serta data operasional per cabang. */
 export const outletsRelations = relations(outlets, ({ one, many }) => ({
   tenant: one(tenants, {
     fields: [outlets.tenantId],
@@ -644,6 +996,7 @@ export const outletsRelations = relations(outlets, ({ one, many }) => ({
   stockLedger: many(stockLedger),
 }));
 
+/** Relasi `users` ke tenant, sesi, penugasan outlet, serta dua relasi penjualan (kasir dan pem-void). */
 export const usersRelations = relations(users, ({ one, many }) => ({
   tenant: one(tenants, {
     fields: [users.tenantId],
@@ -659,6 +1012,7 @@ export const usersRelations = relations(users, ({ one, many }) => ({
   auditLogs: many(auditLogs),
 }));
 
+/** Relasi `user_sessions` ke tenant dan pengguna pemilik sesi. */
 export const userSessionsRelations = relations(userSessions, ({ one }) => ({
   tenant: one(tenants, {
     fields: [userSessions.tenantId],
@@ -670,6 +1024,7 @@ export const userSessionsRelations = relations(userSessions, ({ one }) => ({
   }),
 }));
 
+/** Relasi `user_outlets` sebagai penghubung antara tenant, user, dan outlet. */
 export const userOutletsRelations = relations(userOutlets, ({ one }) => ({
   tenant: one(tenants, {
     fields: [userOutlets.tenantId],
@@ -685,6 +1040,7 @@ export const userOutletsRelations = relations(userOutlets, ({ one }) => ({
   }),
 }));
 
+/** Relasi `units` ke tenant induk dan daftar item yang memakai satuan tersebut. */
 export const unitsRelations = relations(units, ({ one, many }) => ({
   tenant: one(tenants, {
     fields: [units.tenantId],
@@ -693,6 +1049,7 @@ export const unitsRelations = relations(units, ({ one, many }) => ({
   items: many(items),
 }));
 
+/** Relasi `categories` ke tenant induk dan daftar item di dalam kategori. */
 export const categoriesRelations = relations(categories, ({ one, many }) => ({
   tenant: one(tenants, {
     fields: [categories.tenantId],
@@ -701,6 +1058,7 @@ export const categoriesRelations = relations(categories, ({ one, many }) => ({
   items: many(items),
 }));
 
+/** Relasi `items` ke tenant, kategori, satuan, riwayat harga, detail jual, dan stok. */
 export const itemsRelations = relations(items, ({ one, many }) => ({
   tenant: one(tenants, {
     fields: [items.tenantId],
@@ -720,6 +1078,7 @@ export const itemsRelations = relations(items, ({ one, many }) => ({
   stockLedger: many(stockLedger),
 }));
 
+/** Relasi `price_history` ke tenant, item terkait, dan user pengubah harga. */
 export const priceHistoryRelations = relations(priceHistory, ({ one }) => ({
   tenant: one(tenants, {
     fields: [priceHistory.tenantId],
@@ -735,6 +1094,7 @@ export const priceHistoryRelations = relations(priceHistory, ({ one }) => ({
   }),
 }));
 
+/** Relasi `payment_methods` ke tenant induk dan catatan pembayaran yang memakainya. */
 export const paymentMethodsRelations = relations(
   paymentMethods,
   ({ one, many }) => ({
@@ -746,6 +1106,7 @@ export const paymentMethodsRelations = relations(
   }),
 );
 
+/** Relasi `shifts` ke tenant, outlet, kasir penanggung jawab, dan daftar penjualan. */
 export const shiftsRelations = relations(shifts, ({ one, many }) => ({
   tenant: one(tenants, {
     fields: [shifts.tenantId],
@@ -762,6 +1123,7 @@ export const shiftsRelations = relations(shifts, ({ one, many }) => ({
   sales: many(sales),
 }));
 
+/** Relasi `sales` ke tenant, outlet, shift, kasir, pem-void, baris item, dan pembayaran. */
 export const salesRelations = relations(sales, ({ one, many }) => ({
   tenant: one(tenants, {
     fields: [sales.tenantId],
@@ -789,6 +1151,7 @@ export const salesRelations = relations(sales, ({ one, many }) => ({
   payments: many(payments),
 }));
 
+/** Relasi `sale_items` ke tenant, header penjualan, dan item katalog asal. */
 export const saleItemsRelations = relations(saleItems, ({ one }) => ({
   tenant: one(tenants, {
     fields: [saleItems.tenantId],
@@ -804,6 +1167,7 @@ export const saleItemsRelations = relations(saleItems, ({ one }) => ({
   }),
 }));
 
+/** Relasi `payments` ke tenant, header penjualan, dan master metode pembayaran. */
 export const paymentsRelations = relations(payments, ({ one }) => ({
   tenant: one(tenants, {
     fields: [payments.tenantId],
@@ -819,6 +1183,7 @@ export const paymentsRelations = relations(payments, ({ one }) => ({
   }),
 }));
 
+/** Relasi `stock_levels` ke tenant, outlet, dan item terkait saldo stok. */
 export const stockLevelsRelations = relations(stockLevels, ({ one }) => ({
   tenant: one(tenants, {
     fields: [stockLevels.tenantId],
@@ -834,6 +1199,7 @@ export const stockLevelsRelations = relations(stockLevels, ({ one }) => ({
   }),
 }));
 
+/** Relasi `stock_ledger` ke tenant, outlet, item, dan user pembuat mutasi stok. */
 export const stockLedgerRelations = relations(stockLedger, ({ one }) => ({
   tenant: one(tenants, {
     fields: [stockLedger.tenantId],
@@ -853,6 +1219,7 @@ export const stockLedgerRelations = relations(stockLedger, ({ one }) => ({
   }),
 }));
 
+/** Relasi `audit_logs` ke tenant dan user pelaku aksi (nullable). */
 export const auditLogsRelations = relations(auditLogs, ({ one }) => ({
   tenant: one(tenants, {
     fields: [auditLogs.tenantId],
@@ -864,6 +1231,7 @@ export const auditLogsRelations = relations(auditLogs, ({ one }) => ({
   }),
 }));
 
+/** Relasi `analytics_events` ke tenant pemilik event. */
 export const analyticsEventsRelations = relations(
   analyticsEvents,
   ({ one }) => ({
