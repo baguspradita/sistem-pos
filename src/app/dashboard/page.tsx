@@ -815,11 +815,11 @@ export default async function DashboardPage() {
                           {dashboardData.lowStockCount}
                         </p>
                       </div>
-                      <p className="mt-1.5 text-xs text-ink-secondary tabular-nums">
-                        {dashboardData.lowStockCount > 0
-                          ? `Batas <= ${LOW_STOCK_THRESHOLD_UNITS} unit`
-                          : "Semua stok aman"}
-                      </p>
+                      {dashboardData.lowStockCount === 0 ? (
+                        <p className="mt-1.5 text-xs text-ink-secondary">
+                          Semua stok aman
+                        </p>
+                      ) : null}
                     </>
                   ) : (
                     <>

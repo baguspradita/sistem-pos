@@ -70,7 +70,6 @@ export function UsersManagementClient({
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [role, setRole] = useState<"cashier">("cashier");
   const [selectedOutletIds, setSelectedOutletIds] = useState<string[]>(() =>
     outlets[0]?.id ? [outlets[0].id] : [],
   );
@@ -92,7 +91,6 @@ export function UsersManagementClient({
     setName("");
     setEmail("");
     setPassword("");
-    setRole("cashier");
     setSelectedOutletIds(outlets[0]?.id ? [outlets[0].id] : []);
     setFieldErrors({});
   }
@@ -116,7 +114,7 @@ export function UsersManagementClient({
           name,
           email,
           password,
-          role,
+          role: "cashier",
           outletIds: outlets.length > 0 ? resolvedOutletIds : undefined,
         }),
       });
@@ -147,7 +145,7 @@ export function UsersManagementClient({
 
   async function handleUpdateUser(
     targetUser: SerializedStaffUser,
-    patch: { role?: "cashier"; isActive?: boolean },
+    patch: { isActive: boolean },
   ) {
     setErrorMessage(null);
     setUpdatingUserId(targetUser.id);
@@ -331,18 +329,13 @@ export function UsersManagementClient({
                 >
                   Peran
                 </label>
-                <select
+                <input
                   id="staff-role"
-                  value={role}
-                  onChange={(event) =>
-                    setRole(event.target.value as "cashier")
-                  }
-                  className="block w-full min-h-[48px] rounded-xl border border-control-border bg-card px-3.5 text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
-                >
-                  <option value="cashier">
-                    Kasir: Transaksi kasir &amp; buka/tutup shift
-                  </option>
-                </select>
+                  type="text"
+                  value="Kasir: Transaksi kasir & buka/tutup shift"
+                  disabled
+                  className="block w-full min-h-[48px] rounded-xl border border-control-border bg-muted/60 px-4 text-base text-foreground disabled:cursor-not-allowed disabled:opacity-80"
+                />
                 {fieldErrors.role?.[0] ? (
                   <p className="text-xs text-rose-600">{fieldErrors.role[0]}</p>
                 ) : null}
@@ -438,26 +431,16 @@ export function UsersManagementClient({
                     <p className="text-xs text-muted-foreground">{user.email}</p>
                   </td>
                   <td className="px-5 py-4">
-                    {isSelfOrOwner ? (
-                      <Badge variant={ROLE_BADGE_VARIANTS[user.role]}>
-                        <ShieldCheck className="size-3" strokeWidth={1.75} />
-                        <span>{ROLE_LABELS[user.role]}</span>
-                      </Badge>
-                    ) : (
-                      <select
-                        aria-label={`Ubah peran untuk ${user.name}`}
-                        value={user.role}
-                        disabled={isRowBusy}
-                        onChange={(event) =>
-                          handleUpdateUser(user, {
-                            role: event.target.value as "cashier",
-                          })
-                        }
-                        className="min-h-[40px] rounded-lg border border-control-border bg-card px-3 text-sm font-medium text-foreground focus:border-primary focus:outline-none disabled:opacity-60"
-                      >
-                        <option value="cashier">Kasir</option>
-                      </select>
-                    )}
+                    <Badge variant={ROLE_BADGE_VARIANTS[user.role]}>
+                      {user.role === "owner" ? (
+                        <ShieldCheck
+                          className="size-3"
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                      ) : null}
+                      <span>{ROLE_LABELS[user.role]}</span>
+                    </Badge>
                   </td>
                   {isMultiOutlet ? (
                     <td className="px-5 py-4">
@@ -580,7 +563,13 @@ export function UsersManagementClient({
               {isSelfOrOwner ? (
                 <div className="flex items-center justify-between border-t border-border pt-3">
                   <Badge variant={ROLE_BADGE_VARIANTS[user.role]}>
-                    <ShieldCheck className="size-3" strokeWidth={1.75} />
+                    {user.role === "owner" ? (
+                      <ShieldCheck
+                        className="size-3"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                    ) : null}
                     <span>{ROLE_LABELS[user.role]}</span>
                   </Badge>
                   <span className="text-xs font-medium text-muted-foreground">
@@ -588,27 +577,17 @@ export function UsersManagementClient({
                   </span>
                 </div>
               ) : (
-                <div className="flex flex-col gap-2 border-t border-border pt-3 sm:flex-row">
-                  <select
-                    aria-label={`Ubah peran untuk ${user.name}`}
-                    value={user.role}
-                    disabled={isRowBusy}
-                    onChange={(event) =>
-                      handleUpdateUser(user, {
-                        role: event.target.value as "cashier",
-                      })
-                    }
-                    className="min-h-[44px] flex-1 rounded-xl border border-control-border bg-card px-3 text-sm font-medium text-foreground"
-                  >
-                    <option value="cashier">Kasir</option>
-                  </select>
+                <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
+                  <Badge variant={ROLE_BADGE_VARIANTS[user.role]}>
+                    <span>{ROLE_LABELS[user.role]}</span>
+                  </Badge>
                   <button
                     type="button"
                     disabled={isRowBusy}
                     onClick={() =>
                       handleUpdateUser(user, { isActive: !user.isActive })
                     }
-                    className={`inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-4 text-sm font-semibold ${
+                    className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-4 text-sm font-semibold ${
                       user.isActive
                         ? "border-rose-200 bg-rose-50 text-rose-700"
                         : "border-emerald-200 bg-emerald-50 text-emerald-700"
