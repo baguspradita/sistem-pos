@@ -1,5 +1,5 @@
 export const APP_NAME =
-  process.env.NEXT_PUBLIC_APP_NAME?.trim() || "KasirUMKM";
+  process.env.NEXT_PUBLIC_APP_NAME?.trim() || "bagitaPOS";
 
 export const APP_TAGLINE =
   process.env.NEXT_PUBLIC_APP_TAGLINE?.trim() ||

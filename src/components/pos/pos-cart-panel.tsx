@@ -351,10 +351,6 @@ export function PosCartPanel({
       : { subtotal: 0, total: 0 };
 
   const countLabel = getTotalItemUnitsLabel(lines);
-  const cartStatusAnnouncement =
-    lines.length === 0
-      ? "Keranjang kosong"
-      : `Keranjang: ${countLabel}, total ${formatRupiah(totals.total)}`;
 
   function handleQuickRemove(line: PosCartLine) {
     if (onQuickRemoveLine) {
@@ -511,10 +507,6 @@ export function PosCartPanel({
 
   return (
     <>
-      <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
-        {cartStatusAnnouncement}
-      </div>
-
       <aside
         aria-label="Panel keranjang"
         className="hidden lg:flex lg:w-[420px] lg:shrink-0 lg:flex-col lg:border-l lg:border-border lg:bg-card"

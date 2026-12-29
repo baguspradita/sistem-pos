@@ -3,7 +3,6 @@
 import {
   AlertCircle,
   Check,
-  CheckCircle2,
   Eye,
   EyeOff,
   Loader2,
@@ -17,6 +16,7 @@ import {
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
+import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import type { UserRole } from "@/db/schema.mysql";
@@ -77,10 +77,7 @@ export function UsersManagementClient({
 
   const [isCreating, setIsCreating] = useState(false);
   const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{
-    type: "success" | "error";
-    message: string;
-  } | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
 
   function toggleOutletSelection(outletId: string) {
@@ -102,7 +99,7 @@ export function UsersManagementClient({
 
   async function handleCreateUser(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setFeedback(null);
+    setErrorMessage(null);
     setFieldErrors({});
     setIsCreating(true);
 
@@ -127,10 +124,7 @@ export function UsersManagementClient({
       const payload = (await response.json().catch(() => ({}))) as ApiUserResponse;
 
       if (!response.ok || !payload.user) {
-        setFeedback({
-          type: "error",
-          message: payload.error ?? "Gagal menambahkan pengguna baru.",
-        });
+        setErrorMessage(payload.error ?? "Gagal menambahkan pengguna baru.");
         if (payload.details) {
           setFieldErrors(payload.details);
         }
@@ -138,18 +132,14 @@ export function UsersManagementClient({
       }
 
       setUsersList((prev) => [...prev, payload.user!]);
-      setFeedback({
-        type: "success",
-        message: `Staf ${payload.user.name} (${ROLE_LABELS[payload.user.role]}) berhasil ditambahkan.`,
-      });
+      toast.success(
+        `Staf ${payload.user.name} (${ROLE_LABELS[payload.user.role]}) berhasil ditambahkan.`,
+      );
       resetCreateForm();
       setShowCreateForm(false);
       router.refresh();
     } catch {
-      setFeedback({
-        type: "error",
-        message: "Tidak dapat terhubung ke server.",
-      });
+      setErrorMessage("Tidak dapat terhubung ke server.");
     } finally {
       setIsCreating(false);
     }
@@ -159,7 +149,7 @@ export function UsersManagementClient({
     targetUser: SerializedStaffUser,
     patch: { role?: "cashier"; isActive?: boolean },
   ) {
-    setFeedback(null);
+    setErrorMessage(null);
     setUpdatingUserId(targetUser.id);
 
     try {
@@ -172,26 +162,17 @@ export function UsersManagementClient({
       const payload = (await response.json().catch(() => ({}))) as ApiUserResponse;
 
       if (!response.ok || !payload.user) {
-        setFeedback({
-          type: "error",
-          message: payload.error ?? "Gagal memperbarui data pengguna.",
-        });
+        setErrorMessage(payload.error ?? "Gagal memperbarui data pengguna.");
         return;
       }
 
       setUsersList((prev) =>
         prev.map((item) => (item.id === targetUser.id ? payload.user! : item)),
       );
-      setFeedback({
-        type: "success",
-        message: `Data ${payload.user.name} berhasil diperbarui.`,
-      });
+      toast.success(`Data ${payload.user.name} berhasil diperbarui.`);
       router.refresh();
     } catch {
-      setFeedback({
-        type: "error",
-        message: "Tidak dapat terhubung ke server.",
-      });
+      setErrorMessage("Tidak dapat terhubung ke server.");
     } finally {
       setUpdatingUserId(null);
     }
@@ -212,7 +193,7 @@ export function UsersManagementClient({
         <button
           type="button"
           onClick={() => {
-            setFeedback(null);
+            setErrorMessage(null);
             setShowCreateForm((prev) => !prev);
           }}
           className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-sm transition hover:bg-primary-hover"
@@ -231,17 +212,11 @@ export function UsersManagementClient({
         </button>
       </div>
 
-      {feedback ? (
-        <Alert
-          variant={feedback.type === "success" ? "success" : "destructive"}
-        >
-          {feedback.type === "success" ? (
-            <CheckCircle2 className="size-4" strokeWidth={1.75} />
-          ) : (
-            <AlertCircle className="size-4" strokeWidth={1.75} />
-          )}
+      {errorMessage ? (
+        <Alert variant="destructive">
+          <AlertCircle className="size-4" strokeWidth={1.75} aria-hidden="true" />
           <AlertDescription className="font-medium">
-            {feedback.message}
+            {errorMessage}
           </AlertDescription>
         </Alert>
       ) : null}

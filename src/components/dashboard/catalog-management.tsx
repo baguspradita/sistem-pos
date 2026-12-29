@@ -4,7 +4,6 @@ import {
   AlertCircle,
   Ban,
   CheckCircle2,
-  FileSpreadsheet,
   History,
   Loader2,
   Package,
@@ -44,7 +43,6 @@ import {
 } from "@/components/ui/table";
 import type { TenantTimezone } from "@/db/schema.mysql";
 import { SEARCH_DEBOUNCE_MS } from "@/lib/constants/limits";
-import { CatalogImportDialog } from "./catalog-import-dialog";
 import { CatalogItemDialog } from "./catalog-item-dialog";
 import { CatalogMetaSheet } from "./catalog-meta-sheet";
 import { CatalogPriceHistoryDialog } from "./catalog-price-history-dialog";
@@ -140,7 +138,6 @@ export function CatalogManagement({
   const [priceHistoryItem, setPriceHistoryItem] =
     useState<SerializedItemSummary | null>(null);
   const [metaSheetOpen, setMetaSheetOpen] = useState(false);
-  const [importDialogOpen, setImportDialogOpen] = useState(false);
 
   const hasInteractedFiltersRef = useRef(false);
   const appliedSearchRef = useRef("");
@@ -193,35 +190,6 @@ export function CatalogManagement({
     includeInactive,
     search,
   ]);
-
-  const reloadMetaLists = useCallback(async () => {
-    try {
-      const [categoriesResponse, unitsResponse] = await Promise.all([
-        fetch("/api/categories"),
-        fetch("/api/units"),
-      ]);
-
-      if (categoriesResponse.ok) {
-        const catPayload = (await categoriesResponse
-          .json()
-          .catch(() => ({}))) as { categories?: SerializedCategory[] };
-        if (catPayload.categories) {
-          setCategories(catPayload.categories);
-        }
-      }
-
-      if (unitsResponse.ok) {
-        const unitPayload = (await unitsResponse.json().catch(() => ({}))) as {
-          units?: SerializedUnit[];
-        };
-        if (unitPayload.units) {
-          setUnits(unitPayload.units);
-        }
-      }
-    } catch {
-      // Meta lists remain usable with current state if background sync fails.
-    }
-  }, []);
 
   useEffect(() => {
     if (!hasInteractedFiltersRef.current) {
@@ -346,14 +314,6 @@ export function CatalogManagement({
             >
               <Tags className="h-4 w-4" />
               <span>Kategori &amp; Satuan</span>
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setImportDialogOpen(true)}
-            >
-              <FileSpreadsheet className="h-4 w-4" />
-              <span>Impor CSV</span>
             </Button>
             <Button type="button" onClick={openCreateDialog}>
               <Plus className="h-4 w-4" />
@@ -512,7 +472,7 @@ export function CatalogManagement({
                 {hasActiveFilters
                   ? "Ubah kata kunci pencarian atau atur ulang filter untuk melihat item lain."
                   : canEdit
-                    ? "Tambahkan item secara manual atau impor daftar katalog melalui file CSV."
+                    ? "Tambahkan item secara manual untuk mulai mengisi katalog usaha Anda."
                     : "Belum ada item aktif yang terdaftar pada katalog usaha ini."}
               </p>
             </div>
@@ -872,15 +832,6 @@ export function CatalogManagement({
             onUnitsChange={setUnits}
             onMetaUpdated={() => {
               void reloadCurrentItems();
-              router.refresh();
-            }}
-          />
-
-          <CatalogImportDialog
-            open={importDialogOpen}
-            onOpenChange={setImportDialogOpen}
-            onImported={() => {
-              void Promise.all([reloadCurrentItems(), reloadMetaLists()]);
               router.refresh();
             }}
           />

@@ -3,7 +3,6 @@
 import {
   AlertCircle,
   Building2,
-  CheckCircle2,
   Loader2,
   Lock,
   QrCode,
@@ -24,6 +23,7 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { isSafeTenantLogoUrl } from "@/components/pos/pos-types";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import type {
   BusinessType,
@@ -233,10 +233,7 @@ export function TenantSettingsForm({
   const [moduleShift, setModuleShift] = useState(initialSettings.moduleShift);
 
   const [isSaving, setIsSaving] = useState(false);
-  const [feedback, setFeedback] = useState<{
-    type: "success" | "error";
-    message: string;
-  } | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
   const logoFileInputRef = useRef<HTMLInputElement | null>(null);
   const qrisFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -300,7 +297,7 @@ export function TenantSettingsForm({
       return;
     }
 
-    setFeedback(null);
+    setErrorMessage(null);
     setFieldErrors((prev) => {
       if (!prev.logoUrl) return prev;
       const next = { ...prev };
@@ -312,28 +309,21 @@ export function TenantSettingsForm({
       selectedFile.type &&
       !ALLOWED_IMAGE_MIME_TYPES.has(selectedFile.type.toLowerCase())
     ) {
-      setFeedback({
-        type: "error",
-        message: "Format logo harus berupa PNG, JPEG, atau WebP.",
-      });
+      setErrorMessage("Format logo harus berupa PNG, JPEG, atau WebP.");
       event.target.value = "";
       return;
     }
 
     if (selectedFile.size === 0) {
-      setFeedback({
-        type: "error",
-        message: "File logo tidak boleh kosong.",
-      });
+      setErrorMessage("File logo tidak boleh kosong.");
       event.target.value = "";
       return;
     }
 
     if (selectedFile.size > MAX_TENANT_LOGO_BYTES) {
-      setFeedback({
-        type: "error",
-        message: `Ukuran file logo maksimal ${MAX_TENANT_LOGO_KB} KB.`,
-      });
+      setErrorMessage(
+        `Ukuran file logo maksimal ${MAX_TENANT_LOGO_KB} KB.`,
+      );
       event.target.value = "";
       return;
     }
@@ -354,10 +344,7 @@ export function TenantSettingsForm({
       };
 
       if (!response.ok || !payload.logoUrl) {
-        setFeedback({
-          type: "error",
-          message: payload.error ?? "Gagal mengunggah logo usaha.",
-        });
+        setErrorMessage(payload.error ?? "Gagal mengunggah logo usaha.");
         return;
       }
 
@@ -366,16 +353,10 @@ export function TenantSettingsForm({
       setLogoUrlInput(uploadedLogoUrl);
       setSavedValues((prev) => ({ ...prev, logoUrlInput: uploadedLogoUrl }));
       setBrokenLogoUrl(null);
-      setFeedback({
-        type: "success",
-        message: "Logo usaha berhasil diunggah.",
-      });
+      toast.success("Logo usaha berhasil diunggah.");
       router.refresh();
     } catch {
-      setFeedback({
-        type: "error",
-        message: "Tidak dapat terhubung ke server.",
-      });
+      setErrorMessage("Tidak dapat terhubung ke server.");
     } finally {
       setIsUploadingLogo(false);
       event.target.value = "";
@@ -387,7 +368,7 @@ export function TenantSettingsForm({
       return;
     }
 
-    setFeedback(null);
+    setErrorMessage(null);
     setIsDeletingLogo(true);
 
     try {
@@ -400,10 +381,7 @@ export function TenantSettingsForm({
       };
 
       if (!response.ok) {
-        setFeedback({
-          type: "error",
-          message: payload.error ?? "Gagal menghapus logo usaha.",
-        });
+        setErrorMessage(payload.error ?? "Gagal menghapus logo usaha.");
         return;
       }
 
@@ -411,16 +389,10 @@ export function TenantSettingsForm({
       setLogoUrlInput("");
       setSavedValues((prev) => ({ ...prev, logoUrlInput: "" }));
       setBrokenLogoUrl(null);
-      setFeedback({
-        type: "success",
-        message: "Logo usaha berhasil dihapus.",
-      });
+      toast.success("Logo usaha berhasil dihapus.");
       router.refresh();
     } catch {
-      setFeedback({
-        type: "error",
-        message: "Tidak dapat terhubung ke server.",
-      });
+      setErrorMessage("Tidak dapat terhubung ke server.");
     } finally {
       setIsDeletingLogo(false);
     }
@@ -504,7 +476,7 @@ export function TenantSettingsForm({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setFeedback(null);
+    setErrorMessage(null);
     setFieldErrors({});
     setIsSaving(true);
 
@@ -536,10 +508,7 @@ export function TenantSettingsForm({
       };
 
       if (!response.ok) {
-        setFeedback({
-          type: "error",
-          message: payload.error ?? "Gagal menyimpan pengaturan usaha.",
-        });
+        setErrorMessage(payload.error ?? "Gagal menyimpan pengaturan usaha.");
         if (payload.details) {
           setFieldErrors(payload.details);
         }
@@ -562,16 +531,10 @@ export function TenantSettingsForm({
         moduleShift,
       });
       setBrokenLogoUrl(null);
-      setFeedback({
-        type: "success",
-        message: "Pengaturan usaha dan struk berhasil disimpan.",
-      });
+      toast.success("Pengaturan usaha dan struk berhasil disimpan.");
       router.refresh();
     } catch {
-      setFeedback({
-        type: "error",
-        message: "Tidak dapat terhubung ke server.",
-      });
+      setErrorMessage("Tidak dapat terhubung ke server.");
     } finally {
       setIsSaving(false);
     }
@@ -599,22 +562,13 @@ export function TenantSettingsForm({
         </div>
       </div>
 
-      {feedback ? (
-        <div
-          role="alert"
-          className={`flex items-start gap-3 rounded-xl border p-4 text-sm ${
-            feedback.type === "success"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-              : "border-rose-200 bg-rose-50 text-rose-800"
-          }`}
-        >
-          {feedback.type === "success" ? (
-            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
-          ) : (
-            <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
-          )}
-          <p className="font-medium">{feedback.message}</p>
-        </div>
+      {errorMessage ? (
+        <Alert variant="destructive">
+          <AlertCircle className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+          <AlertDescription className="font-medium">
+            {errorMessage}
+          </AlertDescription>
+        </Alert>
       ) : null}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">

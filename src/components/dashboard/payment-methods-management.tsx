@@ -415,7 +415,6 @@ export function PaymentMethodsManagement({
     initialPaymentMethods === undefined,
   );
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
 
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -500,7 +499,6 @@ export function PaymentMethodsManagement({
       return;
     }
 
-    setActionError(null);
     setUpdatingId(target.id);
 
     try {
@@ -519,7 +517,6 @@ export function PaymentMethodsManagement({
           payload,
           "Gagal memperbarui metode pembayaran.",
         );
-        setActionError(message);
         toast.error(message);
         return;
       }
@@ -534,7 +531,6 @@ export function PaymentMethodsManagement({
       router.refresh();
     } catch {
       const message = "Tidak dapat terhubung ke server.";
-      setActionError(message);
       toast.error(message);
     } finally {
       setUpdatingId(null);
@@ -542,7 +538,6 @@ export function PaymentMethodsManagement({
   }
 
   function handleDialogSaved(saved: SerializedPaymentMethod, isNew: boolean) {
-    setActionError(null);
     setMethods((prev) =>
       sortPaymentMethods(
         isNew
@@ -616,14 +611,6 @@ export function PaymentMethodsManagement({
               Coba lagi
             </Button>
           </AlertDescription>
-        </Alert>
-      ) : null}
-
-      {actionError ? (
-        <Alert variant="destructive">
-          <AlertCircle className="size-4" />
-          <AlertTitle>Perubahan ditolak</AlertTitle>
-          <AlertDescription>{actionError}</AlertDescription>
         </Alert>
       ) : null}
 
@@ -769,7 +756,6 @@ export function PaymentMethodsManagement({
                           variant="outline"
                           disabled={Boolean(updatingId)}
                           onClick={() => {
-                            setActionError(null);
                             setEditingMethod(method);
                             setDialogOpen(true);
                           }}

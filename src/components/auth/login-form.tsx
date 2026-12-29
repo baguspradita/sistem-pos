@@ -1,9 +1,10 @@
 "use client";
 
-import { AlertCircle, Loader2, LogIn } from "lucide-react";
+import { AlertCircle, Eye, EyeOff, Loader2, LogIn } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 
 interface ApiErrorPayload {
   error?: string;
@@ -79,15 +80,12 @@ export function LoginForm({
   return (
     <form onSubmit={handleSubmit} className="space-y-5" noValidate>
       {errorMessage ? (
-        <div
-          role="alert"
-          className="flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800"
-        >
-          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
-          <div className="space-y-1">
+        <Alert variant="destructive">
+          <AlertCircle className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+          <AlertDescription className="space-y-1 [&_p:not(:last-child)]:mb-0">
             <p className="font-medium">{errorMessage}</p>
             {retrySeconds > 0 ? (
-              <p className="text-xs text-rose-700">
+              <p className="text-xs text-rose-800">
                 Silakan tunggu{" "}
                 <span className="font-mono font-semibold">
                   {formatCountdown(retrySeconds)}
@@ -95,8 +93,8 @@ export function LoginForm({
                 sebelum mencoba masuk lagi.
               </p>
             ) : null}
-          </div>
-        </div>
+          </AlertDescription>
+        </Alert>
       ) : null}
 
       <div className="space-y-1.5">
@@ -136,16 +134,20 @@ export function LoginForm({
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             placeholder="Masukkan kata sandi"
-            className="block w-full min-h-12 rounded-xl border border-control-border bg-card pl-4 pr-28 text-base text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+            className="block w-full min-h-12 rounded-xl border border-control-border bg-card pl-4 pr-12 text-base text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
           />
           <button
             type="button"
             onClick={() => setShowPassword((prev) => !prev)}
             aria-label={showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
             aria-pressed={showPassword}
-            className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex min-h-11 items-center justify-center rounded-lg px-3 text-xs font-semibold text-primary transition hover:bg-primary-soft hover:text-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
-            {showPassword ? "Sembunyikan" : "Tampilkan"}
+            {showPassword ? (
+              <EyeOff className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+            ) : (
+              <Eye className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+            )}
           </button>
         </div>
       </div>

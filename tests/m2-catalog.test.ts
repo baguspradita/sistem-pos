@@ -27,15 +27,16 @@ import {
 } from "@/lib/auth/errors";
 import { signSessionToken } from "@/lib/auth/session";
 import {
-  buildCatalogCsvTemplate,
-  parseCsvRows,
-  sanitizeCsvCell,
-} from "@/lib/csv/catalog-csv";
+  DEFAULT_SKU_PREFIX,
+  deriveCategorySkuPrefix,
+  extractSkuSequence,
+  formatSequentialSku,
+  getNextSkuSequenceFromList,
+} from "@/lib/sku-generator";
 import {
   createCategorySchema,
   createItemSchema,
   createUnitSchema,
-  importItemsCsvSchema,
   isSafeItemImageUrl,
   updateCategorySchema,
   updateItemSchema,
@@ -46,10 +47,7 @@ import {
   createCategory,
   createItem,
   createUnit,
-  CsvImportValidationError,
   getItemDetail,
-  importItemsFromCsv,
-  listCategories,
   listItems,
   listUnits,
   updateCategory,
@@ -72,14 +70,11 @@ import {
   GET as getItemsRoute,
   POST as postItemsRoute,
 } from "@/app/api/items/route";
+import { GET as getNextSkuRoute } from "@/app/api/items/next-sku/route";
 import {
   GET as getItemByIdRoute,
   PATCH as patchItemByIdRoute,
 } from "@/app/api/items/[id]/route";
-import {
-  GET as getImportTemplateRoute,
-  POST as postImportItemsRoute,
-} from "@/app/api/items/import/route";
 
 const cookieState = vi.hoisted(() => ({
   sessionToken: undefined as string | undefined,
@@ -341,12 +336,12 @@ describe("M2 Zod catalog validators", () => {
     }
 
     expect(updateItemSchema.safeParse({}).success).toBe(false);
+    expect(updateItemSchema.safeParse({ autoGenerateSku: true })).toEqual({
+      success: true,
+      data: { autoGenerateSku: true },
+    });
     expect(
-      importItemsCsvSchema.safeParse({ csvText: "   ", dryRun: true }).success,
-    ).toBe(false);
-    expect(
-      importItemsCsvSchema.safeParse({ csvText: "a,b", dryRun: "false" })
-        .success,
+      updateItemSchema.safeParse({ autoGenerateSku: "true" }).success,
     ).toBe(false);
   });
 
@@ -436,51 +431,7 @@ describe("M2 Zod catalog validators", () => {
   });
 });
 
-describe("M2 CSV helper", () => {
-  it("parses BOM, CRLF/LF, quoted fields, and escaped quotes cleanly", () => {
-    const csv =
-      '\uFEFFnama,tipe,catatan\r\n"Kopi, Susu",barang,"Rasa ""Spesial""\nDingin"\r\nTeh,barang,Biasa\r\n';
-    expect(parseCsvRows(csv)).toEqual([
-      ["nama", "tipe", "catatan"],
-      ["Kopi, Susu", "barang", 'Rasa "Spesial"\nDingin'],
-      ["Teh", "barang", "Biasa"],
-    ]);
-
-    expect(() => parseCsvRows('nama\n"unclosed')).toThrowError(ValidationError);
-  });
-
-  it("sanitizes formula injection prefixes and quotes special CSV characters", () => {
-    expect(sanitizeCsvCell("=SUM(A1:A2)")).toBe("'=SUM(A1:A2)");
-    expect(sanitizeCsvCell("+62812345")).toBe("'+62812345");
-    expect(sanitizeCsvCell("-100")).toBe("'-100");
-    expect(sanitizeCsvCell("@cmd")).toBe("'@cmd");
-    expect(sanitizeCsvCell("\t=1+1")).toBe("'\t=1+1");
-    expect(sanitizeCsvCell("  =1+1")).toBe("'  =1+1");
-    expect(sanitizeCsvCell('Kopi "A", Enak')).toBe('"Kopi ""A"", Enak"');
-    expect(sanitizeCsvCell('=HYPERLINK("a","b")')).toBe(
-      '"\'=HYPERLINK(""a"",""b"")"',
-    );
-  });
-
-  it("builds Indonesian CSV template with expected header and 2 example rows", () => {
-    const template = buildCatalogCsvTemplate();
-    const parsed = parseCsvRows(template);
-    expect(parsed).toHaveLength(3);
-    expect(parsed[0]).toEqual([
-      "nama",
-      "tipe",
-      "satuan",
-      "kategori",
-      "sku",
-      "barcode",
-      "harga_jual",
-      "lacak_stok",
-      "favorit",
-    ]);
-  });
-});
-
-describe("M2 Catalog service RBAC, tenant isolation, CRUD, price history, and CSV importer", () => {
+describe("M2 Catalog service RBAC, tenant isolation, CRUD, and price history", () => {
   it("enforces owner-only mutations, cashier read-only access, and strict tenant isolation", async () => {
     const ownerA = await registerTrackedTenant("rbac-a");
     const ownerB = await registerTrackedTenant("rbac-b");
@@ -524,12 +475,6 @@ describe("M2 Catalog service RBAC, tenant isolation, CRUD, price history, and CS
         name: "Permen",
         unitId: pcsUnitA.id,
         price: 1000,
-      }),
-    ).rejects.toThrowError(ForbiddenError);
-    await expect(
-      importItemsFromCsv(ctxCashierA, {
-        csvText: buildCatalogCsvTemplate(),
-        dryRun: true,
       }),
     ).rejects.toThrowError(ForbiddenError);
 
@@ -802,92 +747,328 @@ describe("M2 Catalog service RBAC, tenant isolation, CRUD, price history, and CS
     );
   });
 
-  it("supports CSV dryRun, atomic validation rollback, auto-created categories, and batch import", async () => {
-    const owner = await registerTrackedTenant("csv-import");
-    const ctx = toTenantContext(owner);
+  it("generates atomic category-based SKUs for createItem without collisions", async () => {
+    const ownerA = await registerTrackedTenant("auto-sku-a");
+    const ownerB = await registerTrackedTenant("auto-sku-b");
+    const ctxA = toTenantContext(ownerA);
+    const ctxB = toTenantContext(ownerB);
 
-    const templateCsv = buildCatalogCsvTemplate();
+    const pcsA = (await listUnits(ctxA)).find((u) => u.name === "pcs")!;
+    const pcsB = (await listUnits(ctxB)).find((u) => u.name === "pcs")!;
+    const catMakananA = await createCategory(ctxA, { name: "Makanan" });
+    const catMinumanA = await createCategory(ctxA, { name: "Minuman" });
+    const catMakananB = await createCategory(ctxB, { name: "Makanan" });
 
-    // dryRun previews without writing
-    const dryResult = await importItemsFromCsv(ctx, {
-      csvText: templateCsv,
-      dryRun: true,
+    // First auto-generated SKU uses category prefix and records resolved SKU in audit log
+    const firstFood = await createItem(ctxA, {
+      type: "barang",
+      name: "Nasi Uduk",
+      categoryId: catMakananA.id,
+      unitId: pcsA.id,
+      price: 15000,
     });
-    expect(dryResult.dryRun).toBe(true);
-    expect(dryResult.totalRows).toBe(2);
-    expect(dryResult.validCount).toBe(2);
-    expect(dryResult.errorCount).toBe(0);
-    expect(dryResult.importedCount).toBe(0);
-    expect(await listItems(ctx)).toHaveLength(0);
-    expect(await listCategories(ctx)).toHaveLength(0);
+    expect(firstFood.sku).toBe("MKN-001");
 
-    // Invalid CSV with dryRun: false throws CsvImportValidationError and leaves zero partial writes
-    const badCsv = [
-      "nama,tipe,satuan,kategori,sku,barcode,harga_jual,lacak_stok,favorit",
-      "Item Valid,barang,pcs,KategoriBaru,SKU-OK,123456,10000,ya,tidak",
-      "Item Bad Unit,barang,karung_tidak_ada,KategoriBaru2,SKU-BAD,,15000,ya,tidak",
-      "Item Bad Price,jasa,PCS,,SKU-OK,,12.500,mungkin,tidak",
-    ].join("\n");
-
-    let caughtErr: unknown;
-    try {
-      await importItemsFromCsv(ctx, { csvText: badCsv, dryRun: false });
-    } catch (error) {
-      caughtErr = error;
-    }
-    expect(caughtErr).toBeInstanceOf(CsvImportValidationError);
-    expect(caughtErr).toBeInstanceOf(ValidationError);
-    const importErr = caughtErr as CsvImportValidationError;
-    expect(importErr.importResult.errorCount).toBeGreaterThanOrEqual(4);
-    expect(await listItems(ctx)).toHaveLength(0);
-    expect(await listCategories(ctx)).toHaveLength(0);
-
-    // Real import from template succeeds atomically
-    const imported = await importItemsFromCsv(ctx, {
-      csvText: templateCsv,
-      dryRun: false,
-    });
-    expect(imported.dryRun).toBe(false);
-    expect(imported.totalRows).toBe(2);
-    expect(imported.validCount).toBe(2);
-    expect(imported.errorCount).toBe(0);
-    expect(imported.importedCount).toBe(2);
-    expect(imported.createdCategoriesCount).toBe(2);
-
-    const createdItems = await listItems(ctx);
-    expect(createdItems).toHaveLength(2);
-    const createdCats = await listCategories(ctx);
-    expect(createdCats.map((c) => c.name).sort()).toEqual([
-      "Layanan",
-      "Minuman",
-    ]);
-
-    // Re-importing same CSV detects existing SKU/barcode in DB
-    const dupCheck = await importItemsFromCsv(ctx, {
-      csvText: templateCsv,
-      dryRun: true,
-    });
-    expect(dupCheck.errorCount).toBeGreaterThanOrEqual(3);
-
-    const importAnalytics = await db
-      .select({ properties: analyticsEvents.properties })
-      .from(analyticsEvents)
+    const auditRows = await db
+      .select({ afterValue: auditLogs.afterValue })
+      .from(auditLogs)
       .where(
         and(
-          eq(analyticsEvents.tenantId, ctx.tenantId),
-          eq(analyticsEvents.eventName, "item_created"),
+          eq(auditLogs.tenantId, ctxA.tenantId),
+          eq(auditLogs.entityId, firstFood.id),
+          eq(auditLogs.action, "item_created"),
+        ),
+      )
+      .limit(1);
+    expect((auditRows[0]?.afterValue as { sku?: string } | null)?.sku).toBe(
+      "MKN-001",
+    );
+
+    // Lowercase manual SKU creates a gap that subsequent auto-SKUs advance past
+    const manualGap = await createItem(ctxA, {
+      type: "barang",
+      name: "Soto Ayam",
+      categoryId: catMakananA.id,
+      unitId: pcsA.id,
+      sku: "mkn-005",
+      price: 18000,
+    });
+    expect(manualGap.sku).toBe("mkn-005");
+
+    const nullSkuFood = await createItem(ctxA, {
+      type: "barang",
+      name: "Bakso",
+      categoryId: catMakananA.id,
+      unitId: pcsA.id,
+      sku: null,
+      price: 20000,
+    });
+    expect(nullSkuFood.sku).toBe("MKN-006");
+
+    const blankSkuFood = await createItem(ctxA, {
+      type: "barang",
+      name: "Mie Ayam",
+      categoryId: catMakananA.id,
+      unitId: pcsA.id,
+      sku: "   ",
+      price: 16000,
+    });
+    expect(blankSkuFood.sku).toBe("MKN-007");
+
+    // No category falls back to DEFAULT_SKU_PREFIX
+    const uncategorized = await createItem(ctxA, {
+      type: "barang",
+      name: "Plastik",
+      categoryId: null,
+      unitId: pcsA.id,
+      price: 1000,
+    });
+    expect(uncategorized.sku).toBe(`${DEFAULT_SKU_PREFIX}-001`);
+
+    // Tenant isolation: another tenant starts at 001 for the same prefix
+    const tenantBFood = await createItem(ctxB, {
+      type: "barang",
+      name: "Gado Gado",
+      categoryId: catMakananB.id,
+      unitId: pcsB.id,
+      price: 14000,
+    });
+    expect(tenantBFood.sku).toBe("MKN-001");
+
+    // Concurrent creates inside the same tenant produce distinct sequential SKUs
+    const concurrentDrinks = await Promise.all(
+      ["Teh", "Kopi", "Jeruk", "Susu", "Matcha"].map((name) =>
+        createItem(ctxA, {
+          type: "barang",
+          name,
+          categoryId: catMinumanA.id,
+          unitId: pcsA.id,
+          price: 10000,
+        }),
+      ),
+    );
+    expect(concurrentDrinks.map((item) => item.sku).sort()).toEqual([
+      "MNM-001",
+      "MNM-002",
+      "MNM-003",
+      "MNM-004",
+      "MNM-005",
+    ]);
+
+    // Concurrent duplicate manual SKU allows exactly one winner
+    const duplicateResults = await Promise.allSettled([
+      createItem(ctxA, {
+        type: "barang",
+        name: "Duplikat 1",
+        unitId: pcsA.id,
+        sku: "DUP-999",
+        price: 5000,
+      }),
+      createItem(ctxA, {
+        type: "barang",
+        name: "Duplikat 2",
+        unitId: pcsA.id,
+        sku: "dup-999",
+        price: 5000,
+      }),
+    ]);
+    const fulfilledCount = duplicateResults.filter(
+      (result) => result.status === "fulfilled",
+    ).length;
+    const rejectedErrors = duplicateResults
+      .filter(
+        (result): result is PromiseRejectedResult =>
+          result.status === "rejected",
+      )
+      .map((result) => result.reason);
+    expect(fulfilledCount).toBe(1);
+    expect(rejectedErrors).toHaveLength(1);
+    expect(rejectedErrors[0]).toBeInstanceOf(ConflictError);
+  });
+
+  it("atomically regenerates category-based SKUs on updateItem and logs audit changes", async () => {
+    const owner = await registerTrackedTenant("auto-sku-update");
+    const otherOwner = await registerTrackedTenant("auto-sku-update-other");
+    const ctx = toTenantContext(owner);
+    const otherCtx = toTenantContext(otherOwner);
+
+    const pcs = (await listUnits(ctx)).find((u) => u.name === "pcs")!;
+    const catMakanan = await createCategory(ctx, { name: "Makanan" });
+    const catMinuman = await createCategory(ctx, { name: "Minuman" });
+    const catSnack = await createCategory(ctx, { name: "Snack" });
+    const otherCat = await createCategory(otherCtx, { name: "Rahasia" });
+
+    const foodOne = await createItem(ctx, {
+      type: "barang",
+      name: "Nasi Rames",
+      categoryId: catMakanan.id,
+      unitId: pcs.id,
+      price: 15000,
+    });
+    const foodTwo = await createItem(ctx, {
+      type: "barang",
+      name: "Rawon",
+      categoryId: catMakanan.id,
+      unitId: pcs.id,
+      price: 25000,
+    });
+    expect(foodOne.sku).toBe("MKN-001");
+    expect(foodTwo.sku).toBe("MKN-002");
+
+    // Clearing sku explicitly still stores null
+    const clearedFood = await updateItem(ctx, foodOne.id, { sku: null });
+    expect(clearedFood.sku).toBeNull();
+
+    // Regenerating on an item with null SKU uses its active category prefix
+    const regeneratedFood = await updateItem(ctx, foodOne.id, {
+      autoGenerateSku: true,
+    });
+    expect(regeneratedFood.sku).toBe("MKN-003");
+    expect(regeneratedFood.categoryId).toBe(catMakanan.id);
+
+    // Changing category with autoGenerateSku atomically switches prefix and logs audit
+    const switchedToDrink = await updateItem(ctx, foodOne.id, {
+      categoryId: catMinuman.id,
+      autoGenerateSku: true,
+    });
+    expect(switchedToDrink.categoryId).toBe(catMinuman.id);
+    expect(switchedToDrink.sku).toBe("MNM-001");
+
+    const switchAudits = await db
+      .select({
+        beforeValue: auditLogs.beforeValue,
+        afterValue: auditLogs.afterValue,
+      })
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.tenantId, ctx.tenantId),
+          eq(auditLogs.entityId, foodOne.id),
+          eq(auditLogs.action, "item_updated"),
         ),
       );
-    expect(importAnalytics).toHaveLength(1);
-    expect(importAnalytics[0]!.properties).toEqual({
-      source: "import",
-      count: 2,
+    const categorySwitchAudit = switchAudits.find(
+      (row) =>
+        (row.afterValue as { sku?: string | null } | null)?.sku === "MNM-001",
+    );
+    expect(categorySwitchAudit).toBeDefined();
+    expect(
+      (categorySwitchAudit?.beforeValue as { sku?: string | null } | null)?.sku,
+    ).toBe("MKN-003");
+    expect(
+      (categorySwitchAudit?.afterValue as { sku?: string | null } | null)?.sku,
+    ).toBe("MNM-001");
+
+    // Uncategorized item with null SKU falls back to DEFAULT_SKU_PREFIX
+    const uncat = await createItem(ctx, {
+      type: "barang",
+      name: "Kantong Kresek",
+      categoryId: null,
+      unitId: pcs.id,
+      price: 500,
     });
+    expect(uncat.sku).toBe(`${DEFAULT_SKU_PREFIX}-001`);
+    await updateItem(ctx, uncat.id, { sku: null });
+    const regenUncat = await updateItem(ctx, uncat.id, {
+      autoGenerateSku: true,
+    });
+    expect(regenUncat.sku).toBe(`${DEFAULT_SKU_PREFIX}-001`);
+
+    // Cross-tenant category rejected before mutating SKU
+    await expect(
+      updateItem(ctx, foodTwo.id, {
+        categoryId: otherCat.id,
+        autoGenerateSku: true,
+      }),
+    ).rejects.toThrowError(ValidationError);
+
+    // Concurrent updates with autoGenerateSku serialize cleanly under tenant lock
+    const snackPrefix = deriveCategorySkuPrefix(catSnack.name);
+    const concurrentUpdates = await Promise.all([
+      updateItem(ctx, foodOne.id, {
+        categoryId: catSnack.id,
+        autoGenerateSku: true,
+      }),
+      updateItem(ctx, foodTwo.id, {
+        categoryId: catSnack.id,
+        autoGenerateSku: true,
+      }),
+    ]);
+    expect(concurrentUpdates.map((item) => item.sku).sort()).toEqual([
+      `${snackPrefix}-001`,
+      `${snackPrefix}-002`,
+    ]);
+  });
+});
+
+describe("SKU generator helper", () => {
+  it("derives normalized 3-char category prefixes", () => {
+    expect(deriveCategorySkuPrefix(null)).toBe(DEFAULT_SKU_PREFIX);
+    expect(deriveCategorySkuPrefix(undefined)).toBe(DEFAULT_SKU_PREFIX);
+    expect(deriveCategorySkuPrefix("")).toBe(DEFAULT_SKU_PREFIX);
+    expect(deriveCategorySkuPrefix("   --- !@#  ")).toBe(DEFAULT_SKU_PREFIX);
+
+    expect(deriveCategorySkuPrefix("Bahan Pokok Dapur")).toBe("BPD");
+    expect(deriveCategorySkuPrefix("Alat Tulis Kantor & Sekolah")).toBe("ATK");
+
+    expect(deriveCategorySkuPrefix("Makanan Berat")).toBe("MBR");
+    expect(deriveCategorySkuPrefix("Makanan Ringan")).toBe("MRN");
+    expect(deriveCategorySkuPrefix("Kopi Susu")).toBe("KSS");
+    expect(deriveCategorySkuPrefix("Roti Bakar")).toBe("RBK");
+    expect(deriveCategorySkuPrefix("Café Susu")).toBe("CSS");
+    expect(deriveCategorySkuPrefix("Kopi EA")).toBe("KEA");
+    expect(deriveCategorySkuPrefix("Es A")).toBe("EAS");
+    expect(deriveCategorySkuPrefix("A B")).toBe("ABX");
+
+    expect(deriveCategorySkuPrefix("ATK")).toBe("ATK");
+    expect(deriveCategorySkuPrefix("Teh")).toBe("TEH");
+    expect(deriveCategorySkuPrefix("Es")).toBe("ESX");
+    expect(deriveCategorySkuPrefix("A")).toBe("AXX");
+
+    expect(deriveCategorySkuPrefix("Makanan")).toBe("MKN");
+    expect(deriveCategorySkuPrefix("Minuman")).toBe("MNM");
+    expect(deriveCategorySkuPrefix("Cemilan")).toBe("CML");
+    expect(deriveCategorySkuPrefix("Sembako")).toBe("SMB");
+    expect(deriveCategorySkuPrefix("Elektronik")).toBe("ELK");
+
+    expect(deriveCategorySkuPrefix("Kopi")).toBe("KOP");
+    expect(deriveCategorySkuPrefix("Jasa")).toBe("JAS");
+    expect(deriveCategorySkuPrefix("Roti")).toBe("ROT");
+    expect(deriveCategorySkuPrefix("Susu")).toBe("SUS");
+  });
+
+  it("formats, parses, and computes next sequential SKUs", () => {
+    expect(formatSequentialSku("MKN", 1)).toBe("MKN-001");
+    expect(formatSequentialSku("MKN", 42)).toBe("MKN-042");
+    expect(formatSequentialSku("MKN", 1000)).toBe("MKN-1000");
+    expect(formatSequentialSku("MKN", 5, 4)).toBe("MKN-0005");
+
+    expect(extractSkuSequence("MKN-001", "MKN")).toBe(1);
+    expect(extractSkuSequence("mkn-007", "MKN")).toBe(7);
+    expect(extractSkuSequence("MKN-000", "MKN")).toBe(0);
+    expect(extractSkuSequence(" MKN-1234 ", "MKN")).toBe(1234);
+    expect(extractSkuSequence("MNM-001", "MKN")).toBeNull();
+    expect(extractSkuSequence("MKN-ABC", "MKN")).toBeNull();
+    expect(extractSkuSequence("MKN-1-2", "MKN")).toBeNull();
+    expect(extractSkuSequence("MKN-", "MKN")).toBeNull();
+    expect(extractSkuSequence("MKN-99999999999999999999", "MKN")).toBeNull();
+    expect(extractSkuSequence("", "MKN")).toBeNull();
+    expect(extractSkuSequence(null, "MKN")).toBeNull();
+    expect(extractSkuSequence("MKN-001", "")).toBeNull();
+
+    expect(getNextSkuSequenceFromList([], "MKN")).toBe(1);
+    expect(getNextSkuSequenceFromList(["MKN-000"], "MKN")).toBe(1);
+    expect(
+      getNextSkuSequenceFromList(
+        ["MKN-001", "mkn-005", "MNM-099", "MKN-003", "MKN-BAD", null],
+        "MKN",
+      ),
+    ).toBe(6);
   });
 });
 
 describe("M2 API Route Handlers", () => {
-  it("enforces auth, RBAC, same-origin CSRF, validation, and CSV template/import responses", async () => {
+  it("enforces auth, RBAC, same-origin CSRF, and validation responses", async () => {
     const owner = await registerTrackedTenant("routes");
     const ownerCtx = toTenantContext(owner);
     const cashier = await createUser(ownerCtx, {
@@ -910,6 +1091,16 @@ describe("M2 API Route Handlers", () => {
       cookieState.sessionToken = undefined;
       const unauthRes = await getUnitsRoute();
       expect(unauthRes.status).toBe(401);
+      expect(
+        (
+          await getNextSkuRoute(
+            makeSameOriginRequest(
+              "http://localhost:3000/api/items/next-sku",
+              "GET",
+            ),
+          )
+        ).status,
+      ).toBe(401);
 
       // Cross-origin mutation -> 403
       cookieState.sessionToken = ownerToken;
@@ -942,6 +1133,16 @@ describe("M2 API Route Handlers", () => {
           )
         ).status,
       ).toBe(200);
+      expect(
+        (
+          await getNextSkuRoute(
+            makeSameOriginRequest(
+              "http://localhost:3000/api/items/next-sku",
+              "GET",
+            ),
+          )
+        ).status,
+      ).toBe(403);
       expect(
         (
           await postUnitsRoute(
@@ -1012,9 +1213,81 @@ describe("M2 API Route Handlers", () => {
       );
       expect(createItemRes.status).toBe(201);
       const { item } = (await createItemRes.json()) as {
-        item: { id: string; price: number; imageUrl: string | null };
+        item: {
+          id: string;
+          sku: string | null;
+          price: number;
+          imageUrl: string | null;
+        };
       };
+      expect(item.sku).toBe("MKN-001");
       expect(item.imageUrl).toBe("https://cdn.example.com/nasi-goreng.jpg");
+
+      // Explicit null sku under the same category advances the auto-SKU sequence
+      const createSecondItemRes = await postItemsRoute(
+        makeSameOriginRequest("http://localhost:3000/api/items", "POST", {
+          type: "barang",
+          name: "Nasi Goreng Spesial",
+          categoryId: category.id,
+          unitId: unit.id,
+          sku: null,
+          price: 28000,
+        }),
+      );
+      expect(createSecondItemRes.status).toBe(201);
+      const secondItemBody = (await createSecondItemRes.json()) as {
+        item: { id: string; sku: string | null };
+      };
+      expect(secondItemBody.item.sku).toBe("MKN-002");
+
+      // Preview next auto-generated SKU reflects existing items without mutating state
+      const nextCategorySkuRes = await getNextSkuRoute(
+        makeSameOriginRequest(
+          `http://localhost:3000/api/items/next-sku?categoryId=${encodeURIComponent(category.id)}`,
+          "GET",
+        ),
+      );
+      expect(nextCategorySkuRes.status).toBe(200);
+      expect(nextCategorySkuRes.headers.get("cache-control")).toBe("no-store");
+      expect(await nextCategorySkuRes.json()).toEqual({
+        sku: "MKN-003",
+        prefix: "MKN",
+      });
+
+      const nextDefaultSkuRes = await getNextSkuRoute(
+        makeSameOriginRequest(
+          "http://localhost:3000/api/items/next-sku",
+          "GET",
+        ),
+      );
+      expect(nextDefaultSkuRes.status).toBe(200);
+      expect(nextDefaultSkuRes.headers.get("cache-control")).toBe("no-store");
+      expect(await nextDefaultSkuRes.json()).toEqual({
+        sku: "ITM-001",
+        prefix: "ITM",
+      });
+
+      expect(
+        (
+          await getNextSkuRoute(
+            makeSameOriginRequest(
+              "http://localhost:3000/api/items/next-sku?categoryId=invalid-uuid",
+              "GET",
+            ),
+          )
+        ).status,
+      ).toBe(400);
+
+      expect(
+        (
+          await getNextSkuRoute(
+            makeSameOriginRequest(
+              `http://localhost:3000/api/items/next-sku?categoryId=${encodeURIComponent(uuidv7())}`,
+              "GET",
+            ),
+          )
+        ).status,
+      ).toBe(400);
 
       const patchItemRes = await patchItemByIdRoute(
         makeSameOriginRequest(
@@ -1025,6 +1298,46 @@ describe("M2 API Route Handlers", () => {
         { params: Promise.resolve({ id: item.id }) },
       );
       expect(patchItemRes.status).toBe(200);
+
+      // PATCH with categoryId + autoGenerateSku atomically generates new category SKU
+      const createMinumanCatRes = await postCategoriesRoute(
+        makeSameOriginRequest("http://localhost:3000/api/categories", "POST", {
+          name: "Minuman",
+        }),
+      );
+      expect(createMinumanCatRes.status).toBe(201);
+      const { category: minumanCategory } =
+        (await createMinumanCatRes.json()) as {
+          category: { id: string };
+        };
+
+      const patchAutoSkuRes = await patchItemByIdRoute(
+        makeSameOriginRequest(
+          `http://localhost:3000/api/items/${item.id}`,
+          "PATCH",
+          { categoryId: minumanCategory.id, autoGenerateSku: true },
+        ),
+        { params: Promise.resolve({ id: item.id }) },
+      );
+      expect(patchAutoSkuRes.status).toBe(200);
+      const patchAutoSkuBody = (await patchAutoSkuRes.json()) as {
+        item: { sku: string | null; categoryId: string | null };
+      };
+      expect(patchAutoSkuBody.item.categoryId).toBe(minumanCategory.id);
+      expect(patchAutoSkuBody.item.sku).toBe("MNM-001");
+
+      expect(
+        (
+          await patchItemByIdRoute(
+            makeSameOriginRequest(
+              `http://localhost:3000/api/items/${item.id}`,
+              "PATCH",
+              { autoGenerateSku: "true" },
+            ),
+            { params: Promise.resolve({ id: item.id }) },
+          )
+        ).status,
+      ).toBe(400);
 
       const detailRes = await getItemByIdRoute(
         makeSameOriginRequest(
@@ -1079,47 +1392,6 @@ describe("M2 API Route Handlers", () => {
           )
         ).status,
       ).toBe(400);
-
-      // CSV Template GET + POST import
-      const templateRes = await getImportTemplateRoute();
-      expect(templateRes.status).toBe(200);
-      expect(templateRes.headers.get("content-type")).toContain("text/csv");
-      const templateBody = await templateRes.text();
-      expect(templateBody).toContain(
-        "nama,tipe,satuan,kategori,sku,barcode,harga_jual,lacak_stok,favorit",
-      );
-
-      const badImportRes = await postImportItemsRoute(
-        makeSameOriginRequest(
-          "http://localhost:3000/api/items/import",
-          "POST",
-          {
-            csvText:
-              "nama,tipe,satuan,harga_jual\nSalah,barang,tidak_ada,abc",
-            dryRun: false,
-          },
-        ),
-      );
-      expect(badImportRes.status).toBe(400);
-      const badImportJson = (await badImportRes.json()) as {
-        errorCount: number;
-        errors: unknown[];
-      };
-      expect(badImportJson.errorCount).toBeGreaterThanOrEqual(2);
-      expect(badImportJson.errors.length).toBeGreaterThanOrEqual(2);
-
-      const goodImportRes = await postImportItemsRoute(
-        makeSameOriginRequest(
-          "http://localhost:3000/api/items/import",
-          "POST",
-          {
-            csvText: templateBody,
-            dryRun: false,
-          },
-        ),
-      );
-      expect(goodImportRes.status).toBe(200);
-      expect((await goodImportRes.json()).importedCount).toBe(2);
     } finally {
       cookieState.sessionToken = undefined;
     }

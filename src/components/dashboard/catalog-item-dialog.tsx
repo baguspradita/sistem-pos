@@ -43,6 +43,7 @@ import {
   MAX_ITEM_IMAGE_BYTES,
   MAX_ITEM_IMAGE_MB,
 } from "@/lib/constants/limits";
+import { deriveCategorySkuPrefix } from "@/lib/sku-generator";
 import {
   createItemSchema,
   isSafeItemImageUrl,
@@ -212,8 +213,12 @@ function CatalogItemFormBody({
     isFavorite: editingItem?.isFavorite ?? false,
   }));
 
+  const initialSku = initialSnapshot.sku;
+  const initialCategoryId = initialSnapshot.categoryId;
+
   const [name, setName] = useState(initialSnapshot.name);
-  const [sku, setSku] = useState(initialSnapshot.sku);
+  const [suggestedAutoSku, setSuggestedAutoSku] = useState<string | null>(null);
+  const [loadingAutoSku, setLoadingAutoSku] = useState<boolean>(false);
   const [barcode, setBarcode] = useState(initialSnapshot.barcode);
   const [imageUrl, setImageUrl] = useState(initialSnapshot.imageUrl);
   const [savedImageUrl, setSavedImageUrl] = useState(initialSnapshot.imageUrl);
@@ -243,9 +248,13 @@ function CatalogItemFormBody({
   const imageFileInputRef = useRef<HTMLInputElement | null>(null);
   const pendingPreviewUrlRef = useRef<string | null>(null);
 
+  const shouldKeepExistingSku =
+    isEdit && initialSku !== "" && categoryId === initialCategoryId;
+  const willAutoGenerateSku = !shouldKeepExistingSku;
+
   const isDirty =
     name !== initialSnapshot.name ||
-    sku !== initialSnapshot.sku ||
+    (isEdit && willAutoGenerateSku) ||
     barcode !== initialSnapshot.barcode ||
     imageUrl !== savedImageUrl ||
     pendingImageFile !== null ||
@@ -280,7 +289,70 @@ function CatalogItemFormBody({
     };
   }, [isDirty]);
 
+  useEffect(() => {
+    if (!willAutoGenerateSku) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const query =
+      categoryId !== NO_CATEGORY_VALUE
+        ? `?categoryId=${encodeURIComponent(categoryId)}`
+        : "";
+
+    async function fetchNextAutoSku() {
+      setLoadingAutoSku(true);
+      try {
+        const response = await fetch(`/api/items/next-sku${query}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+
+        if (!response.ok) {
+          if (!controller.signal.aborted) {
+            setSuggestedAutoSku(null);
+          }
+          return;
+        }
+
+        const data = (await response.json()) as { sku?: unknown };
+        if (controller.signal.aborted) {
+          return;
+        }
+
+        if (typeof data.sku === "string" && data.sku.trim().length > 0) {
+          setSuggestedAutoSku(data.sku);
+        } else {
+          setSuggestedAutoSku(null);
+        }
+      } catch (error) {
+        if (
+          controller.signal.aborted ||
+          (error instanceof Error && error.name === "AbortError")
+        ) {
+          return;
+        }
+        setSuggestedAutoSku(null);
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoadingAutoSku(false);
+        }
+      }
+    }
+
+    void fetchNextAutoSku();
+    return () => {
+      controller.abort();
+    };
+  }, [willAutoGenerateSku, categoryId]);
+
   const parsedPricePreview = parseNonNegativeInteger(priceInput);
+  const selectedCategoryName =
+    categoryId === NO_CATEGORY_VALUE
+      ? null
+      : (categories.find((category) => category.id === categoryId)?.name ??
+        null);
+  const autoSkuPrefix = deriveCategorySkuPrefix(selectedCategoryName);
   const trimmedImageUrl = imageUrl.trim();
   const isImageUrlSafe = isSafeItemImageUrl(trimmedImageUrl);
   const imageUrlClientError = getImageUrlValidationError(trimmedImageUrl);
@@ -309,6 +381,14 @@ function CatalogItemFormBody({
     }
     setPendingImageFile(null);
     setPendingPreviewUrl(null);
+  }
+
+  function handleCategoryChange(nextCategoryId: string) {
+    if (nextCategoryId === categoryId) {
+      return;
+    }
+    setCategoryId(nextCategoryId);
+    setSuggestedAutoSku(null);
   }
 
   function clearImageUrlFieldError() {
@@ -358,7 +438,6 @@ function CatalogItemFormBody({
         const result = await uploadItemImageFile(editingItem.id, selectedFile);
         if (!result.ok) {
           setImageUploadError(result.error);
-          toast.error(result.error);
           return;
         }
 
@@ -403,7 +482,6 @@ function CatalogItemFormBody({
         if (!response.ok) {
           const message = payload.error ?? "Gagal menghapus foto menu.";
           setImageUploadError(message);
-          toast.error(message);
           return;
         }
 
@@ -418,7 +496,6 @@ function CatalogItemFormBody({
       } catch {
         const message = "Tidak dapat terhubung ke server.";
         setImageUploadError(message);
-        toast.error(message);
       } finally {
         setIsDeletingImage(false);
       }
@@ -450,10 +527,9 @@ function CatalogItemFormBody({
       trimmedImageUrl.length > 0 ? trimmedImageUrl : null;
     const isImageUrlInvalid =
       normalizedImageUrl !== null && !isSafeItemImageUrl(normalizedImageUrl);
-    const candidatePayload = {
+    const basePayload = {
       type: itemType,
       name: name.trim(),
-      sku: sku.trim() === "" ? null : sku.trim(),
       barcode: barcode.trim() === "" ? null : barcode.trim(),
       imageUrl: normalizedImageUrl,
       categoryId: categoryId === NO_CATEGORY_VALUE ? null : categoryId,
@@ -462,6 +538,11 @@ function CatalogItemFormBody({
       trackStock: isServiceItem ? false : trackStock,
       isFavorite,
     };
+    const candidatePayload = isEdit
+      ? willAutoGenerateSku
+        ? { ...basePayload, autoGenerateSku: true }
+        : { ...basePayload, sku: initialSku }
+      : { ...basePayload, sku: null };
 
     const validation = isEdit
       ? updateItemSchema.safeParse(candidatePayload)
@@ -625,7 +706,7 @@ function CatalogItemFormBody({
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor="item-category">Kategori (Opsional)</Label>
-          <Select value={categoryId} onValueChange={setCategoryId}>
+          <Select value={categoryId} onValueChange={handleCategoryChange}>
             <SelectTrigger id="item-category" className="w-full">
               <SelectValue placeholder="Pilih kategori" />
             </SelectTrigger>
@@ -672,24 +753,37 @@ function CatalogItemFormBody({
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="space-y-1.5">
-          <Label htmlFor="item-sku">SKU (Opsional)</Label>
+        <div className="min-w-0 space-y-1.5">
+          <div className="flex min-h-5 items-center justify-between gap-2">
+            <Label htmlFor="item-sku">SKU</Label>
+          </div>
           <Input
             id="item-sku"
             type="text"
-            maxLength={64}
-            value={sku}
-            onChange={(event) => setSku(event.target.value)}
-            placeholder="Contoh: KOP-001"
-            aria-invalid={Boolean(fieldErrors.sku?.[0])}
+            value={
+              shouldKeepExistingSku
+                ? initialSku
+                : (suggestedAutoSku ??
+                  (loadingAutoSku
+                    ? `${autoSkuPrefix}-...`
+                    : `${autoSkuPrefix}-001`))
+            }
+            disabled={true}
+            aria-busy={willAutoGenerateSku && loadingAutoSku}
+            aria-describedby="item-sku-help"
+            className="bg-muted/60 font-mono text-sm font-medium text-foreground disabled:cursor-not-allowed disabled:bg-muted/60 disabled:opacity-80"
           />
-          {fieldErrors.sku?.[0] ? (
-            <p className="text-xs text-destructive">{fieldErrors.sku[0]}</p>
-          ) : null}
+          <p id="item-sku-help" className="text-xs text-muted-foreground">
+            {shouldKeepExistingSku
+              ? "SKU otomatis dipertahankan dan menyesuaikan jika kategori diubah."
+              : "SKU diisi otomatis oleh sistem sesuai kategori agar tidak duplikat."}
+          </p>
         </div>
 
-        <div className="space-y-1.5">
-          <Label htmlFor="item-barcode">Barcode (Opsional)</Label>
+        <div className="min-w-0 space-y-1.5">
+          <div className="flex min-h-5 items-center justify-between gap-2">
+            <Label htmlFor="item-barcode">Barcode (Opsional)</Label>
+          </div>
           <Input
             id="item-barcode"
             type="text"

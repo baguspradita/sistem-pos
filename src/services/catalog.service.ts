@@ -7,6 +7,7 @@ import {
   items,
   priceHistory,
   stockLevels,
+  tenants,
   units,
   users,
   type ItemType,
@@ -18,33 +19,24 @@ import {
   ValidationError,
 } from "@/lib/auth/errors";
 import { canAccess } from "@/lib/auth/permissions";
-import { parseCsvRows } from "@/lib/csv/catalog-csv";
 import { isMysqlDuplicateEntryError } from "@/lib/db/errors";
+import {
+  deriveCategorySkuPrefix,
+  formatSequentialSku,
+  getNextSkuSequenceFromList,
+} from "@/lib/sku-generator";
 import { escapeLikePattern } from "@/lib/sql-utils";
 import {
   isSafeItemImageUrl,
-  MAX_ITEM_PRICE,
   type CreateCategoryInput,
   type CreateItemInput,
   type CreateUnitInput,
-  type ImportItemsCsvInput,
   type UpdateCategoryInput,
   type UpdateItemInput,
   type UpdateUnitInput,
 } from "@/lib/validators/catalog";
 import { recordAuditLog, type DbExecutor } from "./audit.service";
 import { assertSameTenant, type TenantContext } from "./tenant-context";
-
-const MAX_IMPORT_ROWS = 5000;
-const IMPORT_BATCH_SIZE = 500;
-const MAX_PREVIEW_ROWS = 100;
-const MAX_CATEGORY_NAME_LENGTH = 80;
-const MAX_ITEM_NAME_LENGTH = 160;
-const MAX_CODE_LENGTH = 64;
-
-const REQUIRED_CSV_HEADERS = ["nama", "tipe", "satuan", "harga_jual"] as const;
-const CSV_TRUTHY_VALUES = new Set(["ya", "y", "true", "1"]);
-const CSV_FALSY_VALUES = new Set(["tidak", "t", "false", "0"]);
 
 export interface UnitDto {
   id: string;
@@ -115,80 +107,6 @@ export interface ListItemsOptions {
   categoryId?: string;
   includeInactive?: boolean;
   favoriteOnly?: boolean;
-}
-
-export interface CsvImportError {
-  row: number;
-  field?: string;
-  message: string;
-}
-
-export interface CsvImportPreviewRow {
-  row: number;
-  name: string;
-  type: ItemType;
-  unitId: string;
-  unitName: string;
-  categoryName: string | null;
-  sku: string | null;
-  barcode: string | null;
-  price: number;
-  trackStock: boolean;
-  isFavorite: boolean;
-}
-
-export interface CsvImportResult {
-  dryRun: boolean;
-  totalRows: number;
-  validCount: number;
-  errorCount: number;
-  importedCount: number;
-  createdCategoriesCount: number;
-  errors: CsvImportError[];
-  preview: CsvImportPreviewRow[];
-}
-
-export class CsvImportValidationError extends ValidationError {
-  public readonly importResult: CsvImportResult;
-
-  constructor(importResult: CsvImportResult) {
-    super(
-      `Impor CSV gagal: ditemukan ${importResult.errorCount} kesalahan validasi.`,
-      buildCsvValidationDetails(importResult.errors),
-    );
-    this.importResult = importResult;
-  }
-}
-
-interface StagedCsvItemRow extends CsvImportPreviewRow {
-  categoryKey: string | null;
-}
-
-type HeaderIndexMap = Record<
-  | "nama"
-  | "tipe"
-  | "satuan"
-  | "kategori"
-  | "sku"
-  | "barcode"
-  | "harga_jual"
-  | "lacak_stok"
-  | "favorit",
-  number | undefined
->;
-
-function buildCsvValidationDetails(
-  errors: readonly CsvImportError[],
-): Record<string, string[]> {
-  const details: Record<string, string[]> = {};
-  for (const err of errors) {
-    const key = err.field ? `baris_${err.row}.${err.field}` : `baris_${err.row}`;
-    if (!details[key]) {
-      details[key] = [];
-    }
-    details[key].push(err.message);
-  }
-  return details;
 }
 
 function assertCanViewCatalog(ctx: TenantContext): void {
@@ -395,19 +313,68 @@ async function assertCategoryBelongsToTenant(
   executor: DbExecutor,
   tenantId: string,
   categoryId: string,
-): Promise<void> {
+): Promise<{ id: string; name: string }> {
   const rows = await executor
-    .select({ id: categories.id })
+    .select({ id: categories.id, name: categories.name })
     .from(categories)
     .where(and(eq(categories.id, categoryId), eq(categories.tenantId, tenantId)))
     .limit(1);
 
-  if (rows.length === 0) {
+  const category = rows[0];
+  if (!category) {
     throw new ValidationError(
       "Kategori tidak ditemukan atau bukan milik usaha Anda.",
       { categoryId: ["Kategori tidak ditemukan atau bukan milik usaha Anda."] },
     );
   }
+
+  return category;
+}
+
+async function lockTenantForCatalogWrite(
+  tx: DbExecutor,
+  tenantId: string,
+): Promise<void> {
+  // Serialize SKU sequence generation and code uniqueness checks per tenant
+  // because items.(tenant_id, sku) is a non-unique index.
+  await tx
+    .select({ id: tenants.id })
+    .from(tenants)
+    .where(eq(tenants.id, tenantId))
+    .for("update")
+    .limit(1);
+}
+
+async function generateNextAutoSku(
+  tx: DbExecutor,
+  tenantId: string,
+  categoryName: string | null,
+): Promise<string> {
+  // Prefix is strictly [A-Z0-9]{3}, so LIKE contains no wildcard characters.
+  const prefix = deriveCategorySkuPrefix(categoryName);
+  const rows = await tx
+    .select({ sku: items.sku })
+    .from(items)
+    .where(and(eq(items.tenantId, tenantId), like(items.sku, `${prefix}-%`)));
+
+  const existingLower = new Set<string>();
+  for (const row of rows) {
+    if (row.sku) {
+      existingLower.add(row.sku.trim().toLowerCase());
+    }
+  }
+
+  let nextSeq = getNextSkuSequenceFromList(
+    rows.map((row) => row.sku),
+    prefix,
+  );
+  let candidate = formatSequentialSku(prefix, nextSeq);
+  while (existingLower.has(candidate.toLowerCase())) {
+    nextSeq += 1;
+    candidate = formatSequentialSku(prefix, nextSeq);
+  }
+
+  return candidate;
 }
 
 async function assertUniqueItemCodes(
@@ -966,6 +933,28 @@ export async function getItemDetail(
   };
 }
 
+export async function previewNextAutoSku(
+  ctx: TenantContext,
+  categoryId?: string | null,
+): Promise<{ sku: string; prefix: string }> {
+  assertCanManageCatalog(ctx);
+
+  let categoryName: string | null = null;
+  const normalizedCategoryId = categoryId?.trim() || null;
+  if (normalizedCategoryId !== null) {
+    const category = await assertCategoryBelongsToTenant(
+      db,
+      ctx.tenantId,
+      normalizedCategoryId,
+    );
+    categoryName = category.name;
+  }
+
+  const prefix = deriveCategorySkuPrefix(categoryName);
+  const sku = await generateNextAutoSku(db, ctx.tenantId, categoryName);
+  return { sku, prefix };
+}
+
 export async function createItem(
   ctx: TenantContext,
   input: CreateItemInput,
@@ -983,13 +972,26 @@ export async function createItem(
 
   try {
     await db.transaction(async (tx) => {
+      await lockTenantForCatalogWrite(tx, ctx.tenantId);
+
       await assertUnitBelongsToTenant(tx, ctx.tenantId, input.unitId);
 
+      let categoryName: string | null = null;
       if (categoryId !== null) {
-        await assertCategoryBelongsToTenant(tx, ctx.tenantId, categoryId);
+        const category = await assertCategoryBelongsToTenant(
+          tx,
+          ctx.tenantId,
+          categoryId,
+        );
+        categoryName = category.name;
       }
 
-      await assertUniqueItemCodes(tx, ctx.tenantId, sku, barcode);
+      const resolvedSku =
+        sku === null
+          ? await generateNextAutoSku(tx, ctx.tenantId, categoryName)
+          : sku;
+
+      await assertUniqueItemCodes(tx, ctx.tenantId, resolvedSku, barcode);
 
       await tx.insert(items).values({
         id: itemId,
@@ -998,7 +1000,7 @@ export async function createItem(
         unitId: input.unitId,
         type: input.type,
         name,
-        sku,
+        sku: resolvedSku,
         barcode,
         imageUrl,
         price: input.price,
@@ -1028,7 +1030,7 @@ export async function createItem(
         afterValue: {
           type: input.type,
           name,
-          sku,
+          sku: resolvedSku,
           barcode,
           imageUrl,
           categoryId,
@@ -1069,6 +1071,12 @@ export async function updateItem(
 
   try {
     await db.transaction(async (tx) => {
+      if (input.autoGenerateSku === true) {
+        // Lock tenant before items to match the tenants -> items lock order
+        // used in createItem.
+        await lockTenantForCatalogWrite(tx, ctx.tenantId);
+      }
+
       const existingRows = await tx
         .select()
         .from(items)
@@ -1086,7 +1094,20 @@ export async function updateItem(
         await assertUnitBelongsToTenant(tx, ctx.tenantId, input.unitId);
       }
 
-      if (
+      const nextCategoryId =
+        input.categoryId !== undefined ? input.categoryId : existing.categoryId;
+
+      let resolvedCategoryName: string | null = null;
+      if (input.autoGenerateSku === true) {
+        if (nextCategoryId !== null) {
+          const category = await assertCategoryBelongsToTenant(
+            tx,
+            ctx.tenantId,
+            nextCategoryId,
+          );
+          resolvedCategoryName = category.name;
+        }
+      } else if (
         input.categoryId !== undefined &&
         input.categoryId !== null &&
         input.categoryId !== existing.categoryId
@@ -1098,7 +1119,11 @@ export async function updateItem(
       const nextName =
         input.name !== undefined ? input.name.trim() : existing.name;
       const nextSku =
-        input.sku !== undefined ? normalizeOptionalCode(input.sku) : existing.sku;
+        input.autoGenerateSku === true
+          ? await generateNextAutoSku(tx, ctx.tenantId, resolvedCategoryName)
+          : input.sku !== undefined
+            ? normalizeOptionalCode(input.sku)
+            : existing.sku;
       const nextBarcode =
         input.barcode !== undefined
           ? normalizeOptionalCode(input.barcode)
@@ -1107,8 +1132,6 @@ export async function updateItem(
         input.imageUrl !== undefined
           ? normalizeOptionalImageUrl(input.imageUrl)
           : existing.imageUrl;
-      const nextCategoryId =
-        input.categoryId !== undefined ? input.categoryId : existing.categoryId;
       const nextUnitId =
         input.unitId !== undefined ? input.unitId : existing.unitId;
       const nextPrice =
@@ -1308,698 +1331,4 @@ export async function updateItemImageUrl(
   });
 
   return { id: itemId, imageUrl: nextImageUrl };
-}
-
-function parseCsvBooleanCell(
-  raw: string,
-  defaultValue: boolean,
-  fieldLabel: string,
-): { ok: true; value: boolean } | { ok: false; message: string } {
-  const normalized = raw.trim().toLowerCase();
-  if (normalized === "") {
-    return { ok: true, value: defaultValue };
-  }
-  if (CSV_TRUTHY_VALUES.has(normalized)) {
-    return { ok: true, value: true };
-  }
-  if (CSV_FALSY_VALUES.has(normalized)) {
-    return { ok: true, value: false };
-  }
-  return {
-    ok: false,
-    message: `Nilai ${fieldLabel} tidak valid ("${raw}"). Gunakan ya/tidak atau true/false.`,
-  };
-}
-
-function parseCsvPriceCell(
-  raw: string,
-): { ok: true; value: number } | { ok: false; message: string } {
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    return { ok: false, message: "Harga jual wajib diisi." };
-  }
-  if (!/^\d+$/.test(trimmed)) {
-    return {
-      ok: false,
-      message: `Harga jual "${trimmed}" harus berupa bilangan bulat tanpa titik/koma.`,
-    };
-  }
-  const parsed = Number.parseInt(trimmed, 10);
-  if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > MAX_ITEM_PRICE) {
-    return {
-      ok: false,
-      message: "Harga jual harus antara Rp 0 hingga Rp 1.000.000.000.",
-    };
-  }
-  return { ok: true, value: parsed };
-}
-
-function resolveCsvHeaderIndices(headerRow: string[]): {
-  indices: HeaderIndexMap;
-  errors: CsvImportError[];
-} {
-  const indexByHeader = new Map<string, number>();
-  const errors: CsvImportError[] = [];
-
-  headerRow.forEach((rawHeader, idx) => {
-    const normalized = rawHeader.trim().toLowerCase();
-    if (normalized && !indexByHeader.has(normalized)) {
-      indexByHeader.set(normalized, idx);
-    }
-  });
-
-  for (const requiredHeader of REQUIRED_CSV_HEADERS) {
-    if (!indexByHeader.has(requiredHeader)) {
-      errors.push({
-        row: 1,
-        field: requiredHeader,
-        message: `Kolom wajib "${requiredHeader}" tidak ditemukan di header CSV.`,
-      });
-    }
-  }
-
-  return {
-    indices: {
-      nama: indexByHeader.get("nama"),
-      tipe: indexByHeader.get("tipe"),
-      satuan: indexByHeader.get("satuan"),
-      kategori: indexByHeader.get("kategori"),
-      sku: indexByHeader.get("sku"),
-      barcode: indexByHeader.get("barcode"),
-      harga_jual: indexByHeader.get("harga_jual"),
-      lacak_stok: indexByHeader.get("lacak_stok"),
-      favorit: indexByHeader.get("favorit"),
-    },
-    errors,
-  };
-}
-
-function readCsvCell(row: string[], index: number | undefined): string {
-  if (index === undefined) {
-    return "";
-  }
-  return (row[index] ?? "").trim();
-}
-
-function validateCsvCodeField(
-  rawCode: string,
-  field: "sku" | "barcode",
-  label: string,
-  rowNumber: number,
-  existingSet: Set<string>,
-  seenInFile: Map<string, number>,
-  pushError: (field: string | undefined, message: string) => void,
-): string | null {
-  if (!rawCode) {
-    return null;
-  }
-  if (rawCode.length > MAX_CODE_LENGTH) {
-    pushError(field, `${label} maksimal ${MAX_CODE_LENGTH} karakter.`);
-    return null;
-  }
-
-  const key = rawCode.toLowerCase();
-  if (existingSet.has(key)) {
-    pushError(field, `${label} "${rawCode}" sudah terdaftar di katalog.`);
-    return rawCode;
-  }
-
-  const firstRow = seenInFile.get(key);
-  if (firstRow !== undefined) {
-    pushError(field, `${label} "${rawCode}" duplikat dengan baris ${firstRow}.`);
-    return rawCode;
-  }
-
-  seenInFile.set(key, rowNumber);
-  return rawCode;
-}
-
-interface CsvValidationLookup {
-  unitByName: Map<string, { id: string; name: string }>;
-  unitBySymbol: Map<string, { id: string; name: string }>;
-  existingSkus: Set<string>;
-  existingBarcodes: Set<string>;
-  seenSkusInFile: Map<string, number>;
-  seenBarcodesInFile: Map<string, number>;
-}
-
-function validateSingleCsvRow(
-  rowNumber: number,
-  cells: string[],
-  headerLength: number,
-  indices: HeaderIndexMap,
-  lookup: CsvValidationLookup,
-  errors: CsvImportError[],
-): StagedCsvItemRow | null {
-  let rowHasError = false;
-  const pushRowError = (field: string | undefined, message: string) => {
-    rowHasError = true;
-    errors.push({ row: rowNumber, field, message });
-  };
-
-  if (cells.length > headerLength) {
-    pushRowError(
-      undefined,
-      "Jumlah kolom melebihi header CSV. Periksa apakah terdapat koma yang tidak diapit tanda kutip.",
-    );
-    return null;
-  }
-
-  const name = readCsvCell(cells, indices.nama);
-  if (!name) {
-    pushRowError("nama", "Nama item wajib diisi.");
-  } else if (name.length > MAX_ITEM_NAME_LENGTH) {
-    pushRowError(
-      "nama",
-      `Nama item maksimal ${MAX_ITEM_NAME_LENGTH} karakter.`,
-    );
-  }
-
-  const rawType = readCsvCell(cells, indices.tipe).toLowerCase();
-  let type: ItemType = "barang";
-  if (rawType === "barang" || rawType === "jasa") {
-    type = rawType;
-  } else {
-    pushRowError("tipe", 'Tipe item harus "barang" atau "jasa".');
-  }
-
-  const rawUnit = readCsvCell(cells, indices.satuan);
-  const unitKey = rawUnit.toLowerCase();
-  const matchedUnit =
-    lookup.unitByName.get(unitKey) ?? lookup.unitBySymbol.get(unitKey);
-  if (!rawUnit) {
-    pushRowError("satuan", "Satuan item wajib diisi.");
-  } else if (!matchedUnit) {
-    pushRowError(
-      "satuan",
-      `Satuan "${rawUnit}" tidak ditemukan pada daftar satuan usaha Anda.`,
-    );
-  }
-
-  const rawCategory = readCsvCell(cells, indices.kategori);
-  let categoryName: string | null = null;
-  let categoryKey: string | null = null;
-  if (rawCategory) {
-    if (rawCategory.length > MAX_CATEGORY_NAME_LENGTH) {
-      pushRowError(
-        "kategori",
-        `Nama kategori maksimal ${MAX_CATEGORY_NAME_LENGTH} karakter.`,
-      );
-    } else {
-      categoryName = rawCategory;
-      categoryKey = rawCategory.toLowerCase();
-    }
-  }
-
-  const sku = validateCsvCodeField(
-    readCsvCell(cells, indices.sku),
-    "sku",
-    "SKU",
-    rowNumber,
-    lookup.existingSkus,
-    lookup.seenSkusInFile,
-    pushRowError,
-  );
-  const barcode = validateCsvCodeField(
-    readCsvCell(cells, indices.barcode),
-    "barcode",
-    "Barcode",
-    rowNumber,
-    lookup.existingBarcodes,
-    lookup.seenBarcodesInFile,
-    pushRowError,
-  );
-
-  const priceResult = parseCsvPriceCell(readCsvCell(cells, indices.harga_jual));
-  if (!priceResult.ok) {
-    pushRowError("harga_jual", priceResult.message);
-  }
-
-  const defaultTrackStock = type === "jasa" ? false : true;
-  const trackStockResult = parseCsvBooleanCell(
-    readCsvCell(cells, indices.lacak_stok),
-    defaultTrackStock,
-    "lacak_stok",
-  );
-  if (!trackStockResult.ok) {
-    pushRowError("lacak_stok", trackStockResult.message);
-  }
-
-  const favoriteResult = parseCsvBooleanCell(
-    readCsvCell(cells, indices.favorit),
-    false,
-    "favorit",
-  );
-  if (!favoriteResult.ok) {
-    pushRowError("favorit", favoriteResult.message);
-  }
-
-  if (
-    rowHasError ||
-    !matchedUnit ||
-    !priceResult.ok ||
-    !trackStockResult.ok ||
-    !favoriteResult.ok
-  ) {
-    return null;
-  }
-
-  return {
-    row: rowNumber,
-    name,
-    type,
-    unitId: matchedUnit.id,
-    unitName: matchedUnit.name,
-    categoryName,
-    categoryKey,
-    sku,
-    barcode,
-    price: priceResult.value,
-    trackStock: type === "jasa" ? false : trackStockResult.value,
-    isFavorite: favoriteResult.value,
-  };
-}
-
-async function validateCsvDataRows(
-  tenantId: string,
-  headerLength: number,
-  indices: HeaderIndexMap,
-  nonEmptyDataRows: Array<{ rowNumber: number; cells: string[] }>,
-  errors: CsvImportError[],
-): Promise<StagedCsvItemRow[]> {
-  const [tenantUnits, existingItemCodes] = await Promise.all([
-    db
-      .select({
-        id: units.id,
-        name: units.name,
-        symbol: units.symbol,
-      })
-      .from(units)
-      .where(eq(units.tenantId, tenantId)),
-    db
-      .select({
-        sku: items.sku,
-        barcode: items.barcode,
-      })
-      .from(items)
-      .where(eq(items.tenantId, tenantId)),
-  ]);
-
-  const unitByName = new Map<string, { id: string; name: string }>();
-  const unitBySymbol = new Map<string, { id: string; name: string }>();
-  for (const unit of tenantUnits) {
-    unitByName.set(unit.name.trim().toLowerCase(), {
-      id: unit.id,
-      name: unit.name,
-    });
-    unitBySymbol.set(unit.symbol.trim().toLowerCase(), {
-      id: unit.id,
-      name: unit.name,
-    });
-  }
-
-  const existingSkus = new Set<string>();
-  const existingBarcodes = new Set<string>();
-  for (const row of existingItemCodes) {
-    if (row.sku) {
-      existingSkus.add(row.sku.trim().toLowerCase());
-    }
-    if (row.barcode) {
-      existingBarcodes.add(row.barcode.trim().toLowerCase());
-    }
-  }
-
-  const lookup: CsvValidationLookup = {
-    unitByName,
-    unitBySymbol,
-    existingSkus,
-    existingBarcodes,
-    seenSkusInFile: new Map<string, number>(),
-    seenBarcodesInFile: new Map<string, number>(),
-  };
-
-  const stagedRows: StagedCsvItemRow[] = [];
-  for (const { rowNumber, cells } of nonEmptyDataRows) {
-    const staged = validateSingleCsvRow(
-      rowNumber,
-      cells,
-      headerLength,
-      indices,
-      lookup,
-      errors,
-    );
-    if (staged) {
-      stagedRows.push(staged);
-    }
-  }
-
-  return stagedRows;
-}
-
-async function commitCsvImportTransaction(
-  ctx: TenantContext,
-  totalRows: number,
-  stagedRows: StagedCsvItemRow[],
-  preview: CsvImportPreviewRow[],
-): Promise<number> {
-  let createdCategoriesCount = 0;
-
-  try {
-    await db.transaction(async (tx) => {
-      // Re-verify codes inside the transaction to prevent concurrent duplicates.
-      const currentCodes = await tx
-        .select({ sku: items.sku, barcode: items.barcode })
-        .from(items)
-        .where(eq(items.tenantId, ctx.tenantId));
-
-      const txExistingSkus = new Set<string>();
-      const txExistingBarcodes = new Set<string>();
-      for (const row of currentCodes) {
-        if (row.sku) {
-          txExistingSkus.add(row.sku.trim().toLowerCase());
-        }
-        if (row.barcode) {
-          txExistingBarcodes.add(row.barcode.trim().toLowerCase());
-        }
-      }
-
-      const concurrentErrors: CsvImportError[] = [];
-      for (const staged of stagedRows) {
-        if (staged.sku && txExistingSkus.has(staged.sku.toLowerCase())) {
-          concurrentErrors.push({
-            row: staged.row,
-            field: "sku",
-            message: `SKU "${staged.sku}" sudah terdaftar di katalog.`,
-          });
-        }
-        if (
-          staged.barcode &&
-          txExistingBarcodes.has(staged.barcode.toLowerCase())
-        ) {
-          concurrentErrors.push({
-            row: staged.row,
-            field: "barcode",
-            message: `Barcode "${staged.barcode}" sudah terdaftar di katalog.`,
-          });
-        }
-      }
-
-      if (concurrentErrors.length > 0) {
-        throw new CsvImportValidationError({
-          dryRun: false,
-          totalRows,
-          validCount: stagedRows.length - concurrentErrors.length,
-          errorCount: concurrentErrors.length,
-          importedCount: 0,
-          createdCategoriesCount: 0,
-          errors: concurrentErrors,
-          preview,
-        });
-      }
-
-      const existingCategories = await tx
-        .select({
-          id: categories.id,
-          name: categories.name,
-          sortOrder: categories.sortOrder,
-        })
-        .from(categories)
-        .where(eq(categories.tenantId, ctx.tenantId));
-
-      const categoryIdByLower = new Map<string, string>();
-      let maxSortOrder = 0;
-      for (const cat of existingCategories) {
-        categoryIdByLower.set(cat.name.trim().toLowerCase(), cat.id);
-        if (cat.sortOrder > maxSortOrder) {
-          maxSortOrder = cat.sortOrder;
-        }
-      }
-
-      const newCategoriesToInsert: Array<{
-        id: string;
-        tenantId: string;
-        name: string;
-        sortOrder: number;
-      }> = [];
-
-      for (const staged of stagedRows) {
-        if (
-          staged.categoryKey &&
-          staged.categoryName &&
-          !categoryIdByLower.has(staged.categoryKey)
-        ) {
-          const newCatId = uuidv7();
-          maxSortOrder += 1;
-          categoryIdByLower.set(staged.categoryKey, newCatId);
-          newCategoriesToInsert.push({
-            id: newCatId,
-            tenantId: ctx.tenantId,
-            name: staged.categoryName.slice(0, MAX_CATEGORY_NAME_LENGTH),
-            sortOrder: maxSortOrder,
-          });
-        }
-      }
-
-      if (newCategoriesToInsert.length > 0) {
-        await tx.insert(categories).values(newCategoriesToInsert);
-        createdCategoriesCount = newCategoriesToInsert.length;
-      }
-
-      const itemIds: string[] = [];
-      const itemsToInsert = stagedRows.map((staged) => {
-        const id = uuidv7();
-        itemIds.push(id);
-        return {
-          id,
-          tenantId: ctx.tenantId,
-          categoryId: staged.categoryKey
-            ? (categoryIdByLower.get(staged.categoryKey) ?? null)
-            : null,
-          unitId: staged.unitId,
-          type: staged.type,
-          name: staged.name,
-          sku: staged.sku,
-          barcode: staged.barcode,
-          price: staged.price,
-          trackStock: staged.trackStock,
-          isFavorite: staged.isFavorite,
-          isActive: true,
-        };
-      });
-
-      const priceHistoryToInsert = stagedRows.map((staged, index) => ({
-        id: uuidv7(),
-        tenantId: ctx.tenantId,
-        itemId: itemIds[index]!,
-        oldPrice: staged.price,
-        newPrice: staged.price,
-        changedBy: ctx.userId,
-      }));
-
-      for (
-        let offset = 0;
-        offset < itemsToInsert.length;
-        offset += IMPORT_BATCH_SIZE
-      ) {
-        await tx
-          .insert(items)
-          .values(itemsToInsert.slice(offset, offset + IMPORT_BATCH_SIZE));
-        await tx
-          .insert(priceHistory)
-          .values(
-            priceHistoryToInsert.slice(offset, offset + IMPORT_BATCH_SIZE),
-          );
-      }
-
-      const importBatchId = uuidv7();
-      const actorName = await resolveActorName(tx, ctx);
-
-      await recordAuditLog(tx, {
-        tenantId: ctx.tenantId,
-        actorId: ctx.userId,
-        actorNameSnapshot: actorName,
-        action: "items_imported",
-        entityType: "item",
-        entityId: importBatchId,
-        beforeValue: null,
-        afterValue: {
-          importedCount: stagedRows.length,
-          createdCategoriesCount,
-          itemIds: itemIds.slice(0, 50),
-        },
-      });
-
-      await tx.insert(analyticsEvents).values({
-        id: uuidv7(),
-        tenantId: ctx.tenantId,
-        eventName: "item_created",
-        properties: {
-          source: "import",
-          count: stagedRows.length,
-        },
-      });
-    });
-  } catch (error) {
-    if (isMysqlDuplicateEntryError(error)) {
-      throw new ConflictError(
-        "Terjadi duplikasi data (kategori/SKU/barcode) saat impor CSV.",
-      );
-    }
-    throw error;
-  }
-
-  return createdCategoriesCount;
-}
-
-export async function importItemsFromCsv(
-  ctx: TenantContext,
-  input: ImportItemsCsvInput,
-): Promise<CsvImportResult> {
-  assertCanManageCatalog(ctx);
-  const dryRun = input.dryRun ?? false;
-
-  let parsedRows: string[][];
-  try {
-    parsedRows = parseCsvRows(input.csvText);
-  } catch (error) {
-    if (error instanceof ValidationError) {
-      const result: CsvImportResult = {
-        dryRun,
-        totalRows: 0,
-        validCount: 0,
-        errorCount: 1,
-        importedCount: 0,
-        createdCategoriesCount: 0,
-        errors: [{ row: 1, message: error.message }],
-        preview: [],
-      };
-      if (dryRun) {
-        return result;
-      }
-      throw new CsvImportValidationError(result);
-    }
-    throw error;
-  }
-
-  const headerRowIndex = parsedRows.findIndex((row) =>
-    row.some((cell) => cell.trim().length > 0),
-  );
-
-  if (headerRowIndex === -1) {
-    const result: CsvImportResult = {
-      dryRun,
-      totalRows: 0,
-      validCount: 0,
-      errorCount: 1,
-      importedCount: 0,
-      createdCategoriesCount: 0,
-      errors: [{ row: 1, message: "File CSV tidak memiliki baris header." }],
-      preview: [],
-    };
-    if (dryRun) {
-      return result;
-    }
-    throw new CsvImportValidationError(result);
-  }
-
-  const headerRow = parsedRows[headerRowIndex]!;
-  const { indices, errors } = resolveCsvHeaderIndices(headerRow);
-
-  const nonEmptyDataRows: Array<{ rowNumber: number; cells: string[] }> = [];
-  for (let i = headerRowIndex + 1; i < parsedRows.length; i++) {
-    const cells = parsedRows[i]!;
-    if (cells.every((cell) => cell.trim() === "")) {
-      continue;
-    }
-    nonEmptyDataRows.push({ rowNumber: i + 1, cells });
-  }
-
-  if (nonEmptyDataRows.length === 0 && errors.length === 0) {
-    errors.push({
-      row: headerRowIndex + 1,
-      message: "File CSV tidak memiliki baris data item.",
-    });
-  }
-
-  if (nonEmptyDataRows.length > MAX_IMPORT_ROWS) {
-    errors.push({
-      row: 1,
-      message: `Maksimal ${MAX_IMPORT_ROWS} baris item dalam satu kali impor CSV.`,
-    });
-  }
-
-  const canValidateRows =
-    errors.length === 0 &&
-    nonEmptyDataRows.length > 0 &&
-    nonEmptyDataRows.length <= MAX_IMPORT_ROWS;
-
-  const stagedRows = canValidateRows
-    ? await validateCsvDataRows(
-        ctx.tenantId,
-        headerRow.length,
-        indices,
-        nonEmptyDataRows,
-        errors,
-      )
-    : [];
-
-  const preview: CsvImportPreviewRow[] = stagedRows
-    .slice(0, MAX_PREVIEW_ROWS)
-    .map((row) => ({
-      row: row.row,
-      name: row.name,
-      type: row.type,
-      unitId: row.unitId,
-      unitName: row.unitName,
-      categoryName: row.categoryName,
-      sku: row.sku,
-      barcode: row.barcode,
-      price: row.price,
-      trackStock: row.trackStock,
-      isFavorite: row.isFavorite,
-    }));
-
-  if (dryRun) {
-    return {
-      dryRun: true,
-      totalRows: nonEmptyDataRows.length,
-      validCount: stagedRows.length,
-      errorCount: errors.length,
-      importedCount: 0,
-      createdCategoriesCount: 0,
-      errors,
-      preview,
-    };
-  }
-
-  if (errors.length > 0) {
-    throw new CsvImportValidationError({
-      dryRun: false,
-      totalRows: nonEmptyDataRows.length,
-      validCount: stagedRows.length,
-      errorCount: errors.length,
-      importedCount: 0,
-      createdCategoriesCount: 0,
-      errors,
-      preview,
-    });
-  }
-
-  const createdCategoriesCount = await commitCsvImportTransaction(
-    ctx,
-    nonEmptyDataRows.length,
-    stagedRows,
-    preview,
-  );
-
-  return {
-    dryRun: false,
-    totalRows: nonEmptyDataRows.length,
-    validCount: stagedRows.length,
-    errorCount: 0,
-    importedCount: stagedRows.length,
-    createdCategoriesCount,
-    errors: [],
-    preview,
-  };
 }

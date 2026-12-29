@@ -4,7 +4,6 @@ import { INTERNAL_ITEM_IMAGE_URL_PATTERN } from "@/lib/constants/limits";
 
 export const MAX_ITEM_PRICE = 1_000_000_000;
 export const MAX_CATEGORY_SORT_ORDER = 1_000_000;
-export const MAX_CSV_TEXT_LENGTH = 2_000_000;
 export const MAX_ITEM_IMAGE_URL_LENGTH = 512;
 
 const RELATIVE_ITEM_IMAGE_PATH_PATTERN =
@@ -214,6 +213,9 @@ export const updateItemSchema = z
     isActive: z
       .boolean({ error: "Status aktif harus berupa boolean" })
       .optional(),
+    autoGenerateSku: z
+      .boolean({ error: "Status SKU otomatis harus berupa boolean" })
+      .optional(),
   })
   .refine(
     (data) => Object.values(data).some((value) => value !== undefined),
@@ -222,24 +224,6 @@ export const updateItemSchema = z
     },
   );
 
-export const importItemsCsvSchema = z.object({
-  csvText: z
-    .string({ error: "Konten CSV wajib diisi" })
-    .min(1, "Konten CSV wajib diisi")
-    .max(
-      MAX_CSV_TEXT_LENGTH,
-      `Ukuran konten CSV maksimal ${MAX_CSV_TEXT_LENGTH.toLocaleString("id-ID")} karakter`,
-    )
-    .refine(
-      (value) => value.trim().length > 0,
-      "Konten CSV tidak boleh kosong",
-    ),
-  dryRun: z
-    .boolean({ error: "Parameter dryRun harus berupa boolean" })
-    .optional()
-    .default(false),
-});
-
 export type CreateUnitInput = z.infer<typeof createUnitSchema>;
 export type UpdateUnitInput = z.infer<typeof updateUnitSchema>;
 export type CreateCategoryInput = z.input<typeof createCategorySchema>;
@@ -247,4 +231,3 @@ export type UpdateCategoryInput = z.infer<typeof updateCategorySchema>;
 export type CreateItemInput = z.input<typeof createItemSchema>;
 export type CreateItemParsedInput = z.infer<typeof createItemSchema>;
 export type UpdateItemInput = z.infer<typeof updateItemSchema>;
-export type ImportItemsCsvInput = z.input<typeof importItemsCsvSchema>;

@@ -810,45 +810,23 @@ export function StockManagement({
 
   return (
     <div className="min-w-0 space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            Manajemen Stok Barang
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {activeOutletName ? (
-              <>
-                Pantau stok barang aktif di{" "}
-                <span className="font-semibold text-foreground">
-                  {activeOutletName}
-                </span>
-                , catat barang masuk, dan lakukan penyesuaian manual.
-              </>
-            ) : (
-              "Pantau stok barang aktif, catat barang masuk, dan lakukan penyesuaian manual."
-            )}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={noOutletsAssigned || items.length === 0}
-            onClick={() => openAdjustmentDialog("adjustment")}
-          >
-            <SlidersHorizontal className="h-4 w-4" />
-            <span>Penyesuaian Stok</span>
-          </Button>
-          <Button
-            type="button"
-            disabled={noOutletsAssigned || items.length === 0}
-            onClick={() => openAdjustmentDialog("purchase_in")}
-          >
-            <PackagePlus className="h-4 w-4" />
-            <span>Barang Masuk</span>
-          </Button>
-        </div>
+      <div className="min-w-0">
+        <h1 className="text-2xl font-bold tracking-tight text-foreground">
+          Manajemen Stok Barang
+        </h1>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {activeOutletName ? (
+            <>
+              Pantau stok barang aktif di{" "}
+              <span className="font-semibold text-foreground">
+                {activeOutletName}
+              </span>
+              , catat barang masuk, dan lakukan penyesuaian manual.
+            </>
+          ) : (
+            "Pantau stok barang aktif, catat barang masuk, dan lakukan penyesuaian manual."
+          )}
+        </p>
       </div>
 
       {noOutletsAssigned ? (
