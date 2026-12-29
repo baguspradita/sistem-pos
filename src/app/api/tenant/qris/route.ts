@@ -15,6 +15,7 @@ import {
   assertSameOriginRequest,
   handleApiError,
 } from "@/lib/http/api-response";
+import { decodeQrisFromImageBuffer } from "@/lib/qris/decode-image";
 import { optimizeTenantQrisImage } from "@/lib/storage/image-optimizer";
 import {
   deleteTenantQris,
@@ -74,7 +75,8 @@ export async function GET() {
 }
 
 /**
- * Mengunggah, mengoptimalkan, dan menyimpan gambar QRIS usaha lalu memperbarui `qrisImageUrl`.
+ * Mengunggah, mengoptimalkan, membaca payload EMVCo, dan menyimpan gambar QRIS usaha
+ * lalu memperbarui `qrisImageUrl` serta `qrisPayload`.
  *
  * Keamanan dan input:
  * - CSRF: wajib lolos `assertSameOriginRequest`.
@@ -82,9 +84,12 @@ export async function GET() {
  * - Payload: `multipart/form-data` dengan field `file` tidak kosong maks `MAX_TENANT_QRIS_MB` MB.
  * - Rollback file: bila URL publik melebihi batas atau update DB gagal, file yang baru
  *   diunggah langsung dihapus agar tidak meninggalkan aset yatim (*orphan*).
+ * - Keamanan QRIS dinamis: bila gambar baru tidak terbaca atau bukan EMVCo valid,
+ *   `qrisPayload` dikosongkan ke `null` agar payload merchant lama tidak ikut terpakai.
  *
  * Kode status dan bentuk respons:
- * - `200 OK`: `{ qrisImageUrl, mimeType, size }` (URL dilengkapi `?v=<timestamp>` pemecah cache).
+ * - `200 OK`: `{ qrisImageUrl, mimeType, size, settings, qrisDecodeStatus, qrisDecodeError, qrisMerchant }`
+ *   (URL dilengkapi `?v=<timestamp>` pemecah cache).
  * - `400 Bad Request`: header bukan multipart, ukuran melebihi batas, file kosong/hilang,
  *   format gambar ditolak, atau panjang URL publik melebihi `MAX_QRIS_URL_LENGTH`.
  * - `401 Unauthorized`: belum login atau sesi tidak valid.
@@ -92,7 +97,7 @@ export async function GET() {
  * - `500 Internal Server Error`: kegagalan storage atau database tak terduga.
  *
  * @param request Objek permintaan Next.js bertipe `multipart/form-data`.
- * @returns `NextResponse` JSON berisi `{ qrisImageUrl, mimeType, size }` atau error terstandar.
+ * @returns `NextResponse` JSON berisi metadata QRIS, `settings`, dan status decode, atau error terstandar.
  */
 export async function POST(request: NextRequest) {
   try {
@@ -145,6 +150,8 @@ export async function POST(request: NextRequest) {
 
     const buffer = Buffer.from(await file.arrayBuffer());
     const optimized = await optimizeTenantQrisImage(buffer);
+    // Decode dari buffer asli sebelum kompresi WebP agar kontras modul QR tetap tajam.
+    const decodeResult = await decodeQrisFromImageBuffer(buffer);
     const saved = await saveTenantQris(session.tenantId, optimized.buffer);
 
     // Query `?v=<timestamp>` memaksa browser memuat ulang gambar QRIS terbaru setelah diganti.
@@ -164,10 +171,15 @@ export async function POST(request: NextRequest) {
       qrisImageUrl = `/api/tenant/qris?v=${version}`;
     }
 
+    // Kosongkan qrisPayload saat gambar baru gagal didecode agar payload merchant lama tidak tertinggal.
+    const qrisPayload =
+      decodeResult.status === "decoded" ? decodeResult.payload : null;
+
+    let settings;
     try {
-      await updateTenantSettings(
+      settings = await updateTenantSettings(
         toTenantContext(session),
-        updateTenantSettingsSchema.parse({ qrisImageUrl }),
+        updateTenantSettingsSchema.parse({ qrisImageUrl, qrisPayload }),
       );
     } catch (error) {
       // Hapus file baru bila pembaruan pengaturan DB gagal agar storage dan DB tetap sinkron.
@@ -180,6 +192,12 @@ export async function POST(request: NextRequest) {
         qrisImageUrl,
         mimeType: saved.mimeType,
         size: saved.size,
+        settings,
+        qrisDecodeStatus: decodeResult.status,
+        qrisDecodeError:
+          decodeResult.status === "invalid_emvco" ? decodeResult.error : null,
+        qrisMerchant:
+          decodeResult.status === "decoded" ? decodeResult.info : null,
       },
       { status: 200 },
     );
@@ -189,7 +207,7 @@ export async function POST(request: NextRequest) {
 }
 
 /**
- * Menghapus file gambar QRIS dari storage dan mengosongkan `qrisImageUrl` di database.
+ * Menghapus file gambar QRIS dari storage dan mengosongkan `qrisImageUrl` serta `qrisPayload` di database.
  *
  * Keamanan dan input:
  * - CSRF: wajib lolos `assertSameOriginRequest`.
@@ -197,14 +215,14 @@ export async function POST(request: NextRequest) {
  * - Payload: tidak memerlukan body.
  *
  * Kode status dan bentuk respons:
- * - `200 OK`: `{ qrisImageUrl: null }`.
+ * - `200 OK`: `{ qrisImageUrl: null, qrisPayload: null }`.
  * - `401 Unauthorized`: belum login atau sesi tidak valid.
  * - `403 Forbidden`: gagal cek CSRF same-origin atau role bukan `owner`.
  * - `404 Not Found`: data tenant tidak ditemukan saat memperbarui pengaturan.
  * - `500 Internal Server Error`: kegagalan storage atau server tak terduga.
  *
  * @param request Objek permintaan Next.js untuk verifikasi origin CSRF.
- * @returns `NextResponse` JSON `{ qrisImageUrl: null }` atau error terstandar.
+ * @returns `NextResponse` JSON `{ qrisImageUrl: null, qrisPayload: null }` atau error terstandar.
  */
 export async function DELETE(request: NextRequest) {
   try {
@@ -214,10 +232,16 @@ export async function DELETE(request: NextRequest) {
     await deleteTenantQris(session.tenantId);
     await updateTenantSettings(
       toTenantContext(session),
-      updateTenantSettingsSchema.parse({ qrisImageUrl: null }),
+      updateTenantSettingsSchema.parse({
+        qrisImageUrl: null,
+        qrisPayload: null,
+      }),
     );
 
-    return NextResponse.json({ qrisImageUrl: null }, { status: 200 });
+    return NextResponse.json(
+      { qrisImageUrl: null, qrisPayload: null },
+      { status: 200 },
+    );
   } catch (error) {
     return handleApiError(error);
   }

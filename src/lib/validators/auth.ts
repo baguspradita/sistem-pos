@@ -15,6 +15,10 @@ import {
   INTERNAL_LOGO_URL_PATTERN,
   INTERNAL_QRIS_URL_PATTERN,
 } from "@/lib/constants/limits";
+import {
+  MAX_QRIS_PAYLOAD_LENGTH,
+  validateQrisPayload,
+} from "@/lib/qris/emvco";
 
 /** Daftar peran staf yang boleh dibuat pemilik usaha melalui API pengguna. */
 export const STAFF_ROLES = ["cashier"] as const;
@@ -106,6 +110,37 @@ const optionalNullableQrisUrl = z
     (value) => value === null || isValidQrisUrl(value),
     "URL gambar QRIS harus berupa tautan https:// atau path QRIS internal yang valid",
   )
+  .optional();
+
+/**
+ * Helper skema untuk payload string QRIS EMVCo opsional yang boleh bernilai null.
+ * String kosong "" dinormalkan menjadi null untuk menghapus payload tersimpan.
+ */
+const optionalNullableQrisPayload = z
+  .union([
+    z.string({ error: "Payload QRIS harus berupa teks" }).trim(),
+    z.null(),
+  ])
+  .transform((value) => (value === "" ? null : value))
+  .superRefine((value, ctx) => {
+    if (value === null) {
+      return;
+    }
+    if (value.length > MAX_QRIS_PAYLOAD_LENGTH) {
+      ctx.addIssue({
+        code: "custom",
+        message: `Payload QRIS maksimal ${MAX_QRIS_PAYLOAD_LENGTH} karakter`,
+      });
+      return;
+    }
+    const result = validateQrisPayload(value);
+    if (!result.valid) {
+      ctx.addIssue({
+        code: "custom",
+        message: result.error ?? "Payload QRIS EMVCo tidak valid",
+      });
+    }
+  })
   .optional();
 
 /**
@@ -249,6 +284,7 @@ export const updateTenantSettingsSchema = z
     address: optionalNullableText(1000, "Alamat usaha maksimal 1000 karakter"),
     logoUrl: optionalNullableLogoUrl,
     qrisImageUrl: optionalNullableQrisUrl,
+    qrisPayload: optionalNullableQrisPayload,
     receiptWidth: z
       .union([z.literal(58), z.literal(80)], {
         error: "Lebar struk harus 58 atau 80 mm",

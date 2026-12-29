@@ -82,6 +82,7 @@ export default async function SettingsPage() {
     address: settings.address,
     logoUrl: settings.logoUrl,
     qrisImageUrl: settings.qrisImageUrl,
+    qrisPayload: settings.qrisPayload,
     receiptWidth: settings.receiptWidth,
     receiptHeader: settings.receiptHeader,
     receiptFooter: settings.receiptFooter,

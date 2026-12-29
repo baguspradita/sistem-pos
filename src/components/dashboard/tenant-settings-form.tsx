@@ -3,15 +3,15 @@
  *
  * File ini adalah **Client Component** (`"use client"`) yang mengelola:
  * - Profil usaha (nama, telepon, alamat) serta unggah/hapus logo toko.
- * - Unggah/hapus gambar QRIS statis yang ditampilkan di layar kasir.
+ * - Unggah/hapus gambar QRIS dan pengelolaan payload QRIS Dinamis EMVCo untuk layar kasir.
  * - Pengaturan struk thermal (lebar kertas 58/80 mm, header, footer) dengan pratinjau langsung.
  * - Informasi kuota paket & cabang (hanya-baca) serta sakelar modul Stok dan Shift.
  *
  * Endpoint API yang digunakan:
  * - `POST` / `DELETE /api/tenant/logo`: unggah atau hapus logo usaha secara langsung (`FormData`).
  * - `POST` / `DELETE /api/tenant/qris`: unggah atau hapus gambar QRIS secara langsung (`FormData`).
- * - `PATCH /api/tenant/settings`: menyimpan perubahan teks profil, lebar/teks struk, URL logo,
- *   dan status modul operasional.
+ * - `PATCH /api/tenant/settings`: menyimpan perubahan teks profil, payload QRIS Dinamis, lebar/teks struk,
+ *   URL logo, dan status modul operasional.
  *
  * Konvensi umpan balik pengguna:
  * - Error simpan form utama dan error unggah/hapus logo memakai `<Alert variant="destructive">`
@@ -65,6 +65,12 @@ import {
   MAX_TENANT_QRIS_BYTES,
   MAX_TENANT_QRIS_MB,
 } from "@/lib/constants/limits";
+import {
+  extractQrisMerchantInfo,
+  MAX_QRIS_PAYLOAD_LENGTH,
+  validateQrisPayload,
+  type QrisMerchantInfo,
+} from "@/lib/qris/emvco";
 
 const ALLOWED_IMAGE_MIME_TYPES = new Set([
   "image/png",
@@ -160,6 +166,8 @@ export interface SerializedTenantSettings {
   logoUrl: string | null;
   /** URL gambar QRIS statis usaha, atau `null` jika belum diunggah. */
   qrisImageUrl: string | null;
+  /** Payload string QRIS EMVCo untuk QRIS Dinamis, atau `null` jika belum tersedia. */
+  qrisPayload?: string | null;
   /** Lebar kertas printer thermal (`58` atau `80` mm). */
   receiptWidth: ReceiptWidth;
   /** Teks tambahan di bagian atas struk, bila ada. */
@@ -308,6 +316,14 @@ export function TenantSettingsForm({
   const [qrisImageUrl, setQrisImageUrl] = useState(
     initialSettings.qrisImageUrl ?? "",
   );
+  const [qrisPayload, setQrisPayload] = useState<string | null>(
+    initialSettings.qrisPayload ?? null,
+  );
+  const [qrisPayloadDraft, setQrisPayloadDraft] = useState<string>(
+    initialSettings.qrisPayload ?? "",
+  );
+  const [qrisPayloadError, setQrisPayloadError] = useState<string | null>(null);
+  const [isSavingQrisPayload, setIsSavingQrisPayload] = useState<boolean>(false);
   const [brokenQrisUrl, setBrokenQrisUrl] = useState<string | null>(null);
   const [isUploadingQris, setIsUploadingQris] = useState(false);
   const [isDeletingQris, setIsDeletingQris] = useState(false);
@@ -374,7 +390,8 @@ export function TenantSettingsForm({
     : null;
   const activePreviewQris =
     previewQrisUrl && brokenQrisUrl !== previewQrisUrl ? previewQrisUrl : null;
-  const isQrisBusy = isUploadingQris || isDeletingQris;
+  const qrisMerchant = extractQrisMerchantInfo(qrisPayload);
+  const isQrisBusy = isUploadingQris || isDeletingQris || isSavingQrisPayload;
   const remainingOutletSlots = Math.max(
     0,
     initialSettings.maxOutlets - initialSettings.activeOutletCount,
@@ -536,6 +553,10 @@ export function TenantSettingsForm({
 
       const payload = (await response.json().catch(() => ({}))) as {
         qrisImageUrl?: string | null;
+        settings?: { qrisPayload?: string | null };
+        qrisDecodeStatus?: "decoded" | "unreadable" | "invalid_emvco";
+        qrisDecodeError?: string | null;
+        qrisMerchant?: QrisMerchantInfo | null;
         error?: string;
       };
 
@@ -544,9 +565,25 @@ export function TenantSettingsForm({
         return;
       }
 
+      const nextPayload = payload.settings?.qrisPayload ?? null;
       setQrisImageUrl(payload.qrisImageUrl);
+      setQrisPayload(nextPayload);
+      setQrisPayloadDraft(nextPayload ?? "");
+      setQrisPayloadError(null);
       setBrokenQrisUrl(null);
-      toast.success("Gambar QRIS statis berhasil diunggah.");
+
+      if (payload.qrisDecodeStatus === "decoded") {
+        const merchantLabel = payload.qrisMerchant?.merchantName
+          ? ` (${payload.qrisMerchant.merchantName})`
+          : "";
+        toast.success(
+          `Gambar QRIS tersimpan dan QRIS Dinamis aktif${merchantLabel}.`,
+        );
+      } else {
+        toast.warning(
+          "Gambar QRIS Statis tersimpan, namun payload QRIS Dinamis belum terbaca. Tempelkan teks payload secara manual jika diperlukan.",
+        );
+      }
       router.refresh();
     } catch {
       toast.error("Tidak dapat terhubung ke server.");
@@ -581,6 +618,9 @@ export function TenantSettingsForm({
       }
 
       setQrisImageUrl("");
+      setQrisPayload(null);
+      setQrisPayloadDraft("");
+      setQrisPayloadError(null);
       setBrokenQrisUrl(null);
       toast.success("Gambar QRIS statis berhasil dihapus.");
       router.refresh();
@@ -589,6 +629,89 @@ export function TenantSettingsForm({
     } finally {
       setIsDeletingQris(false);
     }
+  }
+
+  /**
+   * Mengirim pembaruan `qrisPayload` secara langsung lewat `PATCH /api/tenant/settings`
+   * tanpa mengubah snapshot form utama.
+   *
+   * @param normalizedPayload Payload EMVCo tervalidasi atau `null` untuk menghapus.
+   */
+  async function saveQrisPayloadValue(normalizedPayload: string | null) {
+    setQrisPayloadError(null);
+    setIsSavingQrisPayload(true);
+
+    try {
+      const response = await fetch("/api/tenant/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ qrisPayload: normalizedPayload }),
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as {
+        settings?: { qrisPayload?: string | null };
+        error?: string;
+        details?: Record<string, string[]>;
+      };
+
+      if (!response.ok) {
+        setQrisPayloadError(
+          payload.details?.qrisPayload?.[0] ??
+            payload.error ??
+            "Gagal menyimpan payload QRIS Dinamis.",
+        );
+        return;
+      }
+
+      const savedPayload = payload.settings
+        ? (payload.settings.qrisPayload ?? null)
+        : normalizedPayload;
+      setQrisPayload(savedPayload);
+      setQrisPayloadDraft(savedPayload ?? "");
+      toast.success(
+        savedPayload
+          ? "Payload QRIS Dinamis disimpan."
+          : "Payload QRIS Dinamis dihapus. Kasir akan memakai QRIS Statis.",
+      );
+      router.refresh();
+    } catch {
+      setQrisPayloadError("Tidak dapat terhubung ke server.");
+    } finally {
+      setIsSavingQrisPayload(false);
+    }
+  }
+
+  /**
+   * Memvalidasi teks draft payload QRIS Dinamis di sisi klien lalu menyimpannya ke server.
+   */
+  async function handleSaveQrisPayload() {
+    if (isQrisBusy) {
+      return;
+    }
+
+    const trimmed = qrisPayloadDraft.trim();
+    if (trimmed.length > 0) {
+      const validation = validateQrisPayload(trimmed);
+      if (!validation.valid) {
+        setQrisPayloadError(
+          validation.error ?? "Payload QRIS EMVCo tidak valid.",
+        );
+        return;
+      }
+    }
+
+    await saveQrisPayloadValue(trimmed === "" ? null : trimmed);
+  }
+
+  /**
+   * Menghapus payload QRIS Dinamis tersimpan sehingga kasir kembali memakai QRIS Statis.
+   */
+  async function handleDeleteQrisPayload() {
+    if (isQrisBusy) {
+      return;
+    }
+
+    await saveQrisPayloadValue(null);
   }
 
   /**
@@ -883,24 +1006,43 @@ export function TenantSettingsForm({
             </div>
           </section>
 
-          {/* QRIS Statis */}
+          {/* QRIS */}
           <section
             aria-labelledby="settings-qris-heading"
             className="min-w-0 space-y-4 rounded-2xl border border-border bg-card p-6 shadow-sm"
           >
-            <div className="flex items-center gap-2.5 border-b border-border pb-3">
-              <QrCode
-                strokeWidth={1.75}
-                className="size-5 shrink-0 text-primary"
-                aria-hidden="true"
-              />
-              <h2
-                id="settings-qris-heading"
-                className="text-base font-bold text-foreground"
-              >
-                QRIS Statis
-              </h2>
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <QrCode
+                  strokeWidth={1.75}
+                  className="size-5 shrink-0 text-primary"
+                  aria-hidden="true"
+                />
+                <h2
+                  id="settings-qris-heading"
+                  className="text-base font-bold text-foreground"
+                >
+                  QRIS
+                </h2>
+              </div>
+              {qrisPayload && qrisMerchant ? (
+                <Badge variant="success">QRIS Dinamis Aktif</Badge>
+              ) : trimmedQrisUrl ? (
+                <Badge variant="secondary">QRIS Statis</Badge>
+              ) : null}
             </div>
+
+            {qrisPayload && qrisMerchant && qrisMerchant.merchantName ? (
+              <p className="text-xs text-ink-secondary">
+                Merchant:{" "}
+                <span className="font-semibold text-foreground">
+                  {qrisMerchant.merchantName}
+                </span>
+                {qrisMerchant.merchantCity
+                  ? `, ${qrisMerchant.merchantCity}`
+                  : null}
+              </p>
+            ) : null}
 
             <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-start">
               <div className="flex aspect-square w-36 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-white p-2">
@@ -1004,6 +1146,94 @@ export function TenantSettingsForm({
                 </div>
               </div>
             </div>
+
+            <details className="rounded-xl border border-border bg-muted/30 p-3.5">
+              <summary className="min-h-11 cursor-pointer rounded-lg py-2.5 text-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2">
+                Payload QRIS Dinamis (Opsional)
+              </summary>
+              <div className="mt-2 space-y-3">
+                <p className="text-xs leading-relaxed text-ink-secondary">
+                  Terisi otomatis saat Anda mengunggah gambar QRIS yang terbaca.
+                  Anda juga bisa menempelkan teks payload EMVCo (diawali
+                  000201...) secara manual.
+                </p>
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="qris-payload"
+                    className="block text-sm font-medium text-ink-secondary"
+                  >
+                    Teks Payload EMVCo
+                  </label>
+                  <textarea
+                    id="qris-payload"
+                    rows={3}
+                    maxLength={MAX_QRIS_PAYLOAD_LENGTH}
+                    value={qrisPayloadDraft}
+                    onChange={(event) => {
+                      setQrisPayloadDraft(event.target.value);
+                      if (qrisPayloadError) {
+                        setQrisPayloadError(null);
+                      }
+                    }}
+                    disabled={isQrisBusy}
+                    placeholder="000201010211..."
+                    aria-invalid={qrisPayloadError ? true : undefined}
+                    aria-describedby={
+                      qrisPayloadError ? "qris-payload-error" : undefined
+                    }
+                    className="block w-full rounded-xl border border-control-border bg-card px-3.5 py-2.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-60"
+                  />
+                  {qrisPayloadError ? (
+                    <p
+                      id="qris-payload-error"
+                      role="alert"
+                      className="text-xs text-destructive"
+                    >
+                      {qrisPayloadError}
+                    </p>
+                  ) : null}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={
+                      isQrisBusy ||
+                      qrisPayloadDraft.trim() === (qrisPayload ?? "")
+                    }
+                    onClick={() => void handleSaveQrisPayload()}
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-control-border bg-card px-4 py-2 text-sm font-semibold text-foreground transition hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:opacity-60"
+                  >
+                    {isSavingQrisPayload ? (
+                      <>
+                        <Loader2
+                          strokeWidth={1.75}
+                          className="size-4 shrink-0 animate-spin"
+                          aria-hidden="true"
+                        />
+                        <span>Menyimpan...</span>
+                      </>
+                    ) : (
+                      <span>Simpan Payload</span>
+                    )}
+                  </button>
+                  {qrisPayload ? (
+                    <button
+                      type="button"
+                      disabled={isQrisBusy}
+                      onClick={() => void handleDeleteQrisPayload()}
+                      className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-destructive/30 bg-card px-4 py-2 text-sm font-semibold text-destructive transition hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive focus-visible:ring-offset-2 disabled:opacity-60"
+                    >
+                      <Trash2
+                        strokeWidth={1.75}
+                        className="size-4 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>Hapus Payload</span>
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            </details>
           </section>
 
           {/* Pengaturan Struk */}

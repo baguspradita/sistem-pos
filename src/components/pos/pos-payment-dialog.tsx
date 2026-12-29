@@ -7,8 +7,8 @@
  * - Memilih metode pembayaran aktif (tunai maupun non-tunai).
  * - Menyediakan saran pecahan uang pintar, input uang berpemisah ribuan dengan posisi kursor
  *   yang tetap stabil, serta perhitungan kembalian/kekurangan real-time untuk transaksi tunai.
- * - Menampilkan gambar QRIS statis toko (jika tersedia dan aman) serta validasi nomor referensi
- *   untuk pembayaran non-tunai.
+ * - Menampilkan QRIS dinamis bernominal otomatis (jika payload EMVCo tersedia) atau gambar
+ *   QRIS statis toko (jika tersedia dan aman), serta validasi nomor referensi untuk non-tunai.
  * - Mengirim transaksi ke `POST /api/sales` dengan `idempotencyKey` agar klik ganda atau
  *   retry jaringan tidak pernah mencatat transaksi duplikat.
  */
@@ -16,9 +16,18 @@
 
 import { AlertCircle, Loader2, QrCode } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import QRCode from "qrcode";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -38,6 +47,10 @@ import {
 } from "@/components/ui/sheet";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatRupiah, MAX_MONEY_AMOUNT } from "@/lib/money";
+import {
+  buildDynamicQrisPayload,
+  extractQrisMerchantInfo,
+} from "@/lib/qris/emvco";
 import {
   isSafeTenantQrisUrl,
   parseRupiahIntegerInput,
@@ -68,6 +81,8 @@ interface PosPaymentDialogProps {
   paymentMethods: PosPaymentMethod[];
   /** URL gambar QRIS statis toko opsional. */
   qrisImageUrl?: string | null;
+  /** Payload string QRIS EMVCo statis opsional untuk merender QRIS Dinamis bernominal. */
+  qrisPayload?: string | null;
   /** Callback saat server berhasil membuat transaksi baru. */
   onSaleCreated: (sale: SerializedCheckoutSale) => void;
 }
@@ -228,6 +243,8 @@ interface PaymentFormBodyProps {
   paymentMethods: PosPaymentMethod[];
   /** URL gambar QRIS statis opsional. */
   qrisImageUrl?: string | null;
+  /** Payload string QRIS EMVCo statis opsional untuk merender QRIS Dinamis bernominal. */
+  qrisPayload?: string | null;
   /** Callback saat transaksi sukses disimpan di server. */
   onSaleCreated: (sale: SerializedCheckoutSale) => void;
   /** Callback saat server mengembalikan HTTP `401` (sesi berakhir). */
@@ -249,6 +266,7 @@ function PaymentFormBody({
   totalAmount,
   paymentMethods,
   qrisImageUrl,
+  qrisPayload,
   onSaleCreated,
   onSessionExpired,
 }: PaymentFormBodyProps) {
@@ -263,6 +281,11 @@ function PaymentFormBody({
   const [cashInput, setCashInput] = useState<string>("");
   const [referenceInput, setReferenceInput] = useState<string>("");
   const [brokenQrisUrl, setBrokenQrisUrl] = useState<string | null>(null);
+  // Simpan pasangan payload+dataUrl agar gambar QR nominal lama tidak pernah tampil sekilas saat total berubah.
+  const [dynamicQrState, setDynamicQrState] = useState<{
+    payload: string;
+    dataUrl: string;
+  } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const cashInputRef = useRef<HTMLInputElement | null>(null);
@@ -301,6 +324,56 @@ function PaymentFormBody({
   const isQrisBroken = safeQrisUrl !== null && brokenQrisUrl === safeQrisUrl;
   const activeQrisUrl =
     safeQrisUrl !== null && !isQrisBroken ? safeQrisUrl : null;
+  const dynamicQrisPayload = useMemo(() => {
+    if (!isQrisMethod || !qrisPayload || totalAmount <= 0) {
+      return null;
+    }
+    try {
+      return buildDynamicQrisPayload(qrisPayload, totalAmount);
+    } catch {
+      return null;
+    }
+  }, [isQrisMethod, qrisPayload, totalAmount]);
+  const qrisMerchant = useMemo(
+    () =>
+      dynamicQrisPayload ? extractQrisMerchantInfo(dynamicQrisPayload) : null,
+    [dynamicQrisPayload],
+  );
+
+  useEffect(() => {
+    if (!dynamicQrisPayload) {
+      return;
+    }
+
+    let cancelled = false;
+
+    void QRCode.toDataURL(dynamicQrisPayload, {
+      width: 280,
+      margin: 2,
+      errorCorrectionLevel: "M",
+      color: { dark: "#121921", light: "#ffffff" },
+    })
+      .then((dataUrl) => {
+        if (!cancelled) {
+          setDynamicQrState({ payload: dynamicQrisPayload, dataUrl });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDynamicQrState(null);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [dynamicQrisPayload]);
+
+  const activeDynamicQrDataUrl =
+    dynamicQrisPayload !== null &&
+    dynamicQrState?.payload === dynamicQrisPayload
+      ? dynamicQrState.dataUrl
+      : null;
   const parsedCash = parseRupiahIntegerInput(cashInput);
   const cashDifference =
     isCash && parsedCash !== null ? parsedCash - totalAmount : null;
@@ -542,9 +615,37 @@ function PaymentFormBody({
         </div>
       ) : (
         <div className="space-y-3">
-          {/* Area visual khusus QRIS statis: menampilkan gambar QR atau panduan unggah bila belum ada. */}
+          {/* Area visual khusus QRIS: utamakan QRIS Dinamis bernominal, fallback ke QRIS Statis atau panduan unggah. */}
           {isQrisMethod ? (
-            activeQrisUrl ? (
+            dynamicQrisPayload && activeDynamicQrDataUrl ? (
+              <div className="rounded-xl border border-border bg-white p-3.5 text-center">
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Badge variant="success">QRIS Dinamis</Badge>
+                  {qrisMerchant?.merchantName ? (
+                    <span className="max-w-full truncate text-xs font-medium text-ink-secondary">
+                      {qrisMerchant.merchantName}
+                    </span>
+                  ) : null}
+                </div>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={activeDynamicQrDataUrl}
+                  alt={`QRIS Dinamis nominal ${formatRupiah(totalAmount)}`}
+                  width={240}
+                  height={240}
+                  className="mx-auto mt-3 size-56 rounded-lg object-contain sm:size-60"
+                />
+                <p className="mt-3 text-sm font-medium text-ink-secondary">
+                  Nominal otomatis:{" "}
+                  <span className="font-mono font-bold tabular-nums text-foreground">
+                    {formatRupiah(totalAmount)}
+                  </span>
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                  Pastikan notifikasi uang masuk di aplikasi merchant sebelum menekan Simpan pembayaran.
+                </p>
+              </div>
+            ) : activeQrisUrl ? (
               <div className="rounded-xl border border-border bg-white p-3.5 text-center">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
@@ -652,6 +753,7 @@ export function PosPaymentDialog({
   totalAmount,
   paymentMethods,
   qrisImageUrl,
+  qrisPayload,
   onSaleCreated,
 }: PosPaymentDialogProps) {
   const router = useRouter();
@@ -699,6 +801,7 @@ export function PosPaymentDialog({
               totalAmount={totalAmount}
               paymentMethods={paymentMethods}
               qrisImageUrl={qrisImageUrl}
+              qrisPayload={qrisPayload}
               onSaleCreated={onSaleCreated}
               onSessionExpired={handleSessionExpired}
             />
@@ -729,6 +832,7 @@ export function PosPaymentDialog({
             totalAmount={totalAmount}
             paymentMethods={paymentMethods}
             qrisImageUrl={qrisImageUrl}
+            qrisPayload={qrisPayload}
             onSaleCreated={onSaleCreated}
             onSessionExpired={handleSessionExpired}
           />

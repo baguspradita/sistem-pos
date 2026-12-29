@@ -164,6 +164,8 @@ export const tenants = mysqlTable("tenants", {
   address: text("address"),
   logoUrl: varchar("logo_url", { length: 512 }),
   qrisImageUrl: varchar("qris_image_url", { length: 512 }),
+  // Payload string QRIS EMVCo statis hasil baca gambar QR untuk membuat QRIS dinamis per transaksi.
+  qrisPayload: varchar("qris_payload", { length: 1024 }),
   receiptWidth: int("receipt_width").$type<ReceiptWidth>().notNull().default(58),
   receiptHeader: text("receipt_header"),
   receiptFooter: text("receipt_footer"),

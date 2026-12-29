@@ -150,6 +150,8 @@ export interface PosTenantInfo {
   logoUrl: string | null;
   /** URL gambar QRIS statis (harus divalidasi dengan `isSafeTenantQrisUrl`). */
   qrisImageUrl: string | null;
+  /** Payload string QRIS EMVCo statis hasil decode gambar QR untuk QRIS dinamis, atau `null`. */
+  qrisPayload?: string | null;
   /** Zona waktu usaha untuk memformat jam shift dan tanggal struk. */
   timezone: TenantTimezone;
   /** Lebar kertas thermal printer (`58` mm atau `80` mm). */

@@ -1147,6 +1147,7 @@ export function PosWorkspace({
           totalAmount={cartTotalAmount}
           paymentMethods={paymentMethods}
           qrisImageUrl={tenant.qrisImageUrl}
+          qrisPayload={tenant.qrisPayload ?? null}
           onSaleCreated={handleSaleCreated}
         />
 

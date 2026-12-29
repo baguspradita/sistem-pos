@@ -64,6 +64,8 @@ export interface TenantSettingsDto {
   logoUrl: string | null;
   /** URL gambar kode QRIS usaha untuk pembayaran non-tunai, atau `null`. */
   qrisImageUrl: string | null;
+  /** Payload string QRIS EMVCo statis hasil decode gambar QR untuk QRIS dinamis, atau `null`. */
+  qrisPayload: string | null;
   /** Lebar kertas printer thermal struk (`58` atau `80` mm). */
   receiptWidth: ReceiptWidth;
   /** Teks header kustom di bagian atas struk. */
@@ -137,6 +139,7 @@ export async function getTenantSettings(
         address: tenants.address,
         logoUrl: tenants.logoUrl,
         qrisImageUrl: tenants.qrisImageUrl,
+        qrisPayload: tenants.qrisPayload,
         receiptWidth: tenants.receiptWidth,
         receiptHeader: tenants.receiptHeader,
         receiptFooter: tenants.receiptFooter,
@@ -222,6 +225,10 @@ export async function updateTenantSettings(
         input.qrisImageUrl !== undefined
           ? input.qrisImageUrl
           : existing.qrisImageUrl,
+      qrisPayload:
+        input.qrisPayload !== undefined
+          ? input.qrisPayload
+          : existing.qrisPayload,
       receiptWidth:
         input.receiptWidth !== undefined
           ? input.receiptWidth
@@ -281,6 +288,7 @@ export async function updateTenantSettings(
         address: existing.address,
         logoUrl: existing.logoUrl,
         qrisImageUrl: existing.qrisImageUrl,
+        qrisPayload: existing.qrisPayload,
         receiptWidth: existing.receiptWidth,
         receiptHeader: existing.receiptHeader,
         receiptFooter: existing.receiptFooter,

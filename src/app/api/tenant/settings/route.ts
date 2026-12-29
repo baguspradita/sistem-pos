@@ -46,9 +46,9 @@ export async function GET() {
  * - Autentikasi & RBAC: wajib login dan berperan `owner` (`requireRole(["owner"])`).
  * - CSRF: wajib lolos `assertSameOriginRequest` karena memodifikasi data server.
  * - Payload JSON (`updateTenantSettingsSchema`): minimal satu field opsional dari `name`,
- *   `phone`, `address`, `logoUrl`, `qrisImageUrl`, `receiptWidth` (58|80), `receiptHeader`,
- *   `receiptFooter`, `moduleStock`, `moduleShift`, `moduleCustomer`, `moduleTax`,
- *   atau `onboardingCompleted`.
+ *   `phone`, `address`, `logoUrl`, `qrisImageUrl`, `qrisPayload`, `receiptWidth` (58|80),
+ *   `receiptHeader`, `receiptFooter`, `moduleStock`, `moduleShift`, `moduleCustomer`,
+ *   `moduleTax`, atau `onboardingCompleted`.
  * - Respons sukses `200`: `{ settings }` (konfigurasi terbaru setelah pembaruan).
  * - Error via `handleApiError`: `400` (payload kosong/tidak valid), `401` (belum login),
  *   `403` (lintas origin atau bukan `owner`), `404` (tenant tidak ditemukan), `500`.

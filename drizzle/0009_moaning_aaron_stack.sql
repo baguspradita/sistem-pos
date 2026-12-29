@@ -1,0 +1,1 @@
+ALTER TABLE `tenants` ADD `qris_payload` varchar(1024);

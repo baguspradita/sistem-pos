@@ -64,6 +64,13 @@
       "when": 1798474017826,
       "tag": "0008_famous_forge",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "5",
+      "when": 1798538278394,
+      "tag": "0009_moaning_aaron_stack",
+      "breakpoints": true
     }
   ]
 }

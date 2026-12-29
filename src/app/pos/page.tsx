@@ -230,6 +230,7 @@ export default async function PosPage({
     phone: tenantSettings.phone,
     logoUrl: tenantSettings.logoUrl,
     qrisImageUrl: tenantSettings.qrisImageUrl,
+    qrisPayload: tenantSettings.qrisPayload,
     timezone: tenantSettings.timezone,
     receiptWidth: tenantSettings.receiptWidth,
     receiptHeader: tenantSettings.receiptHeader,
