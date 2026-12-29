@@ -36,7 +36,7 @@ jobs:
           --health-start-period=15s
 
     env:
-      DATABASE_URL: mysql://root:ci_root_password@127.0.0.1:3306/pos_umkm_test
+      DATABASE_URL: mysql://root:ci_root_password@127.0.0.1:3306/pos_umkm_test?allowPublicKeyRetrieval=true
       AUTH_SECRET: ci-only-non-production-auth-secret-0123456789abcdef0123456789abcd
       SINGLE_TENANT_MODE: "false"
       STORAGE_DRIVER: "local"
