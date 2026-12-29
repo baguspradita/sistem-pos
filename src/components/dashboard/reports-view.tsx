@@ -190,8 +190,6 @@ export interface SerializedBusinessReportDto {
  * Props awal untuk komponen `ReportsView` dari Server Component.
  */
 interface ReportsViewProps {
-  /** Nama usaha yang ditampilkan pada subjudul laporan. */
-  tenantName: string;
   /** Daftar outlet yang dapat dipilih pada filter. */
   outlets: ReportOutletOption[];
   /** Data laporan awal hasil render server agar halaman tampil instan tanpa skeleton. */
@@ -479,11 +477,10 @@ const PRESET_OPTIONS: ReadonlyArray<{ key: PresetKey; label: string }> = [
  * pemanggilan ulang API `GET /api/reports`, kartu KPI, grafik batang tren harian,
  * serta empat tab analisis laporan.
  *
- * @param props Nama usaha, daftar outlet, dan data laporan awal dari server.
+ * @param props Daftar outlet dan data laporan awal dari server.
  * @returns Tampilan laporan penjualan lengkap.
  */
 export function ReportsView({
-  tenantName,
   outlets,
   initialReport,
 }: ReportsViewProps) {
@@ -650,8 +647,7 @@ export function ReportsView({
             Laporan Penjualan
           </h1>
           <p className="mt-1 text-sm text-ink-secondary">
-            Ringkasan omzet, metode bayar, penjualan item, kategori, dan shift{" "}
-            <span className="font-semibold text-foreground">{tenantName}</span>{" "}
+            Ringkasan omzet, metode bayar, penjualan item, kategori, dan shift
             (zona {timezoneLabel}).
           </p>
         </div>

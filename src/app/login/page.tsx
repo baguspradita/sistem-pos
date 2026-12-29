@@ -9,7 +9,7 @@
  */
 import { redirect } from "next/navigation";
 import { LoginForm } from "@/components/auth/login-form";
-import { BrandLogoMark } from "@/components/ui/brand-logo-mark";
+import { BrandLogoLockup } from "@/components/ui/brand-logo-mark";
 import { getSession } from "@/lib/auth/session";
 import { APP_NAME, APP_TAGLINE } from "@/lib/constants/brand";
 import { isRegistrationOpen } from "@/services/auth.service";
@@ -45,14 +45,8 @@ export default async function LoginPage() {
     <div className="flex min-h-screen flex-col bg-background lg:grid lg:grid-cols-12">
       {/* Header ringkas khusus layar mobile/tablet karena panel samping disembunyikan di bawah breakpoint `lg` */}
       <header className="bg-foreground px-5 py-6 text-white lg:hidden">
-        <div className="flex items-center gap-3">
-          <BrandLogoMark
-            size="md"
-            className="border border-primary-border/40"
-          />
-          <span className="text-base font-bold tracking-tight text-white">
-            {APP_NAME}
-          </span>
+        <div className="flex items-center">
+          <BrandLogoLockup tone="dark" size="sm" />
         </div>
         <p className="mt-4 text-xl font-bold tracking-tight text-white">
           Masuk ke akun usaha
@@ -67,14 +61,8 @@ export default async function LoginPage() {
         aria-label={`Ringkasan ${APP_NAME}`}
         className="hidden min-w-0 bg-foreground px-10 py-12 text-white lg:col-span-5 lg:flex lg:flex-col lg:justify-between xl:px-14"
       >
-        <div className="flex items-center gap-3">
-          <BrandLogoMark
-            size="md"
-            className="border border-primary-border/40"
-          />
-          <span className="text-lg font-bold tracking-tight text-white">
-            {APP_NAME}
-          </span>
+        <div className="flex items-center">
+          <BrandLogoLockup tone="dark" size="md" />
         </div>
 
         <div className="my-12">

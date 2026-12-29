@@ -140,8 +140,6 @@ export interface SerializedAuditLogListResult {
  * Props awal dari Server Component halaman `/dashboard/audit`.
  */
 interface AuditLogsViewProps {
-  /** Nama usaha yang ditampilkan pada subjudul halaman. */
-  tenantName: string;
   /** Zona waktu usaha untuk memformat kolom waktu log. */
   timezone: TenantTimezone;
   /** Hasil query halaman pertama log audit dari server. */
@@ -338,14 +336,12 @@ function ActionBadge({ action }: { action: string }) {
 /**
  * Komponen utama halaman Log Audit berisi filter, daftar responsif, paginasi, dan modal detail.
  *
- * @param props - Nama usaha, zona waktu, dan hasil query awal dari server.
- * @param props.tenantName - Nama usaha untuk keterangan halaman.
+ * @param props - Zona waktu dan hasil query awal dari server.
  * @param props.timezone - Zona waktu tampilan tanggal dan jam.
  * @param props.initialData - Data awal halaman pertama beserta opsi filter.
  * @returns Tampilan lengkap log audit hanya baca.
  */
 export function AuditLogsView({
-  tenantName,
   timezone,
   initialData,
 }: AuditLogsViewProps) {
@@ -578,9 +574,8 @@ export function AuditLogsView({
           Log Audit
         </h1>
         <p className="mt-1 text-sm text-ink-secondary">
-          Jejak aktivitas sensitif pada{" "}
-          <span className="font-semibold text-foreground">{tenantName}</span>{" "}
-          (zona {TIMEZONE_SHORT_LABELS[timezone]}).
+          Jejak aktivitas sensitif usaha (zona {TIMEZONE_SHORT_LABELS[timezone]}
+          ).
         </p>
       </div>
 

@@ -39,6 +39,7 @@ import {
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { UserRole } from "@/db/schema.mysql";
 import { canAccess } from "@/lib/auth/permissions";
+import { APP_NAME } from "@/lib/constants/brand";
 import {
   calculateSaleTotals,
   formatRupiah,
@@ -1065,7 +1066,7 @@ export function PosWorkspace({
   return (
     <TooltipProvider delayDuration={300}>
       <div className="flex h-dvh flex-col overflow-hidden bg-background">
-        <h1 className="sr-only">Layar Kasir POS {tenant.name}</h1>
+        <h1 className="sr-only">Layar Kasir {APP_NAME}</h1>
         <div
           role="status"
           aria-live="polite"
@@ -1075,8 +1076,6 @@ export function PosWorkspace({
           {cartAnnouncement}
         </div>
         <PosTopBar
-          tenantName={tenant.name}
-          tenantLogoUrl={tenant.logoUrl}
           timezone={tenant.timezone}
           userName={userName}
           userEmail={userEmail}

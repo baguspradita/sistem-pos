@@ -12,7 +12,7 @@ import { Lock } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { RegisterForm } from "@/components/auth/register-form";
-import { BrandLogoMark } from "@/components/ui/brand-logo-mark";
+import { BrandLogoLockup } from "@/components/ui/brand-logo-mark";
 import { buttonVariants } from "@/components/ui/button";
 import { StateCard } from "@/components/ui/state-card";
 import { getSession } from "@/lib/auth/session";
@@ -60,14 +60,8 @@ export default async function RegisterPage() {
     return (
       <main className="flex min-h-screen min-w-0 items-center justify-center bg-background px-4 py-8 sm:px-8">
         <div className="w-full max-w-md space-y-6">
-          <div className="flex items-center justify-center gap-3">
-            <BrandLogoMark
-              size="md"
-              className="border border-primary-border/40"
-            />
-            <span className="text-lg font-bold tracking-tight text-foreground">
-              {APP_NAME}
-            </span>
+          <div className="flex items-center justify-center">
+            <BrandLogoLockup tone="light" size="md" />
           </div>
           {/* Kartu informasi penutupan pendaftaran beserta tautan kembali ke login */}
           <StateCard
@@ -93,14 +87,8 @@ export default async function RegisterPage() {
     <div className="flex min-h-screen flex-col bg-background lg:grid lg:grid-cols-12">
       {/* Header ringkas khusus mobile/tablet ketika panel samping disembunyikan */}
       <header className="bg-foreground px-5 py-6 text-white lg:hidden">
-        <div className="flex items-center gap-3">
-          <BrandLogoMark
-            size="md"
-            className="border border-primary-border/40"
-          />
-          <span className="text-base font-bold tracking-tight text-white">
-            {APP_NAME}
-          </span>
+        <div className="flex items-center">
+          <BrandLogoLockup tone="dark" size="sm" />
         </div>
         <p className="mt-4 text-xl font-bold tracking-tight text-white">
           Daftar Usaha Baru
@@ -115,14 +103,8 @@ export default async function RegisterPage() {
         aria-label="Langkah setup usaha"
         className="hidden min-w-0 bg-foreground px-10 py-12 text-white lg:col-span-5 lg:flex lg:flex-col lg:justify-between xl:px-14"
       >
-        <div className="flex items-center gap-3">
-          <BrandLogoMark
-            size="md"
-            className="border border-primary-border/40"
-          />
-          <span className="text-lg font-bold tracking-tight text-white">
-            {APP_NAME}
-          </span>
+        <div className="flex items-center">
+          <BrandLogoLockup tone="dark" size="md" />
         </div>
 
         <div className="my-12">

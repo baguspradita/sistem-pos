@@ -92,7 +92,6 @@ export default async function AuditPage() {
     <div className="mx-auto max-w-6xl">
       {/* Client Component menangani filter, pencarian, dan paginasi log audit */}
       <AuditLogsView
-        tenantName={settings.name}
         timezone={settings.timezone}
         initialData={serializedResult}
       />

@@ -951,10 +951,6 @@ export default async function DashboardPage() {
               Anda masuk sebagai{" "}
               <span className="font-semibold text-foreground">
                 {ROLE_LABELS[session.role]}
-              </span>{" "}
-              di{" "}
-              <span className="font-semibold text-foreground">
-                {settings.name}
               </span>
               .
             </p>

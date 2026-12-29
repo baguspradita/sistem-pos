@@ -4,7 +4,7 @@
  *
  * Tanggung jawab utama:
  * - Menampilkan tombol pembuka menu navigasi sesuai izin RBAC pengguna.
- * - Menampilkan logo dan nama toko (dengan fallback ke `<BrandLogoMark />` jika logo gagal dimuat).
+ * - Menampilkan logo merek aplikasi (`<BrandLogoLockup />`).
  * - Menyediakan pemilih cabang/outlet aktif (hanya muncul bila pengguna memiliki lebih dari 1 outlet).
  * - Menampilkan indikator jam mulai shift dan tombol "Tutup kasir" saat modul shift aktif.
  * - Menyediakan pintasan pencarian cepat (`Ctrl+K`) dan menu akun termasuk tombol logout
@@ -32,7 +32,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { BrandLogoMark } from "@/components/ui/brand-logo-mark";
+import { BrandLogoLockup } from "@/components/ui/brand-logo-mark";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -64,6 +64,7 @@ import {
 } from "@/components/ui/tooltip";
 import type { TenantTimezone, UserRole } from "@/db/schema.mysql";
 import { canAccess, ROLE_LABELS } from "@/lib/auth/permissions";
+import { APP_NAME } from "@/lib/constants/brand";
 import {
   getUserInitials,
   getVisibleNavGroups,
@@ -71,7 +72,6 @@ import {
 } from "@/lib/constants/navigation";
 import {
   clearAllPosCartStorage,
-  isSafeTenantLogoUrl,
   type PosOutletOption,
   type SerializedShift,
 } from "./pos-types";
@@ -80,10 +80,6 @@ import {
  * Properti komponen {@link PosTopBar}.
  */
 interface PosTopBarProps {
-  /** Nama usaha/tenant yang ditampilkan di header dan judul drawer menu. */
-  tenantName: string;
-  /** URL logo toko opsional (divalidasi terlebih dahulu sebelum dirender). */
-  tenantLogoUrl: string | null;
   /** Zona waktu toko untuk memformat jam mulai shift. */
   timezone: TenantTimezone;
   /** Nama lengkap pengguna yang sedang login. */
@@ -222,8 +218,6 @@ function formatShiftOpenTime(isoValue: string, timezone: TenantTimezone): string
  * @returns Elemen header dan sheet navigasi yang dibungkus dalam satu konteks `Sheet`.
  */
 export function PosTopBar({
-  tenantName,
-  tenantLogoUrl,
   timezone,
   userName,
   userEmail,
@@ -239,14 +233,8 @@ export function PosTopBar({
   const router = useRouter();
   const [navOpen, setNavOpen] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
-  const [brokenLogoUrl, setBrokenLogoUrl] = useState<string | null>(null);
 
   const selectedOutlet = outlets.find((outlet) => outlet.id === selectedOutletId);
-  // Catat URL logo yang gagal dimuat agar langsung fallback ke ikon merek tanpa loop error.
-  const activeLogoUrl =
-    isSafeTenantLogoUrl(tenantLogoUrl) && brokenLogoUrl !== tenantLogoUrl
-      ? tenantLogoUrl
-      : null;
   const userInitials = getUserInitials(userName);
   const visibleNavGroups = getVisibleNavGroups(userRole);
 
@@ -264,27 +252,6 @@ export function PosTopBar({
       router.refresh();
     }
   }
-
-  const brandContent = (
-    <>
-      {activeLogoUrl ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={activeLogoUrl}
-          alt={`Logo ${tenantName}`}
-          width={36}
-          height={36}
-          onError={() => setBrokenLogoUrl(activeLogoUrl)}
-          className="size-9 shrink-0 rounded-[10px] border border-border/70 bg-white p-1 object-contain"
-        />
-      ) : (
-        <BrandLogoMark size="md" />
-      )}
-      <span className="truncate text-sm font-semibold tracking-tight text-foreground sm:text-[15px]">
-        {tenantName}
-      </span>
-    </>
-  );
 
   return (
     <Sheet open={navOpen} onOpenChange={setNavOpen}>
@@ -311,8 +278,8 @@ export function PosTopBar({
             className="hidden h-5 w-px shrink-0 bg-border sm:block"
           />
 
-          <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
-            {brandContent}
+          <div className="flex min-w-0 items-center">
+            <BrandLogoLockup tone="light" size="sm" />
           </div>
 
           {/* Pemilih cabang hanya ditampilkan jika akun memiliki akses ke lebih dari satu outlet. */}
@@ -535,13 +502,11 @@ export function PosTopBar({
         className="flex w-72 max-w-[85vw] flex-col gap-0 border-r border-border bg-sidebar p-0 shadow-xl"
       >
         <div className="flex h-16 items-center justify-between border-b border-border px-4">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <BrandLogoMark size="md" />
-            <SheetTitle className="truncate text-sm font-bold text-foreground">
-              {tenantName}
-            </SheetTitle>
+          <div className="flex min-w-0 items-center">
+            <BrandLogoLockup tone="light" size="sm" />
+            <SheetTitle className="sr-only">Menu Navigasi</SheetTitle>
             <SheetDescription className="sr-only">
-              Navigasi utama aplikasi untuk {tenantName}
+              Navigasi utama layar kasir {APP_NAME}
             </SheetDescription>
           </div>
           <SheetClose asChild>

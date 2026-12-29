@@ -36,7 +36,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { clearAllPosCartStorage } from "@/components/pos/pos-types";
-import { BrandLogoMark } from "@/components/ui/brand-logo-mark";
+import { BrandLogoLockup } from "@/components/ui/brand-logo-mark";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -59,8 +59,7 @@ import {
   type Permission,
 } from "@/lib/auth/permissions";
 import type { AuthenticatedSession } from "@/lib/auth/session";
-import { APP_TAGLINE } from "@/lib/constants/brand";
-import { TIMEZONE_SHORT_LABELS } from "@/lib/constants/business";
+import { APP_NAME, APP_TAGLINE } from "@/lib/constants/brand";
 import {
   getUserInitials,
   getVisibleNavGroups,
@@ -281,16 +280,8 @@ export function DashboardShell({ session, children }: DashboardShellProps) {
       <div className="min-h-screen bg-background lg:flex lg:h-dvh lg:overflow-hidden">
         {/* Desktop Sidebar: tampil tetap di kiri hanya pada layar lebar (`lg:` ke atas). */}
         <aside className="hidden lg:flex lg:h-full lg:w-64 lg:shrink-0 lg:flex-col lg:border-r lg:border-border lg:bg-sidebar">
-          <div className="flex h-16 items-center gap-3 border-b border-border px-5">
-            <BrandLogoMark size="md" />
-            <div className="min-w-0">
-              <p className="truncate text-sm font-bold text-foreground">
-                {session.tenantName}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                Zona {TIMEZONE_SHORT_LABELS[session.timezone]}
-              </p>
-            </div>
+          <div className="flex h-16 items-center border-b border-border px-5">
+            <BrandLogoLockup tone="light" size="sm" />
           </div>
 
           <div className="flex-1 overflow-y-auto px-4 py-5">
@@ -315,9 +306,7 @@ export function DashboardShell({ session, children }: DashboardShellProps) {
                 </button>
               </SheetTrigger>
               <div className="min-w-0">
-                <p className="truncate text-base font-bold text-foreground lg:hidden">
-                  {session.tenantName}
-                </p>
+                <BrandLogoLockup tone="light" size="sm" className="lg:hidden" />
                 <p className="hidden truncate text-sm font-medium text-muted-foreground lg:block">
                   {APP_TAGLINE}
                 </p>
@@ -415,13 +404,11 @@ export function DashboardShell({ session, children }: DashboardShellProps) {
             className="flex w-72 max-w-[85vw] flex-col gap-0 border-r border-border bg-sidebar p-0 shadow-xl lg:hidden"
           >
             <div className="flex h-16 items-center justify-between border-b border-border px-4">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <BrandLogoMark size="md" />
-                <SheetTitle className="truncate text-sm font-bold text-foreground">
-                  {session.tenantName}
-                </SheetTitle>
+              <div className="flex min-w-0 items-center">
+                <BrandLogoLockup tone="light" size="sm" />
+                <SheetTitle className="sr-only">Menu Navigasi</SheetTitle>
                 <SheetDescription className="sr-only">
-                  Navigasi utama aplikasi untuk {session.tenantName}
+                  Navigasi utama aplikasi {APP_NAME}
                 </SheetDescription>
               </div>
               <SheetClose asChild>
