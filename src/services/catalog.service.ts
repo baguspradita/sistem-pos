@@ -1384,8 +1384,9 @@ export async function createItem(
  * Memperbarui item katalog milik tenant secara atomik, termasuk opsi regenerasi SKU otomatis,
  * pencatatan riwayat harga saat harga berubah, serta audit log perubahan harga/status/metadata.
  *
- * Saat `input.autoGenerateSku === true`, urutan lock dipaksa `tenants -> items` agar identik
- * dengan `createItem` dan terhindar dari potensi deadlock.
+ * Saat `input.autoGenerateSku === true` atau perubahan `sku`/`barcode` dikirim, urutan lock
+ * dipaksa `tenants -> items` agar identik dengan `createItem`, terhindar dari potensi deadlock,
+ * dan mencegah duplikasi paralel pada indeks non-unik.
  *
  * @param ctx Konteks tenant pengguna aktif (wajib `owner`).
  * @param itemId ID item yang akan diperbarui.
@@ -1405,9 +1406,14 @@ export async function updateItem(
 
   try {
     await db.transaction(async (tx) => {
-      if (input.autoGenerateSku === true) {
+      const needsTenantLock =
+        input.autoGenerateSku === true ||
+        input.sku !== undefined ||
+        input.barcode !== undefined;
+      if (needsTenantLock) {
         // Kunci tenant sebelum baris items agar urutan lock konsisten (tenants -> items)
-        // seperti pada createItem, sehingga bebas risiko deadlock.
+        // seperti pada createItem, sehingga bebas risiko deadlock dan mencegah perubahan
+        // SKU/barcode manual paralel lolos cek duplikasi bersamaan pada indeks non-unik.
         await lockTenantForCatalogWrite(tx, ctx.tenantId);
       }
 

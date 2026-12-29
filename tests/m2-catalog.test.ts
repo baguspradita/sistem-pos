@@ -999,6 +999,59 @@ describe("M2 Catalog service RBAC, tenant isolation, CRUD, and price history", (
       `${snackPrefix}-002`,
     ]);
   });
+
+  it("serializes concurrent manual SKU and barcode updates across different items", async () => {
+    const owner = await registerTrackedTenant("manual-code-lock");
+    const ctx = toTenantContext(owner);
+    const pcs = (await listUnits(ctx)).find((u) => u.name === "pcs")!;
+
+    const itemOne = await createItem(ctx, {
+      type: "barang",
+      name: "Barang Kunci 1",
+      unitId: pcs.id,
+      price: 10000,
+    });
+    const itemTwo = await createItem(ctx, {
+      type: "barang",
+      name: "Barang Kunci 2",
+      unitId: pcs.id,
+      price: 12000,
+    });
+
+    const barcodeResults = await Promise.allSettled([
+      updateItem(ctx, itemOne.id, { barcode: "8991234567890" }),
+      updateItem(ctx, itemTwo.id, { barcode: "8991234567890" }),
+    ]);
+    const barcodeFulfilled = barcodeResults.filter(
+      (result) => result.status === "fulfilled",
+    );
+    const barcodeRejected = barcodeResults
+      .filter(
+        (result): result is PromiseRejectedResult =>
+          result.status === "rejected",
+      )
+      .map((result) => result.reason);
+    expect(barcodeFulfilled).toHaveLength(1);
+    expect(barcodeRejected).toHaveLength(1);
+    expect(barcodeRejected[0]).toBeInstanceOf(ConflictError);
+
+    const skuResults = await Promise.allSettled([
+      updateItem(ctx, itemOne.id, { sku: "LOCK-999" }),
+      updateItem(ctx, itemTwo.id, { sku: "lock-999" }),
+    ]);
+    const skuFulfilled = skuResults.filter(
+      (result) => result.status === "fulfilled",
+    );
+    const skuRejected = skuResults
+      .filter(
+        (result): result is PromiseRejectedResult =>
+          result.status === "rejected",
+      )
+      .map((result) => result.reason);
+    expect(skuFulfilled).toHaveLength(1);
+    expect(skuRejected).toHaveLength(1);
+    expect(skuRejected[0]).toBeInstanceOf(ConflictError);
+  });
 });
 
 describe("SKU generator helper", () => {

@@ -165,9 +165,8 @@ function DialogContent({
               className="absolute top-2 right-2"
               size="icon"
             >
-              <XIcon
-              />
-              <span className="sr-only">Close</span>
+              <XIcon aria-hidden="true" />
+              <span className="sr-only">Tutup</span>
             </Button>
           </DialogPrimitive.Close>
         )}
@@ -196,7 +195,7 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
  * Bagian bawah dialog untuk tombol aksi, dengan opsi tombol tutup bawaan.
  *
  * @param props - Props standar elemen `<div>` ditambah `showCloseButton`.
- * @param props.showCloseButton - Jika `true`, tambahkan tombol outline "Close" (bawaan: `false`).
+ * @param props.showCloseButton - Jika `true`, tambahkan tombol outline "Tutup" (bawaan: `false`).
  * @param props.children - Elemen tombol aksi kustom dari pemanggil.
  * @returns Elemen `<div>` footer dialog responsif.
  */
@@ -220,7 +219,7 @@ function DialogFooter({
       {children}
       {showCloseButton && (
         <DialogPrimitive.Close asChild>
-          <Button variant="outline">Close</Button>
+          <Button variant="outline">Tutup</Button>
         </DialogPrimitive.Close>
       )}
     </div>

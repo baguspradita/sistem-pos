@@ -163,7 +163,7 @@ function SheetContent({
               size="icon"
             >
               <XIcon strokeWidth={1.75} aria-hidden="true" />
-              <span className="sr-only">Close</span>
+              <span className="sr-only">Tutup</span>
             </Button>
           </SheetPrimitive.Close>
         )}

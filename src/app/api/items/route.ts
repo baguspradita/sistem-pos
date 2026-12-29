@@ -21,6 +21,7 @@ import { requireAuth, requireRole } from "@/lib/auth/rbac";
 import {
   assertSameOriginRequest,
   handleApiError,
+  parseBooleanQueryParam,
   parseJsonBody,
 } from "@/lib/http/api-response";
 import { createItemSchema } from "@/lib/validators/catalog";
@@ -29,36 +30,6 @@ import { toTenantContext } from "@/services/tenant-context";
 
 /** Skema Zod untuk memastikan query parameter `categoryId` berformat UUID valid. */
 const categoryIdQuerySchema = z.uuid("ID kategori tidak valid");
-
-/**
- * Mengurai query parameter boolean opsional (`"true"` atau `"false"`) secara ketat.
- *
- * Nilai kosong atau tidak dikirim (`null` / `""`) diperlakukan sebagai `false`.
- * Nilai selain `"true"` dan `"false"` ditolak dengan `ValidationError` (HTTP 400)
- * agar tidak terjadi koersi diam-diam dari input yang salah ketik.
- *
- * @param rawValue Nilai mentah dari `URLSearchParams.get(...)`.
- * @param paramName Nama parameter untuk disisipkan pada pesan error.
- * @returns `true` jika `"true"`, selain itu `false` saat kosong atau `"false"`.
- * @throws {ValidationError} Jika nilai bukan `""`, `"true"`, atau `"false"`.
- */
-function parseBooleanQueryParam(
-  rawValue: string | null,
-  paramName: string,
-): boolean {
-  if (rawValue === null || rawValue === "") {
-    return false;
-  }
-  if (rawValue === "true") {
-    return true;
-  }
-  if (rawValue === "false") {
-    return false;
-  }
-  throw new ValidationError(
-    `Parameter ${paramName} harus bernilai "true" atau "false".`,
-  );
-}
 
 /**
  * Mengambil daftar ringkasan item katalog milik tenant yang sedang login.

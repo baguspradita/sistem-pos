@@ -402,3 +402,36 @@ export async function getOnboardingStatus(
     onboardingCompleted: tenant.onboardingCompleted,
   };
 }
+
+/**
+ * Menghitung jumlah item katalog aktif dan metode pembayaran aktif untuk ringkasan dashboard.
+ * Hanya menjalankan 2 query `COUNT(*)` secara paralel yang dibatasi ke `ctx.tenantId`
+ * agar halaman dashboard tidak memuat query onboarding yang tidak dipakai.
+ *
+ * @param ctx Konteks tenant dan pengguna dari sesi aktif.
+ * @returns Objek berisi `itemCount` (item aktif) dan `paymentMethodCount` (metode bayar aktif).
+ */
+export async function getDashboardSetupCounts(
+  ctx: TenantContext,
+): Promise<{ itemCount: number; paymentMethodCount: number }> {
+  const [itemCountRows, paymentCountRows] = await Promise.all([
+    db
+      .select({ total: count() })
+      .from(items)
+      .where(and(eq(items.tenantId, ctx.tenantId), eq(items.isActive, true))),
+    db
+      .select({ total: count() })
+      .from(paymentMethods)
+      .where(
+        and(
+          eq(paymentMethods.tenantId, ctx.tenantId),
+          eq(paymentMethods.isActive, true),
+        ),
+      ),
+  ]);
+
+  return {
+    itemCount: Number(itemCountRows[0]?.total ?? 0),
+    paymentMethodCount: Number(paymentCountRows[0]?.total ?? 0),
+  };
+}

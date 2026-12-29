@@ -380,14 +380,25 @@ export function UsersManagementClient({
                     type="button"
                     onClick={() => setShowPassword((prev) => !prev)}
                     aria-label={
-                      showPassword ? "Sembunyikan kata sandi" : "Lihat kata sandi"
+                      showPassword
+                        ? "Sembunyikan kata sandi"
+                        : "Tampilkan kata sandi"
                     }
-                    className="absolute right-1.5 top-1/2 -translate-y-1/2 flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground hover:bg-secondary"
+                    aria-pressed={showPassword}
+                    className="absolute right-1 top-1/2 -translate-y-1/2 flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                   >
                     {showPassword ? (
-                      <EyeOff className="h-5 w-5" />
+                      <EyeOff
+                        className="h-5 w-5"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
                     ) : (
-                      <Eye className="h-5 w-5" />
+                      <Eye
+                        className="h-5 w-5"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
                     )}
                   </button>
                 </div>

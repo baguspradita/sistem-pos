@@ -42,3 +42,6 @@ next-env.d.ts
 
 # local uploads/storage
 /storage/
+
+# local database backups
+backups/

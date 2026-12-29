@@ -13,6 +13,8 @@
     "db:push": "drizzle-kit push",
     "db:seed": "tsx scripts/db-seed.ts",
     "db:fresh": "tsx scripts/db-fresh.ts",
+    "db:cleanup-auth": "tsx scripts/cleanup-auth.ts",
+    "db:backup": "tsx scripts/db-backup.ts",
     "check:storage": "tsx scripts/check-storage.ts",
     "cleanup:storage": "tsx scripts/cleanup-storage.ts",
     "migrate:item-images": "tsx scripts/migrate-item-images.ts"

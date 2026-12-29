@@ -140,7 +140,6 @@ import {
  * Seluruh pengambilan data berjalan di server agar kredensial, query database,
  * dan logika otorisasi tidak pernah terkirim ke browser.
  */
-import { LOW_STOCK_THRESHOLD_UNITS } from "@/lib/constants/limits";
 /**
  * @file Halaman Utama Dashboard (`/dashboard`).
  *
@@ -222,7 +221,7 @@ import { toTenantContext } from "@/services/tenant-context";
  * dan logika otorisasi tidak pernah terkirim ke browser.
  */
 import {
-  getOnboardingStatus,
+  getDashboardSetupCounts,
   getTenantSettings,
 } from "@/services/tenant.service";
 
@@ -579,9 +578,8 @@ interface LowStockSectionProps {
 }
 
 /**
- * Merender panel "Perlu Perhatian Stok" untuk item yang habis atau menipis
- * dibanding konstanta `LOW_STOCK_THRESHOLD_UNITS`, termasuk jumlah sisa item
- * lain yang tidak muat di ringkasan.
+ * Merender panel "Perlu Perhatian Stok" untuk barang aktif yang habis atau
+ * menipis, termasuk jumlah sisa item lain yang tidak muat di ringkasan.
  */
 function renderLowStockSection({
   lowStockCount,
@@ -601,8 +599,8 @@ function renderLowStockSection({
           <h2 className="text-base font-bold text-foreground">
             Perlu Perhatian Stok
           </h2>
-          <p className="mt-0.5 text-xs text-ink-secondary tabular-nums">
-            Batas aman &gt; {LOW_STOCK_THRESHOLD_UNITS} unit.
+          <p className="mt-0.5 text-xs text-ink-secondary">
+            Barang aktif yang perlu segera diisi ulang.
           </p>
         </div>
 
@@ -628,10 +626,7 @@ function renderLowStockSection({
             className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700"
             strokeWidth={ICON_STROKE_WIDTH}
           />
-          <p>
-            Semua stok berada di atas batas aman (&gt;{" "}
-            {LOW_STOCK_THRESHOLD_UNITS} unit).
-          </p>
+          <p>Semua stok berada dalam kondisi aman.</p>
         </div>
       ) : (
         <>
@@ -896,7 +891,7 @@ function renderCashierShiftSection({
  * Alur eksekusi:
  * 1. Verifikasi autentikasi; bila belum login, redirect ke `/login`.
  * 2. Hitung bendera izin RBAC per fitur untuk menyesuaikan kontrol dan tata letak.
- * 3. Ambil pengaturan tenant dan status onboarding secara paralel (`Promise.all`).
+ * 3. Ambil pengaturan tenant dan ringkasan jumlah item serta metode pembayaran secara paralel (`Promise.all`).
  * 4. Muat data operasional dashboard dengan konfigurasi zona waktu dan modul dari
  *    pengaturan tenant (berurutan karena bergantung pada hasil langkah 3).
  * 5. Tampilkan tata letak KPI Pemilik atau ringkasan shift kasir sesuai izin.
@@ -918,11 +913,11 @@ export default async function DashboardPage() {
   const canManageStock = canAccess(session.role, "stock:manage");
   const canViewItems = canAccess(session.role, "items:view");
 
-  // Langkah 3: Jalankan query pengaturan dan status onboarding secara paralel
-  // dengan `Promise.all` untuk menghindari request waterfall.
-  const [settings, onboardingStatus] = await Promise.all([
+  // Langkah 3: Jalankan query pengaturan dan ringkasan jumlah item serta metode
+  // pembayaran secara paralel dengan `Promise.all` untuk menghindari waterfall.
+  const [settings, setupCounts] = await Promise.all([
     getTenantSettings(ctx),
-    getOnboardingStatus(ctx),
+    getDashboardSetupCounts(ctx),
   ]);
 
   // Langkah 4: Query ini dijalankan setelah `settings` selesai karena membutuhkan
@@ -1130,10 +1125,10 @@ export default async function DashboardPage() {
                   children: (
                     <>
                       <p className="mt-2 text-xl font-bold leading-tight text-foreground tabular-nums xl:text-2xl">
-                        {onboardingStatus.itemCount}
+                        {setupCounts.itemCount}
                       </p>
                       <p className="mt-1.5 text-xs text-ink-secondary tabular-nums">
-                        {onboardingStatus.paymentMethodCount} metode bayar
+                        {setupCounts.paymentMethodCount} metode bayar
                       </p>
                     </>
                   ),
