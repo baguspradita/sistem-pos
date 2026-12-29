@@ -1,10 +1,8 @@
 "use client";
 
 import {
-  AlertTriangle,
   BarChart3,
   Boxes,
-  Check,
   ChevronDown,
   Home,
   LogOut,
@@ -22,7 +20,6 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Badge } from "@/components/ui/badge";
 import { BrandLogoMark } from "@/components/ui/brand-logo-mark";
 import { Button } from "@/components/ui/button";
 import {
@@ -62,7 +59,6 @@ import {
 } from "@/lib/constants/navigation";
 import {
   clearAllPosCartStorage,
-  formatReceiptDateTime,
   isSafeTenantLogoUrl,
   type PosOutletOption,
   type SerializedShift,
@@ -161,6 +157,22 @@ function renderNavIcon(icon: NavIconKey) {
   }
 }
 
+function formatShiftOpenTime(isoValue: string, timezone: TenantTimezone): string {
+  const date = new Date(isoValue);
+  if (Number.isNaN(date.getTime())) {
+    return isoValue;
+  }
+
+  return new Intl.DateTimeFormat("id-ID", {
+    timeZone: timezone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  })
+    .format(date)
+    .replace(".", ":");
+}
+
 export function PosTopBar({
   tenantName,
   tenantLogoUrl,
@@ -188,7 +200,6 @@ export function PosTopBar({
       : null;
   const userInitials = getUserInitials(userName);
   const visibleNavGroups = getVisibleNavGroups(userRole);
-  const canViewDashboard = canAccess(userRole, "dashboard:view");
 
   async function handleLogout() {
     setIsLoggingOut(true);
@@ -208,15 +219,15 @@ export function PosTopBar({
         <img
           src={activeLogoUrl}
           alt={`Logo ${tenantName}`}
-          width={28}
-          height={28}
+          width={36}
+          height={36}
           onError={() => setBrokenLogoUrl(activeLogoUrl)}
-          className="size-7 shrink-0 rounded-lg border border-border bg-white object-contain"
+          className="size-9 shrink-0 rounded-[10px] border border-border/70 bg-white p-1 object-contain"
         />
       ) : (
-        <BrandLogoMark size="sm" />
+        <BrandLogoMark size="md" />
       )}
-      <span className="truncate text-[15px] font-semibold text-foreground">
+      <span className="truncate text-sm font-semibold tracking-tight text-foreground sm:text-[15px]">
         {tenantName}
       </span>
     </>
@@ -224,14 +235,14 @@ export function PosTopBar({
 
   return (
     <Sheet open={navOpen} onOpenChange={setNavOpen}>
-      <header className="flex h-14 shrink-0 items-center justify-between gap-1.5 border-b border-border bg-card px-2.5 sm:gap-2 sm:px-4">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-3">
+      <header className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3 sm:gap-4 sm:px-5 lg:px-6">
+        <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
           <SheetTrigger asChild>
             <button
               type="button"
               aria-label="Buka menu navigasi"
               aria-expanded={navOpen}
-              className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl border border-control-border bg-card px-2.5 text-sm font-semibold text-ink-secondary transition hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:px-3"
+              className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg px-2.5 text-sm font-medium text-ink-secondary transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:px-3"
             >
               <Menu
                 strokeWidth={1.75}
@@ -242,18 +253,14 @@ export function PosTopBar({
             </button>
           </SheetTrigger>
 
-          {canViewDashboard ? (
-            <Link
-              href="/dashboard"
-              className="flex min-h-11 min-w-0 items-center gap-2 rounded-lg px-0 transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:gap-2.5 sm:px-1"
-            >
-              {brandContent}
-            </Link>
-          ) : (
-            <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
-              {brandContent}
-            </div>
-          )}
+          <div
+            aria-hidden="true"
+            className="hidden h-5 w-px shrink-0 bg-border sm:block"
+          />
+
+          <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+            {brandContent}
+          </div>
 
           {outlets.length > 1 ? (
             <>
@@ -261,7 +268,7 @@ export function PosTopBar({
                 <Select value={selectedOutletId} onValueChange={onOutletChange}>
                   <SelectTrigger
                     aria-label="Pilih outlet aktif"
-                    className="min-h-11 max-w-[200px] border-border bg-background text-sm font-medium"
+                    className="min-h-11 max-w-[190px] border-border bg-secondary/40 text-sm font-medium"
                   >
                     <SelectValue placeholder="Pilih outlet" />
                   </SelectTrigger>
@@ -321,153 +328,147 @@ export function PosTopBar({
           ) : null}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-          {moduleShift ? (
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              <Badge
-                variant={currentShift ? "success" : "warning"}
-                className="hidden h-7 px-2.5 text-xs font-medium sm:inline-flex"
-              >
-                {currentShift ? (
-                  <Check
+        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+          {moduleShift && currentShift ? (
+            <>
+              <div className="flex items-center gap-2 sm:gap-2.5">
+                <span className="hidden items-center gap-1.5 text-xs font-medium text-ink-secondary tabular-nums sm:inline-flex">
+                  <span
                     aria-hidden="true"
-                    className="size-3"
-                    strokeWidth={1.75}
+                    className="size-1.5 shrink-0 rounded-full bg-emerald-600"
                   />
-                ) : (
-                  <AlertTriangle
-                    aria-hidden="true"
-                    className="size-3"
-                    strokeWidth={1.75}
-                  />
-                )}
-                <span>
-                  {currentShift
-                    ? `Shift buka (${formatReceiptDateTime(currentShift.openedAt, timezone).split(" ").slice(-2).join(" ")})`
-                    : "Kasir tutup"}
+                  <span>
+                    Shift {formatShiftOpenTime(currentShift.openedAt, timezone)}
+                  </span>
                 </span>
-              </Badge>
 
-              {currentShift ? (
                 <Button
                   type="button"
                   variant="outline"
                   onClick={() => onOpenShiftDialog("close")}
-                  className="min-h-11 px-2.5 text-xs font-semibold sm:px-3 sm:text-sm"
+                  className="min-h-11 rounded-lg border-border bg-card px-3 text-xs font-medium text-ink-secondary hover:border-destructive/30 hover:bg-destructive/10 hover:text-destructive sm:px-3.5 sm:text-sm"
                 >
                   Tutup kasir
                 </Button>
-              ) : null}
-            </div>
+              </div>
+
+              <div
+                aria-hidden="true"
+                className="hidden h-6 w-px shrink-0 bg-border sm:block"
+              />
+            </>
           ) : null}
 
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                onClick={onOpenCommandSearch}
-                aria-label="Cari cepat produk (Ctrl+K)"
-              >
-                <Search
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                  className="size-5"
-                />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Cari cepat (Ctrl+K)</TooltipContent>
-          </Tooltip>
-
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                aria-label={`Menu akun ${userName}`}
-                className="group inline-flex min-h-11 max-w-[160px] shrink-0 cursor-pointer items-center gap-2 rounded-full py-1.5 pl-1.5 pr-2.5 text-left transition-all duration-150 hover:bg-secondary/80 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary data-[state=open]:bg-secondary md:max-w-[220px] md:gap-2.5 md:pr-3"
-              >
-                <span
-                  aria-hidden="true"
-                  className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold tracking-wide text-primary-foreground"
+          <div className="flex items-center gap-1 sm:gap-1.5">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={onOpenCommandSearch}
+                  aria-label="Cari cepat produk (Ctrl+K)"
+                  className="min-h-11 min-w-11 rounded-lg text-ink-secondary hover:bg-secondary hover:text-foreground"
                 >
-                  {userInitials}
-                </span>
-                <span className="hidden truncate text-sm font-medium text-foreground md:inline">
-                  {userName}
-                </span>
-                <ChevronDown
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                  className="size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-data-[state=open]:rotate-180"
-                />
-              </button>
-            </DropdownMenuTrigger>
+                  <Search
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                    className="size-5"
+                  />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Cari cepat (Ctrl+K)</TooltipContent>
+            </Tooltip>
 
-            <DropdownMenuContent
-              align="end"
-              sideOffset={8}
-              className="w-64 rounded-xl p-1.5 shadow-lg"
-            >
-              <DropdownMenuLabel className="p-2.5 font-normal">
-                <div className="flex items-center gap-3">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={`Menu akun ${userName}`}
+                  className="group inline-flex min-h-11 max-w-[160px] shrink-0 cursor-pointer items-center gap-2 rounded-full py-1.5 pl-1.5 pr-2.5 text-left transition-all duration-150 hover:bg-secondary/80 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary data-[state=open]:bg-secondary md:max-w-[220px] md:gap-2.5 md:pr-3"
+                >
                   <span
                     aria-hidden="true"
-                    className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-semibold text-primary"
+                    className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold tracking-wide text-primary-foreground"
                   >
                     {userInitials}
                   </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <p className="truncate text-sm font-semibold text-foreground">
-                        {userName}
-                      </p>
-                      <span className="shrink-0 rounded-full bg-primary-soft px-2 py-0.5 text-[11px] font-medium text-primary">
-                        {ROLE_LABELS[userRole]}
-                      </span>
-                    </div>
-                    <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                      {userEmail}
-                    </p>
-                  </div>
-                </div>
-              </DropdownMenuLabel>
-              <DropdownMenuSeparator className="my-1" />
-              {canAccess(userRole, "settings:manage") ? (
-                <>
-                  <DropdownMenuItem
-                    asChild
-                    className="cursor-pointer rounded-lg font-medium"
-                  >
-                    <Link href="/dashboard/settings">
-                      <Settings
-                        strokeWidth={1.75}
-                        aria-hidden="true"
-                        className="size-4 shrink-0 text-muted-foreground"
-                      />
-                      <span>Pengaturan Usaha</span>
-                    </Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator className="my-1" />
-                </>
-              ) : null}
-              <DropdownMenuItem
-                variant="destructive"
-                disabled={isLoggingOut}
-                onSelect={() => {
-                  void handleLogout();
-                }}
-                className="cursor-pointer rounded-lg font-medium"
+                  <span className="hidden truncate text-sm font-medium text-foreground md:inline">
+                    {userName}
+                  </span>
+                  <ChevronDown
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                    className="size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-data-[state=open]:rotate-180"
+                  />
+                </button>
+              </DropdownMenuTrigger>
+
+              <DropdownMenuContent
+                align="end"
+                sideOffset={8}
+                className="w-64 rounded-xl p-1.5 shadow-lg"
               >
-                <LogOut
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                  className="size-4 shrink-0"
-                />
-                <span>{isLoggingOut ? "Keluar..." : "Keluar"}</span>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+                <DropdownMenuLabel className="p-2.5 font-normal">
+                  <div className="flex items-center gap-3">
+                    <span
+                      aria-hidden="true"
+                      className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-semibold text-primary"
+                    >
+                      {userInitials}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <p className="truncate text-sm font-semibold text-foreground">
+                          {userName}
+                        </p>
+                        <span className="shrink-0 rounded-full bg-primary-soft px-2 py-0.5 text-[11px] font-medium text-primary">
+                          {ROLE_LABELS[userRole]}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                        {userEmail}
+                      </p>
+                    </div>
+                  </div>
+                </DropdownMenuLabel>
+                <DropdownMenuSeparator className="my-1" />
+                {canAccess(userRole, "settings:manage") ? (
+                  <>
+                    <DropdownMenuItem
+                      asChild
+                      className="cursor-pointer rounded-lg font-medium"
+                    >
+                      <Link href="/dashboard/settings">
+                        <Settings
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                          className="size-4 shrink-0 text-muted-foreground"
+                        />
+                        <span>Pengaturan Usaha</span>
+                      </Link>
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator className="my-1" />
+                  </>
+                ) : null}
+                <DropdownMenuItem
+                  variant="destructive"
+                  disabled={isLoggingOut}
+                  onSelect={() => {
+                    void handleLogout();
+                  }}
+                  className="cursor-pointer rounded-lg font-medium"
+                >
+                  <LogOut
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                    className="size-4 shrink-0"
+                  />
+                  <span>{isLoggingOut ? "Keluar..." : "Keluar"}</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </div>
       </header>
 

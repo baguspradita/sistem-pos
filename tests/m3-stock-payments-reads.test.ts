@@ -31,6 +31,7 @@ import {
   userOutlets,
   userSessions,
   users,
+  type UserRole,
 } from "@/db/schema.mysql";
 import {
   ConflictError,
@@ -143,7 +144,6 @@ function makeMutationRequest(
 interface TestFixture {
   ownerAuth: AuthResult;
   ownerCtx: TenantContext;
-  managerCtx: TenantContext;
   cashierCtx: TenantContext;
   outletId: string;
   pcsUnitId: string;
@@ -185,14 +185,6 @@ async function createFixture(label: string): Promise<TestFixture> {
     throw new Error("Fixture tidak lengkap");
   }
 
-  const manager = await createUser(ownerCtx, {
-    name: `Manajer ${label}`,
-    email: makeTestEmail(`manager-${label}`),
-    password: "Password123!",
-    role: "manager",
-    outletIds: [outlet.id],
-  });
-
   const cashier = await createUser(ownerCtx, {
     name: `Kasir ${label}`,
     email: makeTestEmail(`cashier-${label}`),
@@ -204,11 +196,6 @@ async function createFixture(label: string): Promise<TestFixture> {
   return {
     ownerAuth,
     ownerCtx,
-    managerCtx: {
-      tenantId: ownerAuth.tenant.id,
-      userId: manager.id,
-      role: "manager",
-    },
     cashierCtx: {
       tenantId: ownerAuth.tenant.id,
       userId: cashier.id,
@@ -305,15 +292,15 @@ afterAll(async () => {
 describe("Permissions & Validators", () => {
   it("memastikan izin stock:manage, payment_methods:manage, dan sales:read sesuai peran", () => {
     expect(canAccess("owner", "stock:manage")).toBe(true);
-    expect(canAccess("manager", "stock:manage")).toBe(true);
+    expect(canAccess("manager" as UserRole, "stock:manage")).toBe(false);
     expect(canAccess("cashier", "stock:manage")).toBe(false);
 
     expect(canAccess("owner", "payment_methods:manage")).toBe(true);
-    expect(canAccess("manager", "payment_methods:manage")).toBe(true);
+    expect(canAccess("manager" as UserRole, "payment_methods:manage")).toBe(false);
     expect(canAccess("cashier", "payment_methods:manage")).toBe(false);
 
     expect(canAccess("owner", "sales:read")).toBe(true);
-    expect(canAccess("manager", "sales:read")).toBe(true);
+    expect(canAccess("manager" as UserRole, "sales:read")).toBe(false);
     expect(canAccess("cashier", "sales:read")).toBe(true);
   });
 
@@ -441,7 +428,7 @@ describe("FR-STK-03 Stock-in & Penyesuaian Manual", () => {
 
     // Purchase in inserts initial stock_levels row
     const stockIn = await adjustStock(
-      fixture.managerCtx,
+      fixture.ownerCtx,
       adjustStockSchema.parse({
         itemId: kgItemId,
         type: "purchase_in",
@@ -686,7 +673,7 @@ describe("FR-STK-03 Stock-in & Penyesuaian Manual", () => {
 
     // Route handler tests
     const cashierToken = await createSessionToken(fixtureA.cashierCtx);
-    const managerToken = await createSessionToken(fixtureA.managerCtx);
+    const ownerToken = await createSessionToken(fixtureA.ownerCtx);
 
     cookieState.sessionToken = cashierToken;
     const cashierPostRes = await postAdjustStockRoute(
@@ -704,8 +691,8 @@ describe("FR-STK-03 Stock-in & Penyesuaian Manual", () => {
     );
     expect(cashierPostRes.status).toBe(403);
 
-    cookieState.sessionToken = managerToken;
-    const managerPostRes = await postAdjustStockRoute(
+    cookieState.sessionToken = ownerToken;
+    const ownerPostRes = await postAdjustStockRoute(
       makeMutationRequest(
         "/api/stock/adjust",
         "POST",
@@ -715,15 +702,15 @@ describe("FR-STK-03 Stock-in & Penyesuaian Manual", () => {
           quantityDelta: "10",
           reason: "Restok dari API",
         },
-        managerToken,
+        ownerToken,
       ),
     );
-    expect(managerPostRes.status).toBe(200);
-    const postBody = await managerPostRes.json();
+    expect(ownerPostRes.status).toBe(200);
+    const postBody = await ownerPostRes.json();
     expect(postBody.adjustment.quantityAfter).toBe("10.000");
 
     const getRes = await getStockRoute(
-      makeGetRequest("/api/stock", managerToken),
+      makeGetRequest("/api/stock", ownerToken),
     );
     expect(getRes.status).toBe(200);
     const getBody = await getRes.json();
@@ -733,7 +720,7 @@ describe("FR-STK-03 Stock-in & Penyesuaian Manual", () => {
     expect(getBody.ledger).toHaveLength(1);
 
     const invalidQueryRes = await getStockRoute(
-      makeGetRequest("/api/stock?outletId=bukan-uuid", managerToken),
+      makeGetRequest("/api/stock?outletId=bukan-uuid", ownerToken),
     );
     expect(invalidQueryRes.status).toBe(400);
   });
@@ -755,9 +742,9 @@ describe("FR-PAY-02 & FR-SET-05 Metode Pembayaran CRUD", () => {
       ),
     ).rejects.toBeInstanceOf(ForbiddenError);
 
-    // Manager creates GoPay
+    // Owner creates GoPay
     const gopay = await createPaymentMethod(
-      fixture.managerCtx,
+      fixture.ownerCtx,
       createPaymentMethodSchema.parse({
         name: "GoPay",
         type: "non_cash",
@@ -809,7 +796,7 @@ describe("FR-PAY-02 & FR-SET-05 Metode Pembayaran CRUD", () => {
 
     for (let i = 0; i < allMethods.length - 1; i++) {
       const deactivated = await updatePaymentMethod(
-        fixture.managerCtx,
+        fixture.ownerCtx,
         allMethods[i].id,
         { isActive: false },
       );
@@ -869,7 +856,7 @@ describe("FR-PAY-02 & FR-SET-05 Metode Pembayaran CRUD", () => {
     const fixtureB = await createFixture("pm-route-b");
 
     const cashierToken = await createSessionToken(fixtureA.cashierCtx);
-    const managerToken = await createSessionToken(fixtureA.managerCtx);
+    const ownerToken = await createSessionToken(fixtureA.ownerCtx);
 
     cookieState.sessionToken = cashierToken;
     const listRes = await getPaymentMethodsRoute(
@@ -889,13 +876,13 @@ describe("FR-PAY-02 & FR-SET-05 Metode Pembayaran CRUD", () => {
     );
     expect(forbiddenCreateRes.status).toBe(403);
 
-    cookieState.sessionToken = managerToken;
+    cookieState.sessionToken = ownerToken;
     const createRes = await postPaymentMethodsRoute(
       makeMutationRequest(
         "/api/payment-methods",
         "POST",
         { name: "OVO", type: "non_cash", requiresReference: true, sortOrder: 5 },
-        managerToken,
+        ownerToken,
       ),
     );
     expect(createRes.status).toBe(201);
@@ -907,7 +894,7 @@ describe("FR-PAY-02 & FR-SET-05 Metode Pembayaran CRUD", () => {
         `/api/payment-methods/${ovoId}`,
         "PATCH",
         { isActive: false },
-        managerToken,
+        ownerToken,
       ),
       { params: Promise.resolve({ id: ovoId }) },
     );
@@ -917,7 +904,7 @@ describe("FR-PAY-02 & FR-SET-05 Metode Pembayaran CRUD", () => {
         `/api/payment-methods/${ovoId}`,
         "PATCH",
         { name: "OVO Cash", isActive: true },
-        managerToken,
+        ownerToken,
       ),
       { params: Promise.resolve({ id: ovoId }) },
     );
@@ -927,14 +914,14 @@ describe("FR-PAY-02 & FR-SET-05 Metode Pembayaran CRUD", () => {
     expect(patchedJson.paymentMethod.isActive).toBe(true);
 
     // Cross-tenant PATCH returns 404
-    const managerBToken = await createSessionToken(fixtureB.managerCtx);
-    cookieState.sessionToken = managerBToken;
+    const ownerBToken = await createSessionToken(fixtureB.ownerCtx);
+    cookieState.sessionToken = ownerBToken;
     const crossTenantPatch = await patchPaymentMethodRoute(
       makeMutationRequest(
         `/api/payment-methods/${ovoId}`,
         "PATCH",
         { name: "Hack" },
-        managerBToken,
+        ownerBToken,
       ),
       { params: Promise.resolve({ id: ovoId }) },
     );
@@ -946,7 +933,7 @@ describe("FR-PAY-02 & FR-SET-05 Metode Pembayaran CRUD", () => {
         "/api/payment-methods/bukan-uuid",
         "PATCH",
         { name: "Test" },
-        managerBToken,
+        ownerBToken,
       ),
       { params: Promise.resolve({ id: "bukan-uuid" }) },
     );
@@ -1012,7 +999,7 @@ describe("M4 Read APIs (shifts/current, sales list & detail)", () => {
         payment: { methodId: fixture.cashMethodId, cashReceived: 20000 },
       }),
     );
-    await voidSale(fixture.managerCtx, voidedSale.id, {
+    await voidSale(fixture.ownerCtx, voidedSale.id, {
       reason: "Salah pencet kasir",
     });
 
@@ -1086,7 +1073,7 @@ describe("M4 Read APIs (shifts/current, sales list & detail)", () => {
         },
       }),
     );
-    await voidSale(fixtureA.managerCtx, toVoidSale.id, {
+    await voidSale(fixtureA.ownerCtx, toVoidSale.id, {
       reason: "Pembeli batal pesan",
     });
 

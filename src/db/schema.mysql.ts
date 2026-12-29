@@ -31,7 +31,7 @@ export const TENANT_TIMEZONES = [
   "Asia/Jayapura",
 ] as const;
 
-export const USER_ROLES = ["owner", "manager", "cashier"] as const;
+export const USER_ROLES = ["owner", "cashier"] as const;
 export const ITEM_TYPES = ["barang", "jasa"] as const;
 export const PAYMENT_METHOD_TYPES = ["cash", "non_cash"] as const;
 export const SHIFT_STATUSES = ["open", "closed"] as const;
@@ -575,6 +575,9 @@ export const auditLogs = mysqlTable(
     actorNameSnapshot: varchar("actor_name_snapshot", {
       length: 160,
     }).notNull(),
+    actorRole: varchar("actor_role", { length: 32 }),
+    ipAddress: varchar("ip_address", { length: 64 }),
+    userAgent: varchar("user_agent", { length: 255 }),
     action: varchar("action", { length: 64 }).notNull(),
     entityType: varchar("entity_type", { length: 64 }).notNull(),
     entityId: char("entity_id", { length: 36 }).notNull(),

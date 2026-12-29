@@ -44,7 +44,7 @@ export async function PATCH(
 ) {
   try {
     assertSameOriginRequest(request);
-    const session = await requireRole(["owner", "manager"]);
+    const session = await requireRole(["owner"]);
     const { id } = await context.params;
     const itemId = parseItemId(id);
     const input = await parseJsonBody(request, updateItemSchema);

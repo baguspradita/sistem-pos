@@ -27,6 +27,7 @@ import {
   userSessions,
   users,
   type TenantTimezone,
+  type UserRole,
 } from "@/db/schema.mysql";
 import { ForbiddenError, ValidationError } from "@/lib/auth/errors";
 import { canAccess } from "@/lib/auth/permissions";
@@ -338,7 +339,7 @@ describe("M5.2 security and performance hardening helpers", () => {
       Authorization: "Bearer xyz",
       apiKey: "key-123",
       nested: {
-        role: "manager",
+        role: "cashier",
         secret: "nested-secret",
         items: [{ token: "arr-token", label: "Aman" }],
       },
@@ -356,7 +357,7 @@ describe("M5.2 security and performance hardening helpers", () => {
       Authorization: "[REDACTED]",
       apiKey: "[REDACTED]",
       nested: {
-        role: "manager",
+        role: "cashier",
         secret: "[REDACTED]",
         items: [{ token: "[REDACTED]", label: "Aman" }],
       },
@@ -417,7 +418,7 @@ describe("M5.2 security and performance hardening helpers", () => {
 describe("M5.1 RBAC audit:view permission", () => {
   it("grants audit:view exclusively to owner", () => {
     expect(canAccess("owner", "audit:view")).toBe(true);
-    expect(canAccess("manager", "audit:view")).toBe(false);
+    expect(canAccess("manager" as UserRole, "audit:view")).toBe(false);
     expect(canAccess("cashier", "audit:view")).toBe(false);
   });
 });
@@ -426,19 +427,6 @@ describe("M5.1 Reporting, snapshots, analytics, audit viewer, and onboarding sta
   it("aggregates reports accurately under MySQL ONLY_FULL_GROUP_BY, preserves snapshots, excludes voids, and isolates tenants", async () => {
     const fixtureA = await createTenantFixture("report-a", "Asia/Jayapura");
     const fixtureB = await createTenantFixture("report-b", "Asia/Jakarta");
-
-    const managerA = await createUser(fixtureA.ctx, {
-      name: "Manajer A",
-      email: makeTestEmail("manager-a"),
-      password: "Password123!",
-      role: "manager",
-      outletIds: [fixtureA.outletId],
-    });
-    const managerCtxA: TenantContext = {
-      tenantId: fixtureA.ctx.tenantId,
-      userId: managerA.id,
-      role: "manager",
-    };
 
     const cashierA = await createUser(fixtureA.ctx, {
       name: "Kasir Baru A",
@@ -637,7 +625,7 @@ describe("M5.1 Reporting, snapshots, analytics, audit viewer, and onboarding sta
     expect(onboardingStatus.outletCount).toBe(1);
     expect(onboardingStatus.saleCount).toBe(2); // voided excluded
     expect(onboardingStatus.itemCount).toBe(2);
-    expect(onboardingStatus.staffCount).toBe(2);
+    expect(onboardingStatus.staffCount).toBe(1);
     expect(onboardingStatus.createdAt).toBeInstanceOf(Date);
     expect(onboardingStatus.onboardingCompleted).toBe(true);
 
@@ -760,18 +748,18 @@ describe("M5.1 Reporting, snapshots, analytics, audit viewer, and onboarding sta
       ForbiddenError,
     );
 
-    // Verify /api/reports route RBAC (manager 200, invalid reportType 400, cashier 403)
-    cookieState.sessionToken = await createSessionToken(managerCtxA);
-    const managerReportRes = await getReportsRoute(
+    // Verify /api/reports route RBAC (owner 200, invalid reportType 400, cashier 403)
+    cookieState.sessionToken = await createSessionToken(fixtureA.ctx);
+    const ownerReportRes = await getReportsRoute(
       new NextRequest(
         `http://localhost:3000/api/reports?dateFrom=${todayWit}&dateTo=${todayWit}&reportType=items`,
       ),
     );
-    expect(managerReportRes.status).toBe(200);
-    const managerReportBody = (await managerReportRes.json()) as {
+    expect(ownerReportRes.status).toBe(200);
+    const ownerReportBody = (await ownerReportRes.json()) as {
       report: { summary: { completedRevenue: number } };
     };
-    expect(managerReportBody.report.summary.completedRevenue).toBe(60000);
+    expect(ownerReportBody.report.summary.completedRevenue).toBe(60000);
 
     const badReportTypeRes = await getReportsRoute(
       new NextRequest(
@@ -816,7 +804,6 @@ describe("M5.1 Reporting, snapshots, analytics, audit viewer, and onboarding sta
     expect(reportViewedEvents.length).toBeGreaterThanOrEqual(3);
 
     // Owner audit log viewer: filtering, pagination, distinct dropdown values, isolation
-    await expect(listAuditLogs(managerCtxA)).rejects.toThrowError(ForbiddenError);
     await expect(listAuditLogs(cashierCtxA)).rejects.toThrowError(ForbiddenError);
 
     const auditAll = await listAuditLogs(fixtureA.ctx, { page: 1, limit: 2 });
@@ -849,12 +836,6 @@ describe("M5.1 Reporting, snapshots, analytics, audit viewer, and onboarding sta
     expect(auditDateFromOnly.pagination.total).toBeGreaterThanOrEqual(1);
 
     // /api/audit-logs route RBAC & query validation
-    cookieState.sessionToken = await createSessionToken(managerCtxA);
-    expect(
-      (await getAuditLogsRoute(new NextRequest("http://localhost:3000/api/audit-logs")))
-        .status,
-    ).toBe(403);
-
     cookieState.sessionToken = await createSessionToken(cashierCtxA);
     expect(
       (await getAuditLogsRoute(new NextRequest("http://localhost:3000/api/audit-logs")))

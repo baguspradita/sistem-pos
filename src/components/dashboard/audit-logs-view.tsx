@@ -1,7 +1,11 @@
 "use client";
 
 import {
+  Activity,
   AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Eye,
@@ -9,8 +13,9 @@ import {
   Loader2,
   RotateCcw,
   Search,
+  XCircle,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   formatReceiptDateTime,
   type ApiErrorPayload,
@@ -43,14 +48,31 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import type { TenantTimezone } from "@/db/schema.mysql";
+import type { TenantTimezone, UserRole } from "@/db/schema.mysql";
+import { ROLE_LABELS } from "@/lib/auth/permissions";
+import {
+  computeAuditFieldChanges,
+  getAuditActionBadgeVariant,
+  getAuditActionLabel,
+  getAuditEntityLabel,
+  type AuditActionBadgeVariant,
+} from "@/lib/constants/audit-labels";
 import { TIMEZONE_SHORT_LABELS } from "@/lib/constants/business";
+
+export interface SerializedAuditLogActorOption {
+  id: string;
+  name: string;
+  role: string | null;
+}
 
 export interface SerializedAuditLogDto {
   id: string;
   tenantId: string;
   actorId: string | null;
   actorNameSnapshot: string;
+  actorRole: string | null;
+  ipAddress: string | null;
+  userAgent: string | null;
   action: string;
   entityType: string;
   entityId: string;
@@ -70,6 +92,7 @@ export interface SerializedAuditLogListResult {
   filters: {
     actions: string[];
     entityTypes: string[];
+    actors: SerializedAuditLogActorOption[];
   };
 }
 
@@ -82,19 +105,14 @@ interface AuditLogsViewProps {
 interface AppliedAuditFilters {
   action: string;
   entityType: string;
+  actorId: string;
   dateFrom: string;
   dateTo: string;
 }
 
 const ALL_FILTER_VALUE = "__all__";
 const DEFAULT_LIMIT = 25;
-
-function shortenEntityId(id: string): string {
-  if (id.length <= 16) {
-    return id;
-  }
-  return `${id.slice(0, 8)}...${id.slice(-4)}`;
-}
+const ICON_STROKE_WIDTH = 1.75;
 
 function formatJsonBlock(value: Record<string, unknown> | null): string {
   if (value === null) {
@@ -107,9 +125,111 @@ function formatJsonBlock(value: Record<string, unknown> | null): string {
   }
 }
 
+function formatRoleLabel(role: string | null): string | null {
+  if (!role) {
+    return null;
+  }
+  if (Object.hasOwn(ROLE_LABELS, role)) {
+    return ROLE_LABELS[role as UserRole];
+  }
+  return role;
+}
+
+function formatActorOptionLabel(actor: SerializedAuditLogActorOption): string {
+  const roleLabel = formatRoleLabel(actor.role);
+  return roleLabel ? `${actor.name} (${roleLabel})` : actor.name;
+}
+
+function getActorSubtitle(log: SerializedAuditLogDto): string | null {
+  if (log.actorId === null) {
+    return "Sistem";
+  }
+  return formatRoleLabel(log.actorRole);
+}
+
 function mergeUniqueSorted(existing: string[], incoming: string[]): string[] {
   const merged = new Set<string>([...existing, ...incoming]);
   return Array.from(merged).sort((left, right) => left.localeCompare(right));
+}
+
+function mergeUniqueActors(
+  existing: SerializedAuditLogActorOption[],
+  incoming: SerializedAuditLogActorOption[],
+): SerializedAuditLogActorOption[] {
+  const byId = new Map<string, SerializedAuditLogActorOption>();
+  for (const actor of [...existing, ...incoming]) {
+    const prev = byId.get(actor.id);
+    if (!prev) {
+      byId.set(actor.id, actor);
+      continue;
+    }
+    if (prev.role === null && actor.role !== null) {
+      byId.set(actor.id, { ...prev, role: actor.role });
+    }
+  }
+  return Array.from(byId.values()).sort(
+    (left, right) =>
+      left.name.localeCompare(right.name, "id") ||
+      left.id.localeCompare(right.id),
+  );
+}
+
+function renderActionBadgeIcon(variant: AuditActionBadgeVariant) {
+  switch (variant) {
+    case "success":
+      return (
+        <CheckCircle2
+          className="size-3 shrink-0"
+          strokeWidth={ICON_STROKE_WIDTH}
+          aria-hidden="true"
+        />
+      );
+    case "warning":
+      return (
+        <AlertTriangle
+          className="size-3 shrink-0"
+          strokeWidth={ICON_STROKE_WIDTH}
+          aria-hidden="true"
+        />
+      );
+    case "danger":
+      return (
+        <XCircle
+          className="size-3 shrink-0"
+          strokeWidth={ICON_STROKE_WIDTH}
+          aria-hidden="true"
+        />
+      );
+    case "info":
+      return (
+        <Info
+          className="size-3 shrink-0"
+          strokeWidth={ICON_STROKE_WIDTH}
+          aria-hidden="true"
+        />
+      );
+    default:
+      return (
+        <Activity
+          className="size-3 shrink-0"
+          strokeWidth={ICON_STROKE_WIDTH}
+          aria-hidden="true"
+        />
+      );
+  }
+}
+
+function ActionBadge({ action }: { action: string }) {
+  const variant = getAuditActionBadgeVariant(action);
+  return (
+    <Badge
+      variant={variant}
+      className="h-auto min-h-5 max-w-full whitespace-normal py-0.5 text-left leading-snug"
+    >
+      {renderActionBadgeIcon(variant)}
+      <span>{getAuditActionLabel(action)}</span>
+    </Badge>
+  );
 }
 
 export function AuditLogsView({
@@ -124,14 +244,19 @@ export function AuditLogsView({
   const [availableEntityTypes, setAvailableEntityTypes] = useState<string[]>(
     initialData.filters.entityTypes,
   );
+  const [availableActors, setAvailableActors] = useState<
+    SerializedAuditLogActorOption[]
+  >(initialData.filters.actors);
 
   const [actionFilter, setActionFilter] = useState(ALL_FILTER_VALUE);
   const [entityTypeFilter, setEntityTypeFilter] = useState(ALL_FILTER_VALUE);
+  const [actorIdFilter, setActorIdFilter] = useState(ALL_FILTER_VALUE);
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [appliedFilters, setAppliedFilters] = useState<AppliedAuditFilters>({
     action: ALL_FILTER_VALUE,
     entityType: ALL_FILTER_VALUE,
+    actorId: ALL_FILTER_VALUE,
     dateFrom: "",
     dateTo: "",
   });
@@ -151,12 +276,42 @@ export function AuditLogsView({
     };
   }, []);
 
-  async function fetchAuditLogs(
-    filters: AppliedAuditFilters,
-    page: number,
-  ) {
-    if (filters.dateFrom && filters.dateTo && filters.dateFrom > filters.dateTo) {
-      setErrorMessage("Tanggal awal tidak boleh lebih besar dari tanggal akhir.");
+  const sortedActionOptions = useMemo(
+    () =>
+      [...availableActions]
+        .map((value) => ({ value, label: getAuditActionLabel(value) }))
+        .sort((left, right) => left.label.localeCompare(right.label, "id")),
+    [availableActions],
+  );
+
+  const sortedEntityOptions = useMemo(
+    () =>
+      [...availableEntityTypes]
+        .map((value) => ({ value, label: getAuditEntityLabel(value) }))
+        .sort((left, right) => left.label.localeCompare(right.label, "id")),
+    [availableEntityTypes],
+  );
+
+  const selectedLogChanges = useMemo(
+    () =>
+      selectedLog
+        ? computeAuditFieldChanges(
+            selectedLog.beforeValue,
+            selectedLog.afterValue,
+          )
+        : [],
+    [selectedLog],
+  );
+
+  async function fetchAuditLogs(filters: AppliedAuditFilters, page: number) {
+    if (
+      filters.dateFrom &&
+      filters.dateTo &&
+      filters.dateFrom > filters.dateTo
+    ) {
+      setErrorMessage(
+        "Tanggal awal tidak boleh lebih besar dari tanggal akhir.",
+      );
       return;
     }
 
@@ -179,6 +334,9 @@ export function AuditLogsView({
       }
       if (filters.entityType !== ALL_FILTER_VALUE) {
         query.set("entityType", filters.entityType);
+      }
+      if (filters.actorId !== ALL_FILTER_VALUE) {
+        query.set("actorId", filters.actorId);
       }
       if (filters.dateFrom) {
         query.set("dateFrom", filters.dateFrom);
@@ -215,6 +373,9 @@ export function AuditLogsView({
       setAvailableEntityTypes((prev) =>
         mergeUniqueSorted(prev, payload.auditLogs.filters.entityTypes),
       );
+      setAvailableActors((prev) =>
+        mergeUniqueActors(prev, payload.auditLogs.filters.actors),
+      );
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
         return;
@@ -229,10 +390,12 @@ export function AuditLogsView({
     }
   }
 
-  function handleApplyFilters() {
+  function handleApplyFilters(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     const nextFilters: AppliedAuditFilters = {
       action: actionFilter,
       entityType: entityTypeFilter,
+      actorId: actorIdFilter,
       dateFrom,
       dateTo,
     };
@@ -244,11 +407,13 @@ export function AuditLogsView({
     const emptyFilters: AppliedAuditFilters = {
       action: ALL_FILTER_VALUE,
       entityType: ALL_FILTER_VALUE,
+      actorId: ALL_FILTER_VALUE,
       dateFrom: "",
       dateTo: "",
     };
     setActionFilter(ALL_FILTER_VALUE);
     setEntityTypeFilter(ALL_FILTER_VALUE);
+    setActorIdFilter(ALL_FILTER_VALUE);
     setDateFrom("");
     setDateTo("");
     setAppliedFilters(emptyFilters);
@@ -262,6 +427,9 @@ export function AuditLogsView({
   const { page, total, totalPages } = data.pagination;
   const canGoPrev = page > 1 && !isLoading;
   const canGoNext = totalPages > 0 && page < totalPages && !isLoading;
+  const selectedActorSubtitle = selectedLog
+    ? getActorSubtitle(selectedLog)
+    : null;
 
   return (
     <div className="min-w-0 space-y-6">
@@ -278,7 +446,11 @@ export function AuditLogsView({
 
       {/* Read-only notice */}
       <Alert variant="info">
-        <Info className="size-4" strokeWidth={1.75} />
+        <Info
+          className="size-4"
+          strokeWidth={ICON_STROKE_WIDTH}
+          aria-hidden="true"
+        />
         <AlertTitle>Catatan Permanen (Hanya Baca)</AlertTitle>
         <AlertDescription>
           Log audit bersifat permanen, hanya dapat dibaca oleh Pemilik usaha,
@@ -289,36 +461,50 @@ export function AuditLogsView({
       {/* Filter Bar */}
       <Card className="border border-border shadow-sm">
         <CardContent className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="min-w-0 space-y-1.5">
-              <Label htmlFor="audit-action">Aksi</Label>
+          <form
+            onSubmit={handleApplyFilters}
+            noValidate
+            className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 xl:items-end"
+          >
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <Label
+                htmlFor="audit-action"
+                className="text-xs font-semibold leading-none text-ink-secondary"
+              >
+                Aksi
+              </Label>
               <Select value={actionFilter} onValueChange={setActionFilter}>
                 <SelectTrigger
                   id="audit-action"
-                  className="min-h-11 w-full border-control-border bg-card"
+                  className="h-11 w-full border-control-border bg-card text-sm"
                 >
                   <SelectValue placeholder="Semua aksi" />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value={ALL_FILTER_VALUE}>Semua aksi</SelectItem>
-                  {availableActions.map((action) => (
-                    <SelectItem key={action} value={action}>
-                      {action}
+                  {sortedActionOptions.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
 
-            <div className="min-w-0 space-y-1.5">
-              <Label htmlFor="audit-entity">Entitas</Label>
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <Label
+                htmlFor="audit-entity"
+                className="text-xs font-semibold leading-none text-ink-secondary"
+              >
+                Entitas
+              </Label>
               <Select
                 value={entityTypeFilter}
                 onValueChange={setEntityTypeFilter}
               >
                 <SelectTrigger
                   id="audit-entity"
-                  className="min-h-11 w-full border-control-border bg-card"
+                  className="h-11 w-full border-control-border bg-card text-sm"
                 >
                   <SelectValue placeholder="Semua entitas" />
                 </SelectTrigger>
@@ -326,68 +512,118 @@ export function AuditLogsView({
                   <SelectItem value={ALL_FILTER_VALUE}>
                     Semua entitas
                   </SelectItem>
-                  {availableEntityTypes.map((entityType) => (
-                    <SelectItem key={entityType} value={entityType}>
-                      {entityType}
+                  {sortedEntityOptions.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
 
-            <div className="min-w-0 space-y-1.5">
-              <Label htmlFor="audit-date-from">Dari Tanggal</Label>
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <Label
+                htmlFor="audit-actor"
+                className="text-xs font-semibold leading-none text-ink-secondary"
+              >
+                Pelaku
+              </Label>
+              <Select value={actorIdFilter} onValueChange={setActorIdFilter}>
+                <SelectTrigger
+                  id="audit-actor"
+                  className="h-11 w-full border-control-border bg-card text-sm"
+                >
+                  <SelectValue placeholder="Semua pelaku" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL_FILTER_VALUE}>Semua pelaku</SelectItem>
+                  {availableActors.map((actor) => (
+                    <SelectItem key={actor.id} value={actor.id}>
+                      {formatActorOptionLabel(actor)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <Label
+                htmlFor="audit-date-from"
+                className="text-xs font-semibold leading-none text-ink-secondary"
+              >
+                Dari Tanggal
+              </Label>
               <Input
                 id="audit-date-from"
                 type="date"
                 value={dateFrom}
                 onChange={(event) => setDateFrom(event.target.value)}
-                className="min-h-11 border-control-border bg-card"
+                className="h-11 w-full border-control-border bg-card text-sm leading-normal"
               />
             </div>
 
-            <div className="min-w-0 space-y-1.5">
-              <Label htmlFor="audit-date-to">Sampai Tanggal</Label>
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <Label
+                htmlFor="audit-date-to"
+                className="text-xs font-semibold leading-none text-ink-secondary"
+              >
+                Sampai Tanggal
+              </Label>
               <Input
                 id="audit-date-to"
                 type="date"
                 value={dateTo}
                 onChange={(event) => setDateTo(event.target.value)}
-                className="min-h-11 border-control-border bg-card"
+                className="h-11 w-full border-control-border bg-card text-sm leading-normal"
               />
             </div>
-          </div>
 
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              onClick={handleApplyFilters}
-              disabled={isLoading}
-              className="min-h-11 bg-primary text-primary-foreground hover:bg-primary-hover"
-            >
-              {isLoading ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Search className="h-4 w-4" />
-              )}
-              <span>Terapkan</span>
-            </Button>
+            <div className="grid min-w-0 grid-cols-2 gap-2 self-end">
+              <Button
+                type="submit"
+                disabled={isLoading}
+                className="h-11 w-full bg-primary px-3 text-sm text-primary-foreground hover:bg-primary-hover"
+              >
+                {isLoading ? (
+                  <Loader2
+                    className="size-4 animate-spin"
+                    strokeWidth={ICON_STROKE_WIDTH}
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Search
+                    className="size-4"
+                    strokeWidth={ICON_STROKE_WIDTH}
+                    aria-hidden="true"
+                  />
+                )}
+                <span>Terapkan</span>
+              </Button>
 
-            <Button
-              type="button"
-              variant="outline"
-              onClick={handleResetFilters}
-              disabled={isLoading}
-              className="min-h-11 border-control-border text-foreground hover:bg-secondary"
-            >
-              <RotateCcw className="h-4 w-4" />
-              <span>Reset</span>
-            </Button>
-          </div>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleResetFilters}
+                disabled={isLoading}
+                className="h-11 w-full border-control-border px-3 text-sm text-foreground hover:bg-secondary"
+              >
+                <RotateCcw
+                  className="size-4"
+                  strokeWidth={ICON_STROKE_WIDTH}
+                  aria-hidden="true"
+                />
+                <span>Reset</span>
+              </Button>
+            </div>
+          </form>
 
           {errorMessage ? (
             <Alert variant="destructive">
-              <AlertCircle className="h-4 w-4" />
+              <AlertCircle
+                className="size-4"
+                strokeWidth={ICON_STROKE_WIDTH}
+                aria-hidden="true"
+              />
               <AlertTitle>Gagal memuat log audit</AlertTitle>
               <AlertDescription>{errorMessage}</AlertDescription>
             </Alert>
@@ -395,89 +631,176 @@ export function AuditLogsView({
         </CardContent>
       </Card>
 
-      {/* Audit Table */}
+      {/* Audit List */}
       <Card className="border border-border shadow-sm">
-        <CardContent className="space-y-4">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Waktu</TableHead>
-                <TableHead>Pelaku</TableHead>
-                <TableHead>Aksi</TableHead>
-                <TableHead>Entitas</TableHead>
-                <TableHead>ID Entitas</TableHead>
-                <TableHead className="text-right">Detail</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {data.items.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={6} className="py-10 text-center">
-                    <div className="flex flex-col items-center justify-center gap-2.5">
-                      <div
-                        aria-hidden="true"
-                        className="inline-flex size-10 items-center justify-center rounded-[10px] bg-secondary text-ink-secondary"
-                      >
-                        <Search className="size-5" strokeWidth={1.75} />
-                      </div>
-                      <p className="text-sm text-ink-secondary">
-                        Tidak ada catatan audit yang sesuai dengan filter saat
-                        ini.
-                      </p>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ) : (
-                data.items.map((log) => (
-                  <TableRow key={log.id}>
-                    <TableCell className="text-xs text-ink-secondary tabular-nums">
-                      {formatReceiptDateTime(log.createdAt, timezone)}
-                    </TableCell>
-                    <TableCell>
-                      <div className="min-w-0">
-                        <p className="font-medium text-foreground">
-                          {log.actorNameSnapshot}
+        <CardContent className="min-w-0 space-y-4">
+          {data.items.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-2.5 py-10 text-center">
+              <div
+                aria-hidden="true"
+                className="inline-flex size-10 items-center justify-center rounded-[10px] bg-secondary text-ink-secondary"
+              >
+                <Search
+                  className="size-5"
+                  strokeWidth={ICON_STROKE_WIDTH}
+                  aria-hidden="true"
+                />
+              </div>
+              <p className="text-sm text-ink-secondary">
+                Tidak ada catatan audit yang sesuai dengan filter saat ini.
+              </p>
+            </div>
+          ) : (
+            <>
+              {/* Desktop Table */}
+              <div className="hidden min-w-0 md:block">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Waktu</TableHead>
+                      <TableHead>Pelaku</TableHead>
+                      <TableHead>Aksi</TableHead>
+                      <TableHead>Entitas</TableHead>
+                      <TableHead>IP</TableHead>
+                      <TableHead className="text-right">Detail</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {data.items.map((log) => {
+                      const actorSubtitle = getActorSubtitle(log);
+                      return (
+                        <TableRow key={log.id}>
+                          <TableCell className="text-xs text-ink-secondary tabular-nums whitespace-nowrap">
+                            {formatReceiptDateTime(log.createdAt, timezone)}
+                          </TableCell>
+                          <TableCell>
+                            <div className="min-w-0">
+                              <p className="font-medium text-foreground">
+                                {log.actorNameSnapshot}
+                              </p>
+                              {actorSubtitle ? (
+                                <p className="text-xs text-muted-foreground">
+                                  {actorSubtitle}
+                                </p>
+                              ) : null}
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            <ActionBadge action={log.action} />
+                          </TableCell>
+                          <TableCell className="text-sm text-foreground">
+                            {getAuditEntityLabel(log.entityType)}
+                          </TableCell>
+                          <TableCell>
+                            <span
+                              className={`font-mono text-xs tabular-nums ${
+                                log.ipAddress
+                                  ? "text-ink-secondary"
+                                  : "text-muted-foreground"
+                              }`}
+                            >
+                              {log.ipAddress ?? "-"}
+                            </span>
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              onClick={() => setSelectedLog(log)}
+                              aria-label={`Lihat detail log ${getAuditActionLabel(log.action)}`}
+                              className="min-h-11 border-control-border text-foreground hover:bg-secondary"
+                            >
+                              <Eye
+                                className="size-4"
+                                strokeWidth={ICON_STROKE_WIDTH}
+                                aria-hidden="true"
+                              />
+                              <span>Detail</span>
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
+
+              {/* Mobile Card List */}
+              <div className="min-w-0 space-y-3 md:hidden">
+                {data.items.map((log) => {
+                  const actorSubtitle = getActorSubtitle(log);
+                  return (
+                    <article
+                      key={log.id}
+                      className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-3.5"
+                    >
+                      <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+                        <ActionBadge action={log.action} />
+                        <p className="text-xs text-ink-secondary tabular-nums">
+                          {formatReceiptDateTime(log.createdAt, timezone)}
                         </p>
-                        {log.actorId === null ? (
-                          <p className="text-xs text-muted-foreground">Sistem</p>
-                        ) : null}
                       </div>
-                    </TableCell>
-                    <TableCell>
-                      <Badge
-                        variant="outline"
-                        className="border-border bg-secondary font-mono text-xs text-foreground"
-                      >
-                        {log.action}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-foreground">
-                      {log.entityType}
-                    </TableCell>
-                    <TableCell>
-                      <span
-                        title={log.entityId}
-                        className="font-mono text-xs text-ink-secondary"
-                      >
-                        {shortenEntityId(log.entityId)}
-                      </span>
-                    </TableCell>
-                    <TableCell className="text-right">
+
+                      <dl className="grid min-w-0 grid-cols-2 gap-x-3 gap-y-2 text-xs">
+                        <div className="min-w-0">
+                          <dt className="font-semibold text-ink-secondary">
+                            Pelaku
+                          </dt>
+                          <dd className="mt-0.5 break-words font-medium text-foreground">
+                            {log.actorNameSnapshot}
+                            {actorSubtitle ? (
+                              <span className="block font-normal text-muted-foreground">
+                                {actorSubtitle}
+                              </span>
+                            ) : null}
+                          </dd>
+                        </div>
+
+                        <div className="min-w-0">
+                          <dt className="font-semibold text-ink-secondary">
+                            Entitas
+                          </dt>
+                          <dd className="mt-0.5 break-words text-foreground">
+                            {getAuditEntityLabel(log.entityType)}
+                          </dd>
+                        </div>
+
+                        <div className="col-span-2 min-w-0">
+                          <dt className="font-semibold text-ink-secondary">
+                            IP Address
+                          </dt>
+                          <dd
+                            className={`mt-0.5 break-all font-mono text-xs tabular-nums ${
+                              log.ipAddress
+                                ? "text-ink-secondary"
+                                : "text-muted-foreground"
+                            }`}
+                          >
+                            {log.ipAddress ?? "-"}
+                          </dd>
+                        </div>
+                      </dl>
+
                       <Button
                         type="button"
                         variant="outline"
                         onClick={() => setSelectedLog(log)}
-                        className="min-h-11 border-control-border text-foreground hover:bg-secondary"
+                        aria-label={`Lihat detail log ${getAuditActionLabel(log.action)}`}
+                        className="min-h-11 w-full border-control-border text-foreground hover:bg-secondary"
                       >
-                        <Eye className="h-4 w-4" />
+                        <Eye
+                          className="size-4"
+                          strokeWidth={ICON_STROKE_WIDTH}
+                          aria-hidden="true"
+                        />
                         <span>Lihat Detail</span>
                       </Button>
-                    </TableCell>
-                  </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
+                    </article>
+                  );
+                })}
+              </div>
+            </>
+          )}
 
           {/* Pagination Footer */}
           <div className="flex min-w-0 flex-col gap-3 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between">
@@ -494,7 +817,11 @@ export function AuditLogsView({
                 disabled={!canGoPrev}
                 className="min-h-11 border-control-border text-foreground hover:bg-secondary"
               >
-                <ChevronLeft className="h-4 w-4" />
+                <ChevronLeft
+                  className="size-4"
+                  strokeWidth={ICON_STROKE_WIDTH}
+                  aria-hidden="true"
+                />
                 <span>Sebelumnya</span>
               </Button>
               <Button
@@ -505,7 +832,11 @@ export function AuditLogsView({
                 className="min-h-11 border-control-border text-foreground hover:bg-secondary"
               >
                 <span>Berikutnya</span>
-                <ChevronRight className="h-4 w-4" />
+                <ChevronRight
+                  className="size-4"
+                  strokeWidth={ICON_STROKE_WIDTH}
+                  aria-hidden="true"
+                />
               </Button>
             </div>
           </div>
@@ -527,13 +858,13 @@ export function AuditLogsView({
               Detail Log Audit
             </DialogTitle>
             <DialogDescription>
-              Perbandingan nilai sebelum dan sesudah perubahan data.
+              Ringkasan perubahan data dan metadata aktivitas pengguna.
             </DialogDescription>
           </DialogHeader>
 
           {selectedLog ? (
             <div className="min-w-0 space-y-4">
-              <div className="grid grid-cols-1 gap-3 rounded-xl border border-border bg-secondary p-3 text-sm sm:grid-cols-2">
+              <div className="grid min-w-0 grid-cols-1 gap-3 rounded-xl border border-border bg-secondary p-3.5 text-sm sm:grid-cols-2">
                 <div className="min-w-0">
                   <p className="text-xs font-semibold uppercase tracking-wide text-ink-secondary">
                     Waktu
@@ -542,23 +873,52 @@ export function AuditLogsView({
                     {formatReceiptDateTime(selectedLog.createdAt, timezone)}
                   </p>
                 </div>
+
                 <div className="min-w-0">
                   <p className="text-xs font-semibold uppercase tracking-wide text-ink-secondary">
                     Pelaku
                   </p>
-                  <p className="mt-0.5 font-medium text-foreground">
+                  <p className="mt-0.5 break-words font-medium text-foreground">
                     {selectedLog.actorNameSnapshot}
-                    {selectedLog.actorId === null ? " (Sistem)" : ""}
+                    {selectedActorSubtitle
+                      ? ` (${selectedActorSubtitle})`
+                      : ""}
                   </p>
                 </div>
+
                 <div className="min-w-0">
                   <p className="text-xs font-semibold uppercase tracking-wide text-ink-secondary">
-                    Aksi &amp; Entitas
+                    Aksi
                   </p>
-                  <p className="mt-0.5 break-all font-mono text-xs text-foreground">
-                    {selectedLog.action} / {selectedLog.entityType}
+                  <div className="mt-1 flex min-w-0 flex-col items-start gap-1">
+                    <ActionBadge action={selectedLog.action} />
+                    <span className="break-all font-mono text-xs text-muted-foreground">
+                      {selectedLog.action}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-ink-secondary">
+                    Entitas
+                  </p>
+                  <p className="mt-0.5 font-medium text-foreground">
+                    {getAuditEntityLabel(selectedLog.entityType)}
+                  </p>
+                  <p className="break-all font-mono text-xs text-muted-foreground">
+                    {selectedLog.entityType}
                   </p>
                 </div>
+
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-ink-secondary">
+                    IP Address
+                  </p>
+                  <p className="mt-0.5 break-all font-mono text-xs text-foreground tabular-nums">
+                    {selectedLog.ipAddress ?? "-"}
+                  </p>
+                </div>
+
                 <div className="min-w-0">
                   <p className="text-xs font-semibold uppercase tracking-wide text-ink-secondary">
                     ID Entitas
@@ -567,26 +927,93 @@ export function AuditLogsView({
                     {selectedLog.entityId}
                   </p>
                 </div>
+
+                {selectedLog.userAgent ? (
+                  <div className="min-w-0 sm:col-span-2">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-ink-secondary">
+                      Perangkat (User-Agent)
+                    </p>
+                    <p className="mt-0.5 break-words text-xs text-foreground">
+                      {selectedLog.userAgent}
+                    </p>
+                  </div>
+                ) : null}
               </div>
 
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <div className="min-w-0 space-y-1.5">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-ink-secondary">
-                    Nilai Sebelum
-                  </p>
-                  <pre className="max-h-80 overflow-auto rounded-xl border border-border bg-secondary p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-foreground">
-                    {formatJsonBlock(selectedLog.beforeValue)}
-                  </pre>
-                </div>
-                <div className="min-w-0 space-y-1.5">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-ink-secondary">
-                    Nilai Sesudah
-                  </p>
-                  <pre className="max-h-80 overflow-auto rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-foreground">
-                    {formatJsonBlock(selectedLog.afterValue)}
-                  </pre>
-                </div>
+              {/* Change Summary */}
+              <div className="min-w-0 space-y-2">
+                <h3 className="text-sm font-semibold text-foreground">
+                  Ringkasan Perubahan
+                </h3>
+                {selectedLogChanges.length === 0 ? (
+                  <div className="rounded-xl border border-border bg-secondary/50 px-3.5 py-3 text-xs text-ink-secondary">
+                    Tidak ada perubahan field yang tercatat pada entri ini.
+                  </div>
+                ) : (
+                  <div className="min-w-0 overflow-x-auto rounded-xl border border-border">
+                    <Table>
+                      <TableHeader>
+                        <TableRow className="bg-secondary/70 hover:bg-secondary/70">
+                          <TableHead className="text-xs font-semibold text-ink-secondary">
+                            Field
+                          </TableHead>
+                          <TableHead className="text-xs font-semibold text-ink-secondary">
+                            Sebelum
+                          </TableHead>
+                          <TableHead className="text-xs font-semibold text-ink-secondary">
+                            Sesudah
+                          </TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {selectedLogChanges.map((change) => (
+                          <TableRow key={change.field}>
+                            <TableCell className="align-top font-mono text-xs font-medium whitespace-normal break-words text-foreground">
+                              {change.field}
+                            </TableCell>
+                            <TableCell className="align-top text-xs whitespace-pre-wrap break-words text-ink-secondary">
+                              {change.before}
+                            </TableCell>
+                            <TableCell className="align-top text-xs font-medium whitespace-pre-wrap break-words text-foreground">
+                              {change.after}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                )}
               </div>
+
+              {/* Raw Technical JSON */}
+              <details className="group min-w-0 rounded-xl border border-border bg-card">
+                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-sm font-medium text-foreground hover:bg-secondary/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+                  <span>Data Teknis (JSON)</span>
+                  <ChevronDown
+                    className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180"
+                    strokeWidth={ICON_STROKE_WIDTH}
+                    aria-hidden="true"
+                  />
+                </summary>
+                <div className="grid min-w-0 grid-cols-1 gap-4 border-t border-border p-3.5 md:grid-cols-2">
+                  <div className="min-w-0 space-y-1.5">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-ink-secondary">
+                      Nilai Sebelum
+                    </p>
+                    <pre className="max-h-80 overflow-auto rounded-xl border border-border bg-secondary p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-foreground">
+                      {formatJsonBlock(selectedLog.beforeValue)}
+                    </pre>
+                  </div>
+                  <div className="min-w-0 space-y-1.5">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-ink-secondary">
+                      Nilai Sesudah
+                    </p>
+                    <pre className="max-h-80 overflow-auto rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-foreground">
+                      {formatJsonBlock(selectedLog.afterValue)}
+                    </pre>
+                  </div>
+                </div>
+              </details>
             </div>
           ) : null}
         </DialogContent>

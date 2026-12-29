@@ -198,7 +198,7 @@ function assertCanViewCatalog(ctx: TenantContext): void {
 }
 
 function assertCanManageCatalog(ctx: TenantContext): void {
-  if (ctx.role !== "owner" && ctx.role !== "manager") {
+  if (ctx.role !== "owner") {
     throw new ForbiddenError();
   }
 }
@@ -213,7 +213,7 @@ async function resolveActorName(
     .where(and(eq(users.id, ctx.userId), eq(users.tenantId, ctx.tenantId)))
     .limit(1);
 
-  return rows[0]?.name ?? (ctx.role === "owner" ? "Pemilik" : "Manajer");
+  return rows[0]?.name ?? "Pemilik";
 }
 
 function normalizeOptionalCode(

@@ -5,7 +5,7 @@ import {
   INTERNAL_QRIS_URL_PATTERN,
 } from "@/lib/constants/limits";
 
-export const STAFF_ROLES = ["manager", "cashier"] as const;
+export const STAFF_ROLES = ["cashier"] as const;
 export const RECEIPT_WIDTHS = [58, 80] as const;
 const MAX_PASSWORD_UTF8_BYTES = 72;
 const MAX_LOGO_URL_LENGTH = 512;
@@ -135,7 +135,7 @@ export const createUserSchema = z.object({
   email: emailSchema,
   password: passwordCreateSchema,
   role: z.enum(STAFF_ROLES, {
-    error: "Peran harus manajer atau kasir",
+    error: "Peran harus kasir",
   }),
   outletIds: z
     .array(z.uuid("ID outlet tidak valid"))
@@ -152,7 +152,7 @@ export const updateUserSchema = z
       .optional(),
     role: z
       .enum(STAFF_ROLES, {
-        error: "Peran harus manajer atau kasir",
+        error: "Peran harus kasir",
       })
       .optional(),
     isActive: z

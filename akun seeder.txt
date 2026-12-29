@@ -1,4 +1,4 @@
-(kata sandi semua: Demo1234!): pemilik@demo.id (owner), manajer@demo.id (manager), kasir@demo.id (cashier).
+(kata sandi semua: Demo1234!): pemilik@demo.id (owner), kasir@demo.id (cashier).
 
     # Isi data demo (aman & idempotent)
     npm run db:seed

@@ -12,7 +12,7 @@ import { toTenantContext } from "@/services/tenant-context";
 
 export async function GET(request: NextRequest) {
   try {
-    const session = await requireRole(["owner", "manager"]);
+    const session = await requireRole(["owner"]);
     const ctx = toTenantContext(session);
     const searchParams = request.nextUrl.searchParams;
 

@@ -17,7 +17,7 @@ export interface UserOutletDto {
 
 /**
  * Mengambil daftar outlet aktif yang ditugaskan kepada pengguna saat ini.
- * Selaras dengan resolveOutlet() untuk seluruh role (owner, manager, cashier).
+ * Selaras dengan resolveOutlet() untuk seluruh role (owner, cashier).
  */
 export async function listUserOutlets(
   ctx: TenantContext,

@@ -32,6 +32,7 @@ import { isMysqlDuplicateEntryError } from "@/lib/db/errors";
 import type { LoginInput, RegisterInput } from "@/lib/validators/auth";
 import { hasAnyTenant } from "@/repositories/outlet.repository";
 import type { DbExecutor } from "@/repositories/types";
+import { recordAuditLog, type AuditLogInput } from "./audit.service";
 
 const SINGLE_TENANT_REGISTER_LOCK = "pos_single_tenant_register";
 const SINGLE_TENANT_REGISTER_LOCK_SQL =
@@ -87,6 +88,29 @@ export interface AuthResult {
   tenant: AuthTenantSummary;
 }
 
+export interface AuthAuditMeta {
+  ipAddress?: string | null;
+  userAgent?: string | null;
+}
+
+interface InitialTenantInsertParams {
+  tenantId: string;
+  outletId: string;
+  ownerId: string;
+  normalizedEmail: string;
+  passwordHash: string;
+  input: RegisterInput;
+  auditMeta?: AuthAuditMeta;
+}
+
+async function recordAuthAuditLogSafe(input: AuditLogInput): Promise<void> {
+  try {
+    await recordAuditLog(db, input);
+  } catch (error) {
+    console.error("Failed to record auth audit log:", error);
+  }
+}
+
 export async function isRegistrationOpen(): Promise<boolean> {
   if (!isSingleTenantMode()) {
     return true;
@@ -96,17 +120,17 @@ export async function isRegistrationOpen(): Promise<boolean> {
 
 async function insertInitialTenantData(
   tx: DbExecutor,
-  params: {
-    tenantId: string;
-    outletId: string;
-    ownerId: string;
-    normalizedEmail: string;
-    passwordHash: string;
-    input: RegisterInput;
-  },
+  params: InitialTenantInsertParams,
 ): Promise<void> {
-  const { tenantId, outletId, ownerId, normalizedEmail, passwordHash, input } =
-    params;
+  const {
+    tenantId,
+    outletId,
+    ownerId,
+    normalizedEmail,
+    passwordHash,
+    input,
+    auditMeta,
+  } = params;
 
   await tx.insert(tenants).values({
     id: tenantId,
@@ -146,6 +170,24 @@ async function insertInitialTenantData(
     outletId,
   });
 
+  await recordAuditLog(tx, {
+    tenantId,
+    actorId: ownerId,
+    actorNameSnapshot: input.ownerName,
+    actorRole: "owner",
+    ipAddress: auditMeta?.ipAddress,
+    userAgent: auditMeta?.userAgent,
+    action: "auth.registered",
+    entityType: "user",
+    entityId: ownerId,
+    afterValue: {
+      email: normalizedEmail,
+      name: input.ownerName,
+      role: "owner",
+      tenantName: input.businessName,
+    },
+  });
+
   await tx.insert(units).values(
     DEFAULT_UNITS.map((unit) => ({
       id: uuidv7(),
@@ -179,14 +221,9 @@ async function insertInitialTenantData(
   });
 }
 
-async function runSingleTenantRegistrationTransaction(params: {
-  tenantId: string;
-  outletId: string;
-  ownerId: string;
-  normalizedEmail: string;
-  passwordHash: string;
-  input: RegisterInput;
-}): Promise<void> {
+async function runSingleTenantRegistrationTransaction(
+  params: InitialTenantInsertParams,
+): Promise<void> {
   // Hold the MySQL advisory lock on a dedicated connection through COMMIT/ROLLBACK
   // so concurrent registrations cannot pass hasAnyTenant() before commit visibility.
   const connection = await pool.getConnection();
@@ -242,6 +279,7 @@ async function runSingleTenantRegistrationTransaction(params: {
 
 export async function registerOwnerAndTenant(
   input: RegisterInput,
+  auditMeta?: AuthAuditMeta,
 ): Promise<AuthResult> {
   const singleTenantMode = isSingleTenantMode();
 
@@ -265,13 +303,14 @@ export async function registerOwnerAndTenant(
   const tenantId = uuidv7();
   const outletId = uuidv7();
   const ownerId = uuidv7();
-  const params = {
+  const params: InitialTenantInsertParams = {
     tenantId,
     outletId,
     ownerId,
     normalizedEmail,
     passwordHash,
     input,
+    auditMeta,
   };
 
   try {
@@ -309,8 +348,11 @@ export async function registerOwnerAndTenant(
 export async function authenticateUser(
   input: LoginInput,
   ipAddress: string,
+  auditMeta?: AuthAuditMeta,
 ): Promise<AuthResult> {
   const normalizedEmail = input.email.trim().toLowerCase();
+  const auditIpAddress =
+    auditMeta?.ipAddress !== undefined ? auditMeta.ipAddress : ipAddress;
 
   // Atomically reserve an attempt slot before bcrypt to prevent burst/proxy bypasses.
   const rateLimit = await consumeLoginAttemptSlot(normalizedEmail, ipAddress);
@@ -347,16 +389,62 @@ export async function authenticateUser(
     account.passwordHash,
   );
   if (!passwordMatches) {
+    await recordAuthAuditLogSafe({
+      tenantId: account.tenantId,
+      actorId: account.userId,
+      actorNameSnapshot: account.name,
+      actorRole: account.role,
+      ipAddress: auditIpAddress,
+      userAgent: auditMeta?.userAgent,
+      action: "auth.login_failed",
+      entityType: "user",
+      entityId: account.userId,
+      afterValue: {
+        reason: "invalid_password",
+        email: account.email,
+      },
+    });
     throw new AuthError("Email atau kata sandi salah");
   }
 
   if (!account.isActive) {
+    await recordAuthAuditLogSafe({
+      tenantId: account.tenantId,
+      actorId: account.userId,
+      actorNameSnapshot: account.name,
+      actorRole: account.role,
+      ipAddress: auditIpAddress,
+      userAgent: auditMeta?.userAgent,
+      action: "auth.login_blocked",
+      entityType: "user",
+      entityId: account.userId,
+      afterValue: {
+        reason: "account_inactive",
+        email: account.email,
+      },
+    });
     throw new ForbiddenError(
       "Akun Anda dinonaktifkan. Hubungi pemilik usaha.",
     );
   }
 
   await resetLoginRateLimit(normalizedEmail, ipAddress);
+
+  await recordAuthAuditLogSafe({
+    tenantId: account.tenantId,
+    actorId: account.userId,
+    actorNameSnapshot: account.name,
+    actorRole: account.role,
+    ipAddress: auditIpAddress,
+    userAgent: auditMeta?.userAgent,
+    action: "auth.login_succeeded",
+    entityType: "user",
+    entityId: account.userId,
+    afterValue: {
+      email: account.email,
+      role: account.role,
+    },
+  });
 
   return {
     user: {

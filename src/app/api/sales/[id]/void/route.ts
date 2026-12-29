@@ -27,7 +27,7 @@ export async function POST(
 ) {
   try {
     assertSameOriginRequest(request);
-    const session = await requireRole(["owner", "manager"]);
+    const session = await requireRole(["owner"]);
     const { id } = await context.params;
     const saleId = parseSaleId(id);
     const input = await parseJsonBody(request, voidSaleSchema);

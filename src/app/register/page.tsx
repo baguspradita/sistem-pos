@@ -25,7 +25,7 @@ const SETUP_STEPS = [
   {
     step: "3",
     title: "Akun Pemilik siap kelola tim",
-    description: "Tambah Manajer dan Kasir kapan saja dari dasbor.",
+    description: "Tambah Kasir kapan saja dari dasbor.",
   },
 ];
 

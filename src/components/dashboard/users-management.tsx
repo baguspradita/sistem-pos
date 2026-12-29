@@ -52,7 +52,6 @@ interface ApiUserResponse {
 
 const ROLE_BADGE_VARIANTS: Record<UserRole, "info" | "warning"> = {
   owner: "info",
-  manager: "info",
   cashier: "warning",
 };
 
@@ -71,7 +70,7 @@ export function UsersManagementClient({
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [role, setRole] = useState<"manager" | "cashier">("cashier");
+  const [role, setRole] = useState<"cashier">("cashier");
   const [selectedOutletIds, setSelectedOutletIds] = useState<string[]>(() =>
     outlets[0]?.id ? [outlets[0].id] : [],
   );
@@ -158,7 +157,7 @@ export function UsersManagementClient({
 
   async function handleUpdateUser(
     targetUser: SerializedStaffUser,
-    patch: { role?: "manager" | "cashier"; isActive?: boolean },
+    patch: { role?: "cashier"; isActive?: boolean },
   ) {
     setFeedback(null);
     setUpdatingUserId(targetUser.id);
@@ -206,7 +205,7 @@ export function UsersManagementClient({
             Manajemen Pengguna &amp; Staf
           </h1>
           <p className="mt-1 text-sm text-ink-secondary">
-            Tambahkan akun Manajer atau Kasir serta atur status aktif staf
+            Tambahkan akun Kasir serta atur status aktif staf
             usaha Anda.
           </p>
         </div>
@@ -361,15 +360,12 @@ export function UsersManagementClient({
                   id="staff-role"
                   value={role}
                   onChange={(event) =>
-                    setRole(event.target.value as "manager" | "cashier")
+                    setRole(event.target.value as "cashier")
                   }
                   className="block w-full min-h-[48px] rounded-xl border border-control-border bg-card px-3.5 text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
                 >
                   <option value="cashier">
                     Kasir: Transaksi kasir &amp; buka/tutup shift
-                  </option>
-                  <option value="manager">
-                    Manajer: Kasir, katalog, stok &amp; laporan
                   </option>
                 </select>
                 {fieldErrors.role?.[0] ? (
@@ -479,13 +475,12 @@ export function UsersManagementClient({
                         disabled={isRowBusy}
                         onChange={(event) =>
                           handleUpdateUser(user, {
-                            role: event.target.value as "manager" | "cashier",
+                            role: event.target.value as "cashier",
                           })
                         }
                         className="min-h-[40px] rounded-lg border border-control-border bg-card px-3 text-sm font-medium text-foreground focus:border-primary focus:outline-none disabled:opacity-60"
                       >
                         <option value="cashier">Kasir</option>
-                        <option value="manager">Manajer</option>
                       </select>
                     )}
                   </td>
@@ -625,13 +620,12 @@ export function UsersManagementClient({
                     disabled={isRowBusy}
                     onChange={(event) =>
                       handleUpdateUser(user, {
-                        role: event.target.value as "manager" | "cashier",
+                        role: event.target.value as "cashier",
                       })
                     }
                     className="min-h-[44px] flex-1 rounded-xl border border-control-border bg-card px-3 text-sm font-medium text-foreground"
                   >
                     <option value="cashier">Kasir</option>
-                    <option value="manager">Manajer</option>
                   </select>
                   <button
                     type="button"

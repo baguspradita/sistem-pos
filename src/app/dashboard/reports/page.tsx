@@ -37,7 +37,7 @@ export default async function ReportsPage() {
     return (
       <ForbiddenView
         title="Akses Ditolak (403)"
-        description="Laporan penjualan hanya dapat diakses oleh Pemilik atau Manajer."
+        description="Laporan penjualan hanya dapat diakses oleh Pemilik."
       />
     );
   }

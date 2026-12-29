@@ -24,6 +24,7 @@ import {
   userOutlets,
   userSessions,
   users,
+  type UserRole,
 } from "@/db/schema.mysql";
 import { POST as postVoidSaleRoute } from "@/app/api/sales/[id]/void/route";
 import {
@@ -85,7 +86,6 @@ function toTenantContext(auth: AuthResult): TenantContext {
 interface VoidFixture {
   ownerAuth: AuthResult;
   ownerCtx: TenantContext;
-  managerCtx: TenantContext;
   cashierCtx: TenantContext;
   outletId: string;
   unitId: string;
@@ -123,12 +123,6 @@ async function createFixture(label: string): Promise<VoidFixture> {
     throw new Error("Fixture void tidak lengkap");
   }
 
-  const manager = await createUser(ownerCtx, {
-    name: `Manajer ${label}`,
-    email: makeTestEmail(`${label}-manager`),
-    password: "Password123!",
-    role: "manager",
-  });
   const cashier = await createUser(ownerCtx, {
     name: `Kasir ${label}`,
     email: makeTestEmail(`${label}-cashier`),
@@ -141,7 +135,6 @@ async function createFixture(label: string): Promise<VoidFixture> {
   return {
     ownerAuth,
     ownerCtx,
-    managerCtx: { tenantId, userId: manager.id, role: "manager" },
     cashierCtx: { tenantId, userId: cashier.id, role: "cashier" },
     outletId: outlet.id,
     unitId: unit.id,
@@ -308,9 +301,9 @@ describe("M3.5 helper kuantitas, validator, dan izin void", () => {
     ).toBe(false);
   });
 
-  it("memberikan izin sales:void hanya untuk owner dan manager", () => {
+  it("memberikan izin sales:void hanya untuk owner", () => {
     expect(canAccess("owner", "sales:void")).toBe(true);
-    expect(canAccess("manager", "sales:void")).toBe(true);
+    expect(canAccess("manager" as UserRole, "sales:void")).toBe(false);
     expect(canAccess("cashier", "sales:void")).toBe(false);
   });
 });
@@ -348,8 +341,8 @@ describe("M3.5 layanan voidSale", () => {
     expect(stock?.quantity).toBe("4.000");
   });
 
-  it("memungkinkan manager membatalkan transaksi, mengembalikan stok lewat void_return, dan mencatat audit log", async () => {
-    const fixture = await createFixture("manager-void");
+  it("memungkinkan owner membatalkan transaksi, mengembalikan stok lewat void_return, dan mencatat audit log", async () => {
+    const fixture = await createFixture("owner-void-audit");
     const itemA = await createTestItem(fixture, {
       name: "Beras 1kg",
       price: 16000,
@@ -361,7 +354,7 @@ describe("M3.5 layanan voidSale", () => {
       stock: "5.000",
     });
     const sale = await createTestSale(fixture, {
-      key: "mgr-1",
+      key: "own-audit-1",
       lines: [
         { itemId: itemA, quantity: "2.250" },
         { itemId: itemB, quantity: "1.000" },
@@ -369,7 +362,7 @@ describe("M3.5 layanan voidSale", () => {
       total: 51000,
     });
 
-    const voidResult = await voidSale(fixture.managerCtx, sale.id, {
+    const voidResult = await voidSale(fixture.ownerCtx, sale.id, {
       reason: "Pelanggan membatalkan pesanan",
     });
 
@@ -378,7 +371,7 @@ describe("M3.5 layanan voidSale", () => {
       receiptNumber: sale.receiptNumber,
       status: "voided",
       voidReason: "Pelanggan membatalkan pesanan",
-      voidedBy: fixture.managerCtx.userId,
+      voidedBy: fixture.ownerCtx.userId,
       restoredItemsCount: 2,
     });
     expect(voidResult.voidedAt).toBeInstanceOf(Date);
@@ -391,7 +384,7 @@ describe("M3.5 layanan voidSale", () => {
     expect(storedSale).toMatchObject({
       status: "voided",
       voidReason: "Pelanggan membatalkan pesanan",
-      voidedBy: fixture.managerCtx.userId,
+      voidedBy: fixture.ownerCtx.userId,
     });
 
     const stockA = await getStockLevel(db, {
@@ -424,7 +417,7 @@ describe("M3.5 layanan voidSale", () => {
           reason: "Pelanggan membatalkan pesanan",
           referenceType: "void",
           referenceId: sale.id,
-          createdBy: fixture.managerCtx.userId,
+          createdBy: fixture.ownerCtx.userId,
         }),
         expect.objectContaining({
           itemId: itemB,
@@ -434,7 +427,7 @@ describe("M3.5 layanan voidSale", () => {
           reason: "Pelanggan membatalkan pesanan",
           referenceType: "void",
           referenceId: sale.id,
-          createdBy: fixture.managerCtx.userId,
+          createdBy: fixture.ownerCtx.userId,
         }),
       ]),
     );
@@ -451,7 +444,7 @@ describe("M3.5 layanan voidSale", () => {
       );
     expect(audit).toBeDefined();
     expect(audit).toMatchObject({
-      actorId: fixture.managerCtx.userId,
+      actorId: fixture.ownerCtx.userId,
       entityType: "sale",
       beforeValue: {
         status: "completed",
@@ -508,7 +501,7 @@ describe("M3.5 layanan voidSale", () => {
       total: 10000,
     });
 
-    const result = await voidSale(fixture.managerCtx, sale.id, {
+    const result = await voidSale(fixture.ownerCtx, sale.id, {
       reason: "Batal layanan",
     });
 
@@ -543,9 +536,9 @@ describe("M3.5 layanan voidSale", () => {
       total: 20000,
     });
 
-    await voidSale(fixture.managerCtx, seqSale.id, { reason: "Void pertama" });
+    await voidSale(fixture.ownerCtx, seqSale.id, { reason: "Void pertama" });
     await expect(
-      voidSale(fixture.managerCtx, seqSale.id, { reason: "Void kedua" }),
+      voidSale(fixture.ownerCtx, seqSale.id, { reason: "Void kedua" }),
     ).rejects.toBeInstanceOf(ConflictError);
 
     const seqStock = await getStockLevel(db, {
@@ -562,7 +555,7 @@ describe("M3.5 layanan voidSale", () => {
     });
 
     const parallelResults = await Promise.allSettled([
-      voidSale(fixture.managerCtx, parSale.id, { reason: "Paralel satu" }),
+      voidSale(fixture.ownerCtx, parSale.id, { reason: "Paralel satu" }),
       voidSale(fixture.ownerCtx, parSale.id, { reason: "Paralel dua" }),
     ]);
 
@@ -615,7 +608,7 @@ describe("M3.5 layanan voidSale", () => {
     expect(closedShift.expectedCash).toBe(130000);
     expect(closedShift.cashDifference).toBe(-5000);
 
-    await voidSale(fixture.managerCtx, sale.id, {
+    await voidSale(fixture.ownerCtx, sale.id, {
       reason: "Void setelah tutup shift",
     });
 
@@ -746,7 +739,7 @@ describe("M3.5 route API POST /api/sales/[id]/void", () => {
     );
   }
 
-  it("mengembalikan 200 untuk manager, 403 untuk kasir, 409 pada void ganda, dan 400 untuk payload/ID invalid", async () => {
+  it("mengembalikan 200 untuk owner, 403 untuk kasir, 409 pada void ganda, dan 400 untuk payload/ID invalid", async () => {
     const fixture = await createFixture("route");
     const otherFixture = await createFixture("route-other");
     const itemId = await createTestItem(fixture, {
@@ -761,7 +754,7 @@ describe("M3.5 route API POST /api/sales/[id]/void", () => {
     });
 
     const cashierToken = await createSessionToken(fixture.cashierCtx);
-    const managerToken = await createSessionToken(fixture.managerCtx);
+    const ownerToken = await createSessionToken(fixture.ownerCtx);
     const otherOwnerToken = await createSessionToken(otherFixture.ownerCtx);
 
     cookieState.sessionToken = cashierToken;
@@ -771,15 +764,15 @@ describe("M3.5 route API POST /api/sales/[id]/void", () => {
     );
     expect(cashierResp.status).toBe(403);
 
-    cookieState.sessionToken = managerToken;
+    cookieState.sessionToken = ownerToken;
     const invalidIdResp = await postVoidSaleRoute(
-      makeVoidRequest("bukan-uuid", { reason: "Alasan valid" }, managerToken),
+      makeVoidRequest("bukan-uuid", { reason: "Alasan valid" }, ownerToken),
       { params: Promise.resolve({ id: "bukan-uuid" }) },
     );
     expect(invalidIdResp.status).toBe(400);
 
     const invalidReasonResp = await postVoidSaleRoute(
-      makeVoidRequest(sale.id, { reason: "ab" }, managerToken),
+      makeVoidRequest(sale.id, { reason: "ab" }, ownerToken),
       { params: Promise.resolve({ id: sale.id }) },
     );
     expect(invalidReasonResp.status).toBe(400);
@@ -791,9 +784,9 @@ describe("M3.5 route API POST /api/sales/[id]/void", () => {
     );
     expect(crossTenantResp.status).toBe(404);
 
-    cookieState.sessionToken = managerToken;
+    cookieState.sessionToken = ownerToken;
     const okResp = await postVoidSaleRoute(
-      makeVoidRequest(sale.id, { reason: "Salah jumlah item" }, managerToken),
+      makeVoidRequest(sale.id, { reason: "Salah jumlah item" }, ownerToken),
       { params: Promise.resolve({ id: sale.id }) },
     );
     expect(okResp.status).toBe(200);
@@ -806,7 +799,7 @@ describe("M3.5 route API POST /api/sales/[id]/void", () => {
     });
 
     const dupResp = await postVoidSaleRoute(
-      makeVoidRequest(sale.id, { reason: "Coba lagi" }, managerToken),
+      makeVoidRequest(sale.id, { reason: "Coba lagi" }, ownerToken),
       { params: Promise.resolve({ id: sale.id }) },
     );
     expect(dupResp.status).toBe(409);

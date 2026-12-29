@@ -12,7 +12,7 @@ import { toTenantContext } from "@/services/tenant-context";
 export async function POST(request: NextRequest) {
   try {
     assertSameOriginRequest(request);
-    const session = await requireRole(["owner", "manager"]);
+    const session = await requireRole(["owner"]);
     const input = await parseJsonBody(request, adjustStockSchema);
     const ctx = toTenantContext(session);
     const adjustment = await adjustStock(ctx, input);

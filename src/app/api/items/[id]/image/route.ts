@@ -61,7 +61,7 @@ export async function POST(
 ) {
   try {
     assertSameOriginRequest(request);
-    const session = await requireRole(["owner", "manager"]);
+    const session = await requireRole(["owner"]);
     const { id } = await context.params;
     const itemId = parseUuidParam(id, "ID item tidak valid.");
     const ctx = toTenantContext(session);
@@ -157,7 +157,7 @@ export async function DELETE(
 ) {
   try {
     assertSameOriginRequest(request);
-    const session = await requireRole(["owner", "manager"]);
+    const session = await requireRole(["owner"]);
     const { id } = await context.params;
     const itemId = parseUuidParam(id, "ID item tidak valid.");
     const ctx = toTenantContext(session);

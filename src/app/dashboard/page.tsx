@@ -752,7 +752,7 @@ export default async function DashboardPage() {
         </div>
       </div>
 
-      {/* Asymmetric KPI Hierarchy & Two-Zone Operational Grid for Owner & Manager */}
+      {/* Asymmetric KPI Hierarchy & Two-Zone Operational Grid for Owner */}
       {canViewReports && todaySummary ? (
         <>
           <section aria-label="Ringkasan kinerja hari ini">

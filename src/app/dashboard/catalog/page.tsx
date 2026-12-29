@@ -70,7 +70,7 @@ export default async function CatalogPage() {
     createdAt: unit.createdAt.toISOString(),
   }));
 
-  const canEdit = session.role === "owner" || session.role === "manager";
+  const canEdit = session.role === "owner";
 
   return (
     <div className="mx-auto max-w-6xl">

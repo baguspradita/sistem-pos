@@ -37,7 +37,7 @@ export interface VoidSaleResultDto {
 }
 
 /**
- * Membatalkan transaksi penjualan oleh owner/manager. Mengembalikan stok item
+ * Membatalkan transaksi penjualan oleh owner. Mengembalikan stok item
  * yang sebelumnya terpotong melalui ledger void_return tanpa mengubah snapshot
  * total shift yang sudah ada.
  */

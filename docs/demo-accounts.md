@@ -8,13 +8,12 @@
 - **Outlet Aktif:** Outlet Utama
 - **URL Login:** `http://localhost:3000/login`
 
-## 1. Daftar Akun Login (3 Peran RBAC)
+## 1. Daftar Akun Login (2 Peran RBAC)
 
 | Peran | Nama | Email | Kata Sandi | Akses Outlet | Hak Akses Utama |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Pemilik (Owner)** | Budi Santoso | `pemilik@demo.id` | `Demo1234!` | Outlet Utama | Akses penuh seluruh modul termasuk Pengaturan, Manajemen Pengguna, dan Log Audit |
-| **Manajer (Manager)** | Rina Wijaya | `manajer@demo.id` | `Demo1234!` | Outlet Utama | Kasir POS, Katalog, Stok & Mutasi, Laporan Bisnis, dan Void Transaksi |
-| **Kasir (Cashier)** | Dina Putri | `kasir@demo.id` | `Demo1234!` | Outlet Utama | Layar Kasir POS, buka/tutup shift sendiri, dan lihat riwayat transaksi |
+| **Pemilik (`owner`)** | Budi Santoso | `pemilik@demo.id` | `Demo1234!` | Outlet Utama | Akses penuh seluruh modul termasuk Pengaturan, Manajemen Pengguna, Void Transaksi, dan Log Audit |
+| **Kasir (`cashier`)** | Dina Putri | `kasir@demo.id` | `Demo1234!` | Outlet Utama | Layar Kasir POS, buka/tutup shift sendiri, dan lihat riwayat transaksi |
 
 ## 2. Daftar 9 Menu Demo Berfoto Studio
 
@@ -75,7 +74,7 @@ Seluruh 9 menu memakai pelacakan stok aktif (`trackStock: true`) dengan stok awa
 3. **Selesai (`Tunai`, uang pas):** 2x Mie Tek-Tek Jawa + 2x Teh Tarik Hangat = Rp 76.000 (uang diterima Rp 76.000, kembalian Rp 0).
 4. **Selesai (`QRIS`):** 2x Nasi Goreng Spesial + 1x Roti Bakar Coklat + 2x Brownies Panggang = Rp 110.000 (`QRIS-DEMO-0003`).
 5. **Selesai (`QRIS`):** 1x Ayam Bakar Madu + 1x Es Kopi Susu Aren + 1x Es Teh Manis + 1x Kentang Goreng = Rp 73.000 (`QRIS-DEMO-0002`).
-6. **Dibatalkan / Void (`Tunai`):** 1x Ayam Bakar Madu + 1x Brownies Panggang = Rp 50.000, dibatalkan oleh Manajer (`manajer@demo.id`) dengan alasan `"Salah input pesanan pelanggan"` sehingga stok kembali otomatis dan tercatat di Log Audit.
+6. **Dibatalkan / Void (`Tunai`):** 1x Ayam Bakar Madu + 1x Brownies Panggang = Rp 50.000, dibatalkan oleh Pemilik (`pemilik@demo.id`) dengan alasan `"Salah input pesanan pelanggan"` sehingga stok kembali otomatis dan tercatat di Log Audit.
 
 Total omzet selesai: **Rp 413.000** (`Tunai` Rp 148.000, `QRIS` Rp 265.000).
 

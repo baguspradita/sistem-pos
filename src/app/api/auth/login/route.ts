@@ -12,7 +12,10 @@ export async function POST(request: NextRequest) {
   try {
     const input = await parseJsonBody(request, loginSchema);
     const clientIp = extractClientIp(request);
-    const result = await authenticateUser(input, clientIp);
+    const result = await authenticateUser(input, clientIp, {
+      ipAddress: clientIp,
+      userAgent: request.headers.get("user-agent"),
+    });
 
     await createSessionCookie({
       userId: result.user.id,

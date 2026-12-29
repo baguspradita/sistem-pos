@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     assertSameOriginRequest(request);
-    const session = await requireRole(["owner", "manager"]);
+    const session = await requireRole(["owner"]);
     const input = await parseJsonBody(request, createPaymentMethodSchema);
     const ctx = toTenantContext(session);
     const paymentMethod = await createPaymentMethod(ctx, input);

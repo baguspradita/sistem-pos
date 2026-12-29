@@ -74,7 +74,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     assertSameOriginRequest(request);
-    const session = await requireRole(["owner", "manager"]);
+    const session = await requireRole(["owner"]);
     const input = await parseJsonBody(request, createItemSchema);
     const ctx = toTenantContext(session);
     const item = await createItem(ctx, input);

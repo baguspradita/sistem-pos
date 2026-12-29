@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 
 const OPERATIONAL_HIGHLIGHTS = [
   { value: "58/80 mm", label: "Cetak struk thermal" },
-  { value: "3 Peran", label: "Pemilik, Manajer, Kasir" },
+  { value: "2 Peran", label: "Pemilik & Kasir" },
   { value: "Permanen", label: "Riwayat stok & audit" },
 ];
 

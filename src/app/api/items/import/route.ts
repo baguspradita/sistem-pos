@@ -33,7 +33,7 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   try {
     assertSameOriginRequest(request);
-    const session = await requireRole(["owner", "manager"]);
+    const session = await requireRole(["owner"]);
     const input = await parseJsonBody(request, importItemsCsvSchema);
     const ctx = toTenantContext(session);
     const result = await importItemsFromCsv(ctx, input);

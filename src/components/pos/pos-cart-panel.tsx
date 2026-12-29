@@ -503,7 +503,7 @@ export function PosCartPanel({
           }}
           className="h-14 min-h-14 w-full text-lg font-semibold"
         >
-          {lines.length === 0 || shiftBlocked ? "Bayar" : "BAYAR · F4"}
+          {lines.length === 0 || shiftBlocked ? "Bayar" : "BAYAR"}
         </Button>
       </div>
     </div>

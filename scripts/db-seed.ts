@@ -16,8 +16,6 @@ const DEMO_PASSWORD = "Demo1234!";
 
 const OWNER_NAME = "Budi Santoso";
 const OWNER_EMAIL = "pemilik@demo.id";
-const MANAGER_NAME = "Rina Wijaya";
-const MANAGER_EMAIL = "manajer@demo.id";
 const CASHIER_NAME = "Dina Putri";
 const CASHIER_EMAIL = "kasir@demo.id";
 
@@ -336,10 +334,9 @@ function printSummary(params: {
     (item) => Number(item.quantity) <= params.lowStockThreshold,
   );
 
-  console.log("\n=== Ringkasan Akun Demo (Kata Sandi: Demo1234!) ===");
+  console.log("\n=== Ringkasan Akun Demo (2 Akun, Kata Sandi: Demo1234!) ===");
   console.table([
     { Peran: "Pemilik (owner)", Nama: OWNER_NAME, Email: OWNER_EMAIL },
-    { Peran: "Manajer (manager)", Nama: MANAGER_NAME, Email: MANAGER_EMAIL },
     { Peran: "Kasir (cashier)", Nama: CASHIER_NAME, Email: CASHIER_EMAIL },
   ]);
 
@@ -493,13 +490,6 @@ export async function runDemoSeed(): Promise<void> {
     onboardingCompleted: true,
   });
 
-  const managerUser = await createUser(ownerCtx, {
-    name: MANAGER_NAME,
-    email: MANAGER_EMAIL,
-    password: DEMO_PASSWORD,
-    role: "manager",
-    outletIds: [outletId],
-  });
   const cashierUser = await createUser(ownerCtx, {
     name: CASHIER_NAME,
     email: CASHIER_EMAIL,
@@ -508,7 +498,6 @@ export async function runDemoSeed(): Promise<void> {
     outletIds: [outletId],
   });
 
-  const managerCtx = toTenantContext(tenantId, managerUser.id, "manager");
   const cashierCtx = toTenantContext(tenantId, cashierUser.id, "cashier");
 
   const existingMethods = await listPaymentMethods(ownerCtx, {
@@ -673,7 +662,7 @@ export async function runDemoSeed(): Promise<void> {
     });
 
     if (saleSeed.voided) {
-      await voidSale(managerCtx, createdSale.id, { reason: VOID_REASON });
+      await voidSale(ownerCtx, createdSale.id, { reason: VOID_REASON });
     } else if (paymentMethod.type === "cash") {
       completedCashSales += createdSale.total;
     }

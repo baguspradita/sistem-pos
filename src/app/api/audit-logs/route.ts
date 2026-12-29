@@ -70,6 +70,10 @@ export async function GET(request: NextRequest) {
       searchParams.get("entityType"),
       "entityType",
     );
+    const actorId = parseOptionalFilterText(
+      searchParams.get("actorId"),
+      "actorId",
+    );
     const dateFrom = searchParams.get("dateFrom")?.trim() || undefined;
     const dateTo = searchParams.get("dateTo")?.trim() || undefined;
     const page = parsePositiveIntParam(
@@ -88,6 +92,7 @@ export async function GET(request: NextRequest) {
     const auditLogs = await listAuditLogs(ctx, {
       action,
       entityType,
+      actorId,
       dateFrom,
       dateTo,
       page,

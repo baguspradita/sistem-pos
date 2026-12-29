@@ -409,7 +409,7 @@ describe("M6 Single-Store Entitlement & Outlet Guards", () => {
     expect(afterEntitlement.canCreateOutlet).toBe(false);
   });
 
-  it("rejects manager and cashier on createOutlet and POST /api/outlets even with available multi_outlet quota", async () => {
+  it("rejects cashier on createOutlet and POST /api/outlets even with available multi_outlet quota", async () => {
     const { auth, ctx } = await registerTrackedTenant("rbac-guard");
 
     await db
@@ -417,12 +417,6 @@ describe("M6 Single-Store Entitlement & Outlet Guards", () => {
       .set({ plan: "multi_outlet", maxOutlets: 5 })
       .where(eq(tenants.id, auth.tenant.id));
 
-    const manager = await createUser(ctx, {
-      name: "Manajer M6",
-      email: makeTestEmail("rbac-manager"),
-      password: "Password123!",
-      role: "manager",
-    });
     const cashier = await createUser(ctx, {
       name: "Kasir M6",
       email: makeTestEmail("rbac-cashier"),
@@ -430,11 +424,6 @@ describe("M6 Single-Store Entitlement & Outlet Guards", () => {
       role: "cashier",
     });
 
-    const managerCtx: TenantContext = {
-      tenantId: auth.tenant.id,
-      userId: manager.id,
-      role: "manager",
-    };
     const cashierCtx: TenantContext = {
       tenantId: auth.tenant.id,
       userId: cashier.id,
@@ -442,7 +431,6 @@ describe("M6 Single-Store Entitlement & Outlet Guards", () => {
     };
 
     for (const [label, staffCtx] of [
-      ["Manajer", managerCtx],
       ["Kasir", cashierCtx],
     ] as const) {
       await expect(

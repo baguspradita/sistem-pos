@@ -355,7 +355,7 @@ describe("M1 Zod validation schemas", () => {
     ).toBe(false);
   });
 
-  it("validates createUserSchema for staff roles and rejects owner role or bad UUID", () => {
+  it("validates createUserSchema for cashier role and rejects manager, owner, or bad UUID", () => {
     const validOutletId = uuidv7();
     const parsed = createUserSchema.safeParse({
       name: "  Siti Aminah  ",
@@ -386,26 +386,36 @@ describe("M1 Zod validation schemas", () => {
         email: "manajer@example.com",
         password: "Password123",
         role: "manager",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      createUserSchema.safeParse({
+        name: "Kasir",
+        email: "kasir-bad-outlet@example.com",
+        password: "Password123",
+        role: "cashier",
         outletIds: ["not-a-uuid"],
       }).success,
     ).toBe(false);
 
     expect(
       createUserSchema.safeParse({
-        name: "Manajer",
-        email: "manajer@example.com",
+        name: "Kasir",
+        email: "kasir-short-pass@example.com",
         password: "123",
-        role: "manager",
+        role: "cashier",
       }).success,
     ).toBe(false);
   });
 
-  it("validates updateUserSchema and rejects empty update or owner role assignment", () => {
+  it("validates updateUserSchema and rejects empty update, manager, or owner role assignment", () => {
     expect(updateUserSchema.safeParse({ name: "Nama Baru" }).success).toBe(true);
-    expect(updateUserSchema.safeParse({ role: "manager" }).success).toBe(true);
+    expect(updateUserSchema.safeParse({ role: "cashier" }).success).toBe(true);
     expect(updateUserSchema.safeParse({ isActive: false }).success).toBe(true);
 
     expect(updateUserSchema.safeParse({}).success).toBe(false);
+    expect(updateUserSchema.safeParse({ role: "manager" }).success).toBe(false);
     expect(updateUserSchema.safeParse({ role: "owner" }).success).toBe(false);
     expect(updateUserSchema.safeParse({ isActive: "false" }).success).toBe(
       false,
@@ -680,10 +690,10 @@ describe("M1 Cross-tenant isolation", () => {
 
     staffBEmail = makeTestEmail("iso-staff-b");
     const staffB = await createUser(ctxB, {
-      name: "Manajer Beta",
+      name: "Kasir Beta",
       email: staffBEmail,
       password: "Password123!",
-      role: "manager",
+      role: "cashier",
     });
     staffBId = staffB.id;
   });
@@ -754,8 +764,8 @@ describe("M1 Cross-tenant isolation", () => {
       (u) => u.id === staffBId,
     );
     expect(untouchedStaffB).toMatchObject({
-      name: "Manajer Beta",
-      role: "manager",
+      name: "Kasir Beta",
+      role: "cashier",
       isActive: true,
     });
   });
@@ -805,14 +815,14 @@ describe("M1 Cross-tenant isolation", () => {
       userId: staffAId,
       role: "cashier",
     };
-    const managerCtxB: TenantContext = {
+    const cashierCtxB: TenantContext = {
       tenantId: tenantB.auth.tenant.id,
       userId: staffBId,
-      role: "manager",
+      role: "cashier",
     };
 
     await expect(
-      createUser(managerCtxB, {
+      createUser(cashierCtxB, {
         name: "Tidak Berwenang",
         email: makeTestEmail("iso-unauth-create"),
         password: "Password123!",
@@ -821,7 +831,7 @@ describe("M1 Cross-tenant isolation", () => {
     ).rejects.toThrowError(ForbiddenError);
 
     await expect(
-      updateUser(managerCtxB, staffBId, { name: "Self Manager" }),
+      updateUser(cashierCtxB, staffBId, { name: "Self Cashier" }),
     ).rejects.toThrowError(ForbiddenError);
 
     await expect(
@@ -832,11 +842,11 @@ describe("M1 Cross-tenant isolation", () => {
     ).rejects.toThrowError(ForbiddenError);
 
     await expect(listUsers(cashierCtxA)).rejects.toThrowError(ForbiddenError);
-    await expect(listUsers(managerCtxB)).rejects.toThrowError(ForbiddenError);
+    await expect(listUsers(cashierCtxB)).rejects.toThrowError(ForbiddenError);
     await expect(listTenantOutlets(cashierCtxA)).rejects.toThrowError(
       ForbiddenError,
     );
-    await expect(listTenantOutlets(managerCtxB)).rejects.toThrowError(
+    await expect(listTenantOutlets(cashierCtxB)).rejects.toThrowError(
       ForbiddenError,
     );
 
@@ -846,22 +856,9 @@ describe("M1 Cross-tenant isolation", () => {
 });
 
 describe("M1 RBAC permission matrix & owner self-protection", () => {
-  it("enforces exact RBAC permission matrix across owner, manager, and cashier", () => {
+  it("enforces exact RBAC permission matrix across owner and cashier", () => {
     const expectedByRole: Record<UserRole, ReadonlySet<Permission>> = {
       owner: new Set<Permission>(PERMISSIONS),
-      manager: new Set<Permission>([
-        "dashboard:view",
-        "pos:operate",
-        "shift:manage",
-        "items:view",
-        "items:manage",
-        "stock:manage",
-        "payment_methods:manage",
-        "sales:read",
-        "reports:view",
-        "sales:void",
-        "settings:read",
-      ]),
       cashier: new Set<Permission>([
         "dashboard:view",
         "pos:operate",
@@ -872,7 +869,7 @@ describe("M1 RBAC permission matrix & owner self-protection", () => {
       ]),
     };
 
-    for (const role of ["owner", "manager", "cashier"] as const) {
+    for (const role of ["owner", "cashier"] as const) {
       for (const permission of PERMISSIONS) {
         expect(canAccess(role, permission)).toBe(
           expectedByRole[role].has(permission),
@@ -880,6 +877,7 @@ describe("M1 RBAC permission matrix & owner self-protection", () => {
       }
     }
 
+    expect(canAccess("manager" as UserRole, "dashboard:view")).toBe(false);
     expect(canAccess("unknown" as UserRole, "dashboard:view")).toBe(false);
   });
 
@@ -893,10 +891,6 @@ describe("M1 RBAC permission matrix & owner self-protection", () => {
 
     await expect(
       updateUser(ownerCtx, auth.user.id, { role: "cashier" }),
-    ).rejects.toThrowError(ValidationError);
-
-    await expect(
-      updateUser(ownerCtx, auth.user.id, { role: "manager" }),
     ).rejects.toThrowError(ValidationError);
 
     const ownerAfterBlocked = await db
@@ -920,10 +914,12 @@ describe("M1 RBAC permission matrix & owner self-protection", () => {
     });
 
     const updatedStaff = await updateUser(ownerCtx, staff.id, {
-      role: "manager",
+      name: "Staf Nonaktif",
+      role: "cashier",
       isActive: false,
     });
-    expect(updatedStaff.role).toBe("manager");
+    expect(updatedStaff.name).toBe("Staf Nonaktif");
+    expect(updatedStaff.role).toBe("cashier");
     expect(updatedStaff.isActive).toBe(false);
 
     const reactivatedStaff = await updateUser(ownerCtx, staff.id, {

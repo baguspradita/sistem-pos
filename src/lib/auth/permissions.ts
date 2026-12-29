@@ -22,19 +22,6 @@ export type Permission = (typeof PERMISSIONS)[number];
 
 const ROLE_PERMISSIONS: Record<UserRole, ReadonlySet<Permission>> = {
   owner: new Set<Permission>(PERMISSIONS),
-  manager: new Set<Permission>([
-    "dashboard:view",
-    "pos:operate",
-    "shift:manage",
-    "items:view",
-    "items:manage",
-    "stock:manage",
-    "payment_methods:manage",
-    "sales:read",
-    "reports:view",
-    "sales:void",
-    "settings:read",
-  ]),
   cashier: new Set<Permission>([
     "dashboard:view",
     "pos:operate",
@@ -47,7 +34,6 @@ const ROLE_PERMISSIONS: Record<UserRole, ReadonlySet<Permission>> = {
 
 export const ROLE_LABELS: Record<UserRole, string> = {
   owner: "Pemilik",
-  manager: "Manajer",
   cashier: "Kasir",
 };
 

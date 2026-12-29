@@ -22,7 +22,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const result = await registerOwnerAndTenant(input);
+    const result = await registerOwnerAndTenant(input, {
+      ipAddress: clientIp,
+      userAgent: request.headers.get("user-agent"),
+    });
 
     await createSessionCookie({
       userId: result.user.id,

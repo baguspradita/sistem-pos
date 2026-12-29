@@ -481,18 +481,12 @@ describe("M2 CSV helper", () => {
 });
 
 describe("M2 Catalog service RBAC, tenant isolation, CRUD, price history, and CSV importer", () => {
-  it("enforces owner/manager-only mutations, cashier read-only access, and strict tenant isolation", async () => {
+  it("enforces owner-only mutations, cashier read-only access, and strict tenant isolation", async () => {
     const ownerA = await registerTrackedTenant("rbac-a");
     const ownerB = await registerTrackedTenant("rbac-b");
     const ctxOwnerA = toTenantContext(ownerA);
     const ctxOwnerB = toTenantContext(ownerB);
 
-    const managerA = await createUser(ctxOwnerA, {
-      name: "Manajer A",
-      email: makeTestEmail("manager-a"),
-      password: "Password123!",
-      role: "manager",
-    });
     const cashierA = await createUser(ctxOwnerA, {
       name: "Kasir A",
       email: makeTestEmail("cashier-a"),
@@ -500,11 +494,6 @@ describe("M2 Catalog service RBAC, tenant isolation, CRUD, price history, and CS
       role: "cashier",
     });
 
-    const ctxManagerA: TenantContext = {
-      tenantId: ctxOwnerA.tenantId,
-      userId: managerA.id,
-      role: "manager",
-    };
     const ctxCashierA: TenantContext = {
       tenantId: ctxOwnerA.tenantId,
       userId: cashierA.id,
@@ -544,8 +533,8 @@ describe("M2 Catalog service RBAC, tenant isolation, CRUD, price history, and CS
       }),
     ).rejects.toThrowError(ForbiddenError);
 
-    // Manager can create & update unit, category, and item
-    const createdUnit = await createUnit(ctxManagerA, {
+    // Owner can create & update unit, category, and item
+    const createdUnit = await createUnit(ctxOwnerA, {
       name: "Lusin",
       symbol: "lsn",
       allowDecimal: false,
@@ -573,7 +562,7 @@ describe("M2 Catalog service RBAC, tenant isolation, CRUD, price history, and CS
     expect(updatedUnit.name).toBe("Lusin");
     expect(updatedUnit.symbol).toBe("dzn");
 
-    const catA = await createCategory(ctxManagerA, {
+    const catA = await createCategory(ctxOwnerA, {
       name: "Minuman",
       sortOrder: 1,
     });
@@ -599,7 +588,7 @@ describe("M2 Catalog service RBAC, tenant isolation, CRUD, price history, and CS
       }),
     ).rejects.toThrowError(ValidationError);
 
-    const itemA = await createItem(ctxManagerA, {
+    const itemA = await createItem(ctxOwnerA, {
       type: "barang",
       name: "Es Teh Manis",
       categoryId: catA.id,
