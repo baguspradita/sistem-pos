@@ -94,7 +94,7 @@ interface ApiCatalogItemPayload {
   isFavorite: boolean;
 }
 
-/** Bentuk payload ringkasan stok outlet dari respons `GET /api/stock?outletId=...`. */
+/** Bentuk payload ringkasan stok outlet dari respons `GET /api/stock?outletId=...&includeLedger=false`. */
 interface ApiStockOverviewPayload {
   /** Daftar saldo stok per item dalam format string desimal. */
   items?: Array<{
@@ -464,7 +464,7 @@ export function PosWorkspace({
         const encodedOutlet = encodeURIComponent(outletId);
         const [itemsRes, stockRes, shiftRes] = await Promise.all([
           fetch("/api/items", { signal: controller.signal }),
-          fetch(`/api/stock?outletId=${encodedOutlet}`, {
+          fetch(`/api/stock?outletId=${encodedOutlet}&includeLedger=false`, {
             signal: controller.signal,
           }),
           fetch(`/api/shifts/current?outletId=${encodedOutlet}`, {

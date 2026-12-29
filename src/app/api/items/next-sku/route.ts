@@ -13,15 +13,13 @@
  *   pratinjau SKU lama yang sudah tidak akurat setelah ada item baru.
  */
 import { NextResponse, type NextRequest } from "next/server";
-import { z } from "zod";
-import { ValidationError } from "@/lib/auth/errors";
 import { requireRole } from "@/lib/auth/rbac";
-import { handleApiError } from "@/lib/http/api-response";
+import {
+  handleApiError,
+  parseOptionalUuidQueryParam,
+} from "@/lib/http/api-response";
 import { previewNextAutoSku } from "@/services/catalog.service";
 import { toTenantContext } from "@/services/tenant-context";
-
-/** Skema Zod untuk memvalidasi query parameter opsional `categoryId` sebagai UUID. */
-const categoryIdQuerySchema = z.uuid("ID kategori tidak valid");
 
 /**
  * Menghasilkan pratinjau kandidat SKU otomatis berikutnya berdasarkan kategori opsional.
@@ -48,16 +46,11 @@ export async function GET(request: NextRequest) {
     // 2. Bangun konteks tenant agar prefix dan nomor urut hanya membaca katalog usaha ini.
     const ctx = toTenantContext(session);
 
-    // 3. Validasi UUID `categoryId` hanya bila parameter dikirim dan tidak kosong.
-    const rawCategoryId = request.nextUrl.searchParams.get("categoryId");
-    let categoryId: string | undefined;
-    if (rawCategoryId !== null && rawCategoryId.trim() !== "") {
-      const parsedCategory = categoryIdQuerySchema.safeParse(rawCategoryId);
-      if (!parsedCategory.success) {
-        throw new ValidationError("ID kategori tidak valid.");
-      }
-      categoryId = parsedCategory.data;
-    }
+    // 3. Trim dan validasi UUID `categoryId` hanya bila parameter dikirim dan tidak kosong.
+    const categoryId = parseOptionalUuidQueryParam(
+      request.nextUrl.searchParams.get("categoryId"),
+      "ID kategori tidak valid.",
+    );
 
     // 4. Delegasikan perhitungan pratinjau SKU read-only (tanpa lock/insert) ke service.
     const { sku, prefix } = await previewNextAutoSku(ctx, categoryId);

@@ -128,6 +128,7 @@ function ReceiptPaper({
             alt={`Logo ${tenant.name}`}
             width={140}
             height={48}
+            decoding="async"
             onError={() => setBrokenLogoUrl(activeLogoUrl)}
             className="mx-auto mb-1.5 max-h-12 max-w-[140px] object-contain grayscale"
           />

@@ -31,7 +31,12 @@ import {
   ValidationError,
 } from "@/lib/auth/errors";
 import { canAccess } from "@/lib/auth/permissions";
-import { DATE_ONLY_PATTERN, TIMEZONE_UTC_OFFSETS } from "@/lib/datetime";
+import { MAX_EXPORT_ROWS } from "@/lib/constants/limits";
+import {
+  DATE_ONLY_PATTERN,
+  MAX_BUSINESS_DATE_RANGE_DAYS,
+  TIMEZONE_UTC_OFFSETS,
+} from "@/lib/datetime";
 import { listPaymentsBySale, listPaymentsBySaleIds } from "@/repositories/payment.repository";
 import {
   findSaleDetailHeader,
@@ -49,6 +54,10 @@ import type { TenantContext } from "./tenant-context";
 export const DEFAULT_SALES_LIST_LIMIT = 50;
 /** Batas maksimum baris per pemanggilan `listSales` untuk menjaga ukuran respons. */
 export const MAX_SALES_LIST_LIMIT = 100;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+// Selaras dengan batas aman DATETIME MySQL di `src/lib/datetime.ts` (offset UTC dan +1 hari tetap valid).
+const MIN_MYSQL_YEAR = 1001;
+const MAX_MYSQL_YEAR = 9998;
 
 /**
  * Ringkasan satu baris pembayaran yang melekat pada transaksi.
@@ -200,6 +209,9 @@ function parseValidatedDateOnly(raw: string): {
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
+  if (year < MIN_MYSQL_YEAR || year > MAX_MYSQL_YEAR) {
+    throw new ValidationError("Tanggal filter tidak valid.");
+  }
   const probe = new Date(Date.UTC(year, month - 1, day));
 
   if (
@@ -214,6 +226,29 @@ function parseValidatedDateOnly(raw: string): {
 }
 
 /**
+ * Mem-parse string tanggal ISO 8601 dan memastikan tahun UTC-nya aman untuk kolom DATETIME MySQL.
+ *
+ * @param raw Nilai string timestamp mentah dari parameter query.
+ * @param paramName Nama parameter untuk pesan error berbahasa Indonesia.
+ * @returns Objek `Date` hasil parsing yang sudah tervalidasi.
+ * @throws {ValidationError} Jika format bukan tanggal valid atau tahun di luar `1001..9998`.
+ */
+function parseValidatedIsoDate(
+  raw: string,
+  paramName: "dateFrom" | "dateTo",
+): Date {
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new ValidationError(`Format parameter ${paramName} tidak valid.`);
+  }
+  const year = parsed.getUTCFullYear();
+  if (year < MIN_MYSQL_YEAR || year > MAX_MYSQL_YEAR) {
+    throw new ValidationError(`Tanggal pada parameter ${paramName} tidak valid.`);
+  }
+  return parsed;
+}
+
+/**
  * Mengonversi parameter filter tanggal mentah (`dateFrom` dan `dateTo`) menjadi
  * objek `Date` UTC untuk query SQL `soldAt`.
  *
@@ -225,7 +260,8 @@ function parseValidatedDateOnly(raw: string): {
  * @param dateToRaw Batas akhir mentah (opsional).
  * @param timezone Zona waktu bisnis tenant untuk offset tanggal tanpa jam.
  * @returns Batas UTC `soldAtFrom`, `soldAtToExclusive`, atau `soldAtToInclusive`.
- * @throws {ValidationError} Jika format tidak valid atau tanggal mulai melebihi tanggal akhir.
+ * @throws {ValidationError} Jika format tidak valid, tahun di luar batas MySQL,
+ *   tanggal mulai melebihi tanggal akhir, atau rentang melebihi `MAX_BUSINESS_DATE_RANGE_DAYS`.
  */
 function resolveDateBounds(
   dateFromRaw: string | undefined,
@@ -246,11 +282,7 @@ function resolveDateBounds(
       parseValidatedDateOnly(dateFromRaw);
       soldAtFrom = new Date(`${dateFromRaw}T00:00:00.000${offset}`);
     } else {
-      const parsed = new Date(dateFromRaw);
-      if (Number.isNaN(parsed.getTime())) {
-        throw new ValidationError("Format parameter dateFrom tidak valid.");
-      }
-      soldAtFrom = parsed;
+      soldAtFrom = parseValidatedIsoDate(dateFromRaw, "dateFrom");
     }
   }
 
@@ -261,24 +293,33 @@ function resolveDateBounds(
       const nextDateKey = nextDay.toISOString().slice(0, 10);
       soldAtToExclusive = new Date(`${nextDateKey}T00:00:00.000${offset}`);
     } else {
-      const parsed = new Date(dateToRaw);
-      if (Number.isNaN(parsed.getTime())) {
-        throw new ValidationError("Format parameter dateTo tidak valid.");
-      }
-      soldAtToInclusive = parsed;
+      soldAtToInclusive = parseValidatedIsoDate(dateToRaw, "dateTo");
     }
   }
 
+  const maxRangeMs = MAX_BUSINESS_DATE_RANGE_DAYS * MS_PER_DAY;
   if (soldAtFrom && soldAtToExclusive) {
-    if (soldAtFrom.getTime() >= soldAtToExclusive.getTime()) {
+    const spanMs = soldAtToExclusive.getTime() - soldAtFrom.getTime();
+    if (spanMs <= 0) {
       throw new ValidationError(
         "Tanggal mulai tidak boleh melebihi tanggal akhir.",
       );
     }
+    if (spanMs > maxRangeMs) {
+      throw new ValidationError(
+        `Rentang tanggal maksimal ${MAX_BUSINESS_DATE_RANGE_DAYS} hari.`,
+      );
+    }
   } else if (soldAtFrom && soldAtToInclusive) {
-    if (soldAtFrom.getTime() > soldAtToInclusive.getTime()) {
+    const spanMs = soldAtToInclusive.getTime() - soldAtFrom.getTime();
+    if (spanMs < 0) {
       throw new ValidationError(
         "Tanggal mulai tidak boleh melebihi tanggal akhir.",
+      );
+    }
+    if (spanMs > maxRangeMs) {
+      throw new ValidationError(
+        `Rentang tanggal maksimal ${MAX_BUSINESS_DATE_RANGE_DAYS} hari.`,
       );
     }
   }
@@ -286,44 +327,34 @@ function resolveDateBounds(
   return { soldAtFrom, soldAtToExclusive, soldAtToInclusive };
 }
 
+/** Parameter filter untuk pembacaan daftar maupun ekspor riwayat transaksi. */
+export interface ListSalesOptions {
+  /** ID outlet target (opsional bila pengguna hanya terdaftar di satu outlet). */
+  outletId?: string;
+  /** Filter opsional status transaksi (`completed` atau `voided`). */
+  status?: SaleStatus;
+  /** Batas awal tanggal bisnis (`YYYY-MM-DD`) atau timestamp ISO 8601. */
+  dateFrom?: string;
+  /** Batas akhir tanggal bisnis (`YYYY-MM-DD`) atau timestamp ISO 8601. */
+  dateTo?: string;
+  /** Jumlah maksimum baris yang dikembalikan (khusus `listSales`, 1..100). */
+  limit?: number;
+}
+
 /**
- * Mengambil daftar riwayat transaksi penjualan untuk satu outlet dengan filter status,
- * rentang tanggal, dan batas jumlah baris.
+ * Mengambil daftar transaksi beserta rincian pembayarannya secara batch (bebas N+1)
+ * dengan batas baris eksplisit yang sudah divalidasi pemanggil.
  *
- * @param ctx Konteks tenant dan peran pengguna (`owner` atau `cashier`).
- * @param options Opsi filter (`outletId`, `status`, `dateFrom`, `dateTo`, `limit`).
- * @returns ID outlet hasil resolusi beserta daftar transaksi dan ringkasan pembayarannya.
- * @throws {ForbiddenError} Jika peran tidak memiliki izin `sales:read` atau outlet bukan miliknya.
- * @throws {ValidationError} Jika `limit` di luar `1..100` atau format tanggal tidak valid.
- * @throws {NotFoundError} Jika pengaturan tenant atau outlet aktif tidak ditemukan.
+ * @param ctx Konteks tenant dan peran pengguna yang sudah lolos cek izin `sales:read`.
+ * @param options Opsi filter outlet, status, dan rentang tanggal.
+ * @param limit Batas maksimum baris hasil query SQL.
+ * @returns ID outlet hasil resolusi beserta daftar transaksi dan pembayaran.
  */
-export async function listSales(
+async function fetchSalesWithPayments(
   ctx: TenantContext,
-  options: {
-    outletId?: string;
-    status?: SaleStatus;
-    dateFrom?: string;
-    dateTo?: string;
-    limit?: number;
-  } = {},
+  options: Omit<ListSalesOptions, "limit">,
+  limit: number,
 ): Promise<SaleListResultDto> {
-  if (!canAccess(ctx.role, "sales:read")) {
-    throw new ForbiddenError(
-      "Anda tidak memiliki izin melihat riwayat transaksi.",
-    );
-  }
-
-  const limit = options.limit ?? DEFAULT_SALES_LIST_LIMIT;
-  if (
-    !Number.isSafeInteger(limit) ||
-    limit < 1 ||
-    limit > MAX_SALES_LIST_LIMIT
-  ) {
-    throw new ValidationError(
-      `Parameter limit harus antara 1 dan ${MAX_SALES_LIST_LIMIT}.`,
-    );
-  }
-
   const outletId = await resolveOutlet(ctx, options.outletId);
   const dateFrom = options.dateFrom?.trim() || undefined;
   const dateTo = options.dateTo?.trim() || undefined;
@@ -418,6 +449,67 @@ export async function listSales(
       };
     }),
   };
+}
+
+/**
+ * Mengambil daftar riwayat transaksi penjualan untuk satu outlet dengan filter status,
+ * rentang tanggal, dan batas jumlah baris.
+ *
+ * @param ctx Konteks tenant dan peran pengguna (`owner` atau `cashier`).
+ * @param options Opsi filter (`outletId`, `status`, `dateFrom`, `dateTo`, `limit`).
+ * @returns ID outlet hasil resolusi beserta daftar transaksi dan ringkasan pembayarannya.
+ * @throws {ForbiddenError} Jika peran tidak memiliki izin `sales:read` atau outlet bukan miliknya.
+ * @throws {ValidationError} Jika `limit` di luar `1..100` atau format tanggal tidak valid.
+ * @throws {NotFoundError} Jika pengaturan tenant atau outlet aktif tidak ditemukan.
+ */
+export async function listSales(
+  ctx: TenantContext,
+  options: ListSalesOptions = {},
+): Promise<SaleListResultDto> {
+  if (!canAccess(ctx.role, "sales:read")) {
+    throw new ForbiddenError(
+      "Anda tidak memiliki izin melihat riwayat transaksi.",
+    );
+  }
+
+  const limit = options.limit ?? DEFAULT_SALES_LIST_LIMIT;
+  if (
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > MAX_SALES_LIST_LIMIT
+  ) {
+    throw new ValidationError(
+      `Parameter limit harus antara 1 dan ${MAX_SALES_LIST_LIMIT}.`,
+    );
+  }
+
+  return fetchSalesWithPayments(ctx, options, limit);
+}
+
+/**
+ * Mengambil daftar riwayat transaksi untuk kebutuhan ekspor PDF hingga
+ * `MAX_EXPORT_ROWS` baris tanpa mengubah batas `MAX_SALES_LIST_LIMIT` pada
+ * endpoint daftar JSON. Memakai resolusi outlet, batas tanggal, dan batch
+ * pembayaran `Map` yang sama agar hasil tetap konsisten dan bebas N+1.
+ *
+ * @param ctx Konteks tenant dan peran pengguna (`owner` atau `cashier`).
+ * @param options Opsi filter (`outletId`, `status`, `dateFrom`, `dateTo`).
+ * @returns ID outlet hasil resolusi beserta maksimal `MAX_EXPORT_ROWS` transaksi.
+ * @throws {ForbiddenError} Jika peran tidak memiliki izin `sales:read` atau outlet bukan miliknya.
+ * @throws {ValidationError} Jika format atau rentang tanggal tidak valid.
+ * @throws {NotFoundError} Jika pengaturan tenant atau outlet aktif tidak ditemukan.
+ */
+export async function listSalesForExport(
+  ctx: TenantContext,
+  options: Omit<ListSalesOptions, "limit"> = {},
+): Promise<SaleListResultDto> {
+  if (!canAccess(ctx.role, "sales:read")) {
+    throw new ForbiddenError(
+      "Anda tidak memiliki izin mengekspor riwayat transaksi.",
+    );
+  }
+
+  return fetchSalesWithPayments(ctx, options, MAX_EXPORT_ROWS);
 }
 
 /**

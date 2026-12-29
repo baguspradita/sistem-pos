@@ -16,7 +16,6 @@
 
 import { AlertCircle, Loader2, QrCode } from "lucide-react";
 import { useRouter } from "next/navigation";
-import QRCode from "qrcode";
 import {
   useEffect,
   useLayoutEffect,
@@ -347,14 +346,20 @@ function PaymentFormBody({
 
     let cancelled = false;
 
-    void QRCode.toDataURL(dynamicQrisPayload, {
-      width: 280,
-      margin: 2,
-      errorCorrectionLevel: "M",
-      color: { dark: "#121921", light: "#ffffff" },
-    })
+    void import("qrcode")
+      .then(({ default: QRCode }) => {
+        if (cancelled) {
+          return null;
+        }
+        return QRCode.toDataURL(dynamicQrisPayload, {
+          width: 280,
+          margin: 2,
+          errorCorrectionLevel: "M",
+          color: { dark: "#121921", light: "#ffffff" },
+        });
+      })
       .then((dataUrl) => {
-        if (!cancelled) {
+        if (!cancelled && dataUrl) {
           setDynamicQrState({ payload: dynamicQrisPayload, dataUrl });
         }
       })
@@ -633,6 +638,7 @@ function PaymentFormBody({
                   alt={`QRIS Dinamis nominal ${formatRupiah(totalAmount)}`}
                   width={240}
                   height={240}
+                  decoding="async"
                   className="mx-auto mt-3 size-56 rounded-lg object-contain sm:size-60"
                 />
                 <p className="mt-3 text-sm font-medium text-ink-secondary">
@@ -653,6 +659,7 @@ function PaymentFormBody({
                   alt="QRIS Statis toko"
                   width={224}
                   height={224}
+                  decoding="async"
                   onError={() => setBrokenQrisUrl(activeQrisUrl)}
                   className="mx-auto aspect-square w-52 max-w-full rounded-lg object-contain sm:w-56"
                 />

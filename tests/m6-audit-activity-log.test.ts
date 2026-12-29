@@ -61,6 +61,8 @@ const EXPECTED_ACTION_CODES = [
   "settings_updated",
   "user_created",
   "user_updated",
+  "user_password_changed",
+  "user_password_reset",
 ] as const;
 
 const runId = uuidv7();
@@ -126,9 +128,9 @@ afterAll(async () => {
 });
 
 describe("M6.4 audit-labels unit tests", () => {
-  it("maps all 25 action codes to non-empty Indonesian labels without prototype collisions", () => {
-    expect(EXPECTED_ACTION_CODES).toHaveLength(25);
-    expect(Object.keys(AUDIT_ACTION_LABELS)).toHaveLength(25);
+  it("maps all 27 action codes to non-empty Indonesian labels without prototype collisions", () => {
+    expect(EXPECTED_ACTION_CODES).toHaveLength(27);
+    expect(Object.keys(AUDIT_ACTION_LABELS)).toHaveLength(27);
 
     for (const action of EXPECTED_ACTION_CODES) {
       const label = getAuditActionLabel(action);
@@ -164,6 +166,8 @@ describe("M6.4 audit-labels unit tests", () => {
 
     expect(getAuditActionBadgeVariant("auth.logout")).toBe("info");
     expect(getAuditActionBadgeVariant("shift.closed")).toBe("info");
+    expect(getAuditActionBadgeVariant("user_password_changed")).toBe("info");
+    expect(getAuditActionBadgeVariant("user_password_reset")).toBe("warning");
 
     expect(getAuditActionBadgeVariant("unknown.action")).toBe("default");
     expect(getAuditActionBadgeVariant("toString")).toBe("default");

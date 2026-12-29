@@ -25,6 +25,7 @@ import {
   Check,
   Eye,
   EyeOff,
+  KeyRound,
   Loader2,
   MinusCircle,
   Plus,
@@ -39,6 +40,17 @@ import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import type { UserRole } from "@/db/schema.mysql";
 import { ROLE_LABELS } from "@/lib/auth/permissions";
 import type {
@@ -97,6 +109,361 @@ const ROLE_BADGE_VARIANTS: Record<UserRole, "info" | "warning"> = {
   cashier: "warning",
 };
 
+/** Batas minimum karakter kata sandi baru (selaras dengan validator server). */
+const MIN_PASSWORD_LENGTH = 8;
+/** Batas maksimum byte UTF-8 agar kata sandi tidak terpotong oleh bcrypt. */
+const MAX_PASSWORD_UTF8_BYTES = 72;
+/** Encoder bersama untuk menghitung byte UTF-8 kata sandi. */
+const UTF8_ENCODER = new TextEncoder();
+
+/** Nama field formulir reset kata sandi kasir. */
+type ResetPasswordField = "newPassword" | "confirmPassword";
+
+/** Peta daftar pesan error validasi berdasarkan field reset kata sandi. */
+type ResetPasswordFieldErrors = Partial<Record<ResetPasswordField, string[]>>;
+
+/** Bentuk respons JSON dari endpoint `POST /api/users/[id]/reset-password`. */
+interface ResetPasswordApiResponse {
+  message?: string;
+  revokedSessions?: number;
+  error?: string;
+  details?: Record<string, string[]>;
+}
+
+/**
+ * Memvalidasi input reset kata sandi kasir di sisi klien sebelum dikirim ke server.
+ *
+ * @param values Kata sandi baru dan konfirmasinya.
+ * @returns Objek pesan error per field (kosong jika seluruh input valid).
+ */
+function validateResetPasswordInput(values: {
+  newPassword: string;
+  confirmPassword: string;
+}): ResetPasswordFieldErrors {
+  const errors: ResetPasswordFieldErrors = {};
+
+  if (!values.newPassword) {
+    errors.newPassword = ["Kata sandi baru wajib diisi."];
+  } else if (values.newPassword.length < MIN_PASSWORD_LENGTH) {
+    errors.newPassword = [
+      `Kata sandi minimal ${MIN_PASSWORD_LENGTH} karakter.`,
+    ];
+  } else if (
+    UTF8_ENCODER.encode(values.newPassword).length > MAX_PASSWORD_UTF8_BYTES
+  ) {
+    errors.newPassword = [
+      `Kata sandi maksimal ${MAX_PASSWORD_UTF8_BYTES} byte UTF-8.`,
+    ];
+  }
+
+  if (!values.confirmPassword) {
+    errors.confirmPassword = ["Konfirmasi kata sandi wajib diisi."];
+  } else if (
+    values.newPassword &&
+    values.confirmPassword !== values.newPassword
+  ) {
+    errors.confirmPassword = ["Konfirmasi kata sandi tidak sama."];
+  }
+
+  return errors;
+}
+
+/**
+ * Isi formulir reset kata sandi kasir yang dipasang ulang per `target.id`
+ * agar state input dan error selalu bersih setiap kali mengganti kasir.
+ *
+ * @param props Target akun kasir dan callback penutup modal.
+ * @returns Elemen `<form>` reset kata sandi kasir.
+ */
+function ResetCashierPasswordFormBody({
+  target,
+  onClose,
+}: {
+  target: SerializedStaffUser;
+  onClose: () => void;
+}) {
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<ResetPasswordFieldErrors>({});
+
+  /**
+   * Menghapus error validasi satu field saat pengguna mulai memperbaikinya.
+   *
+   * @param field Nama field yang berubah.
+   */
+  function clearFieldError(field: ResetPasswordField) {
+    setFieldErrors((previous) => {
+      if (!previous[field]) {
+        return previous;
+      }
+      const next = { ...previous };
+      delete next[field];
+      return next;
+    });
+  }
+
+  /**
+   * Mengirim permintaan reset kata sandi kasir ke `POST /api/users/[id]/reset-password`.
+   *
+   * @param event Event submit form HTML.
+   */
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (isSubmitting) {
+      return;
+    }
+
+    const clientErrors = validateResetPasswordInput({
+      newPassword,
+      confirmPassword,
+    });
+    if (Object.keys(clientErrors).length > 0) {
+      setErrorMessage(null);
+      setFieldErrors(clientErrors);
+      return;
+    }
+
+    setIsSubmitting(true);
+    setErrorMessage(null);
+    setFieldErrors({});
+
+    try {
+      const response = await fetch(`/api/users/${target.id}/reset-password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ newPassword, confirmPassword }),
+      });
+
+      const payload = (await response
+        .json()
+        .catch(() => ({}))) as ResetPasswordApiResponse;
+
+      if (!response.ok) {
+        setErrorMessage(
+          payload.error ?? "Gagal mereset kata sandi kasir. Silakan coba lagi.",
+        );
+        if (payload.details) {
+          setFieldErrors({
+            newPassword: payload.details.newPassword,
+            confirmPassword: payload.details.confirmPassword,
+          });
+        }
+        return;
+      }
+
+      const revokedCount =
+        typeof payload.revokedSessions === "number"
+          ? payload.revokedSessions
+          : 0;
+
+      onClose();
+      if (revokedCount > 0) {
+        toast.success(
+          `Kata sandi ${target.name} berhasil direset. ${revokedCount} sesi aktif telah dikeluarkan.`,
+        );
+      } else {
+        toast.success(`Kata sandi ${target.name} berhasil direset.`);
+      }
+    } catch {
+      setErrorMessage(
+        "Tidak dapat terhubung ke server. Periksa koneksi internet Anda.",
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  const newPasswordDescribedBy = [
+    "reset-new-password-helper",
+    fieldErrors.newPassword?.[0] ? "reset-new-password-error" : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  return (
+    <form onSubmit={handleSubmit} className="min-w-0 space-y-4" noValidate>
+      {errorMessage ? (
+        <Alert variant="destructive">
+          <AlertCircle className="size-4" strokeWidth={1.75} aria-hidden="true" />
+          <AlertDescription className="font-medium">
+            {errorMessage}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      <div className="min-w-0 space-y-1.5">
+        <Label htmlFor="reset-new-password">Kata Sandi Baru</Label>
+        <div className="relative min-w-0">
+          <Input
+            id="reset-new-password"
+            type={showNewPassword ? "text" : "password"}
+            autoComplete="new-password"
+            value={newPassword}
+            onChange={(event) => {
+              setNewPassword(event.target.value);
+              clearFieldError("newPassword");
+            }}
+            disabled={isSubmitting}
+            aria-invalid={Boolean(fieldErrors.newPassword?.[0])}
+            aria-describedby={newPasswordDescribedBy}
+            className="pr-12"
+          />
+          <button
+            type="button"
+            onClick={() => setShowNewPassword((prev) => !prev)}
+            disabled={isSubmitting}
+            aria-label={
+              showNewPassword
+                ? "Sembunyikan kata sandi baru"
+                : "Tampilkan kata sandi baru"
+            }
+            aria-pressed={showNewPassword}
+            className="absolute right-0.5 top-1/2 flex min-h-11 min-w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {showNewPassword ? (
+              <EyeOff className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            ) : (
+              <Eye className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            )}
+          </button>
+        </div>
+        <p
+          id="reset-new-password-helper"
+          className="text-xs text-muted-foreground"
+        >
+          Minimal 8 karakter.
+        </p>
+        {fieldErrors.newPassword?.[0] ? (
+          <p
+            id="reset-new-password-error"
+            className="text-xs font-medium text-destructive"
+          >
+            {fieldErrors.newPassword[0]}
+          </p>
+        ) : null}
+      </div>
+
+      <div className="min-w-0 space-y-1.5">
+        <Label htmlFor="reset-confirm-password">
+          Konfirmasi Kata Sandi Baru
+        </Label>
+        <div className="relative min-w-0">
+          <Input
+            id="reset-confirm-password"
+            type={showConfirmPassword ? "text" : "password"}
+            autoComplete="new-password"
+            value={confirmPassword}
+            onChange={(event) => {
+              setConfirmPassword(event.target.value);
+              clearFieldError("confirmPassword");
+            }}
+            disabled={isSubmitting}
+            aria-invalid={Boolean(fieldErrors.confirmPassword?.[0])}
+            aria-describedby={
+              fieldErrors.confirmPassword?.[0]
+                ? "reset-confirm-password-error"
+                : undefined
+            }
+            className="pr-12"
+          />
+          <button
+            type="button"
+            onClick={() => setShowConfirmPassword((prev) => !prev)}
+            disabled={isSubmitting}
+            aria-label={
+              showConfirmPassword
+                ? "Sembunyikan konfirmasi kata sandi baru"
+                : "Tampilkan konfirmasi kata sandi baru"
+            }
+            aria-pressed={showConfirmPassword}
+            className="absolute right-0.5 top-1/2 flex min-h-11 min-w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {showConfirmPassword ? (
+              <EyeOff className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            ) : (
+              <Eye className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            )}
+          </button>
+        </div>
+        {fieldErrors.confirmPassword?.[0] ? (
+          <p
+            id="reset-confirm-password-error"
+            className="text-xs font-medium text-destructive"
+          >
+            {fieldErrors.confirmPassword[0]}
+          </p>
+        ) : null}
+      </div>
+
+      <DialogFooter className="-mx-6 -mb-6 mt-2 px-6">
+        <Button
+          type="button"
+          variant="outline"
+          onClick={onClose}
+          disabled={isSubmitting}
+          className="min-h-11"
+        >
+          Batal
+        </Button>
+        <Button type="submit" disabled={isSubmitting} className="min-h-11">
+          {isSubmitting ? (
+            <>
+              <Loader2
+                className="size-4 animate-spin"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              <span>Mereset...</span>
+            </>
+          ) : (
+            <span>Simpan Kata Sandi Baru</span>
+          )}
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+/**
+ * Dialog modal bagi pemilik usaha untuk mengatur ulang kata sandi akun kasir.
+ *
+ * @param props Akun kasir target (atau `null` saat tertutup) dan callback penutup.
+ * @returns Elemen modal reset kata sandi kasir.
+ */
+function ResetCashierPasswordDialog({
+  target,
+  onOpenChange,
+}: {
+  target: SerializedStaffUser | null;
+  onOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <Dialog open={Boolean(target)} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[92vh] overflow-y-auto p-6 sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Reset Kata Sandi Kasir</DialogTitle>
+          <DialogDescription>
+            {target
+              ? `Atur ulang kata sandi untuk ${target.name}. Kasir akan langsung keluar dari semua perangkat aktif.`
+              : "Atur ulang kata sandi kasir."}
+          </DialogDescription>
+        </DialogHeader>
+        {target ? (
+          <ResetCashierPasswordFormBody
+            key={target.id}
+            target={target}
+            onClose={() => onOpenChange(false)}
+          />
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 /**
  * Menampilkan halaman manajemen staf: form tambah akun Kasir, tabel desktop,
  * dan kartu responsif untuk layar mobile.
@@ -128,6 +495,9 @@ export function UsersManagementClient({
   const [isCreating, setIsCreating] = useState(false);
   // Menyimpan ID baris yang sedang diproses PATCH agar hanya tombol baris itu yang menampilkan spinner.
   const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
+  const [resetTarget, setResetTarget] = useState<SerializedStaffUser | null>(
+    null,
+  );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
 
@@ -570,29 +940,44 @@ export function UsersManagementClient({
                         Akun Utama
                       </span>
                     ) : (
-                      <button
-                        type="button"
-                        disabled={isRowBusy}
-                        onClick={() =>
-                          handleUpdateUser(user, { isActive: !user.isActive })
-                        }
-                        className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition disabled:opacity-60 ${
-                          user.isActive
-                            ? "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
-                            : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                        }`}
-                      >
-                        {isRowBusy ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : user.isActive ? (
-                          <UserX className="h-3.5 w-3.5" />
-                        ) : (
-                          <UserCheck className="h-3.5 w-3.5" />
-                        )}
-                        <span>
-                          {user.isActive ? "Nonaktifkan" : "Aktifkan"}
-                        </span>
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={isRowBusy}
+                          onClick={() => setResetTarget(user)}
+                          className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl border border-control-border bg-card px-3.5 py-1.5 text-xs font-semibold text-foreground transition hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-60"
+                        >
+                          <KeyRound
+                            className="h-3.5 w-3.5 shrink-0"
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                          />
+                          <span>Reset Sandi</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isRowBusy}
+                          onClick={() =>
+                            handleUpdateUser(user, { isActive: !user.isActive })
+                          }
+                          className={`inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-60 ${
+                            user.isActive
+                              ? "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                              : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                          }`}
+                        >
+                          {isRowBusy ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : user.isActive ? (
+                            <UserX className="h-3.5 w-3.5" />
+                          ) : (
+                            <UserCheck className="h-3.5 w-3.5" />
+                          )}
+                          <span>
+                            {user.isActive ? "Nonaktifkan" : "Aktifkan"}
+                          </span>
+                        </button>
+                      </div>
                     )}
                   </td>
                 </tr>
@@ -666,37 +1051,61 @@ export function UsersManagementClient({
                   </span>
                 </div>
               ) : (
-                <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
                   <Badge variant={ROLE_BADGE_VARIANTS[user.role]}>
                     <span>{ROLE_LABELS[user.role]}</span>
                   </Badge>
-                  <button
-                    type="button"
-                    disabled={isRowBusy}
-                    onClick={() =>
-                      handleUpdateUser(user, { isActive: !user.isActive })
-                    }
-                    className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-4 text-sm font-semibold ${
-                      user.isActive
-                        ? "border-rose-200 bg-rose-50 text-rose-700"
-                        : "border-emerald-200 bg-emerald-50 text-emerald-700"
-                    }`}
-                  >
-                    {isRowBusy ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : user.isActive ? (
-                      <UserX className="h-4 w-4" />
-                    ) : (
-                      <UserCheck className="h-4 w-4" />
-                    )}
-                    <span>{user.isActive ? "Nonaktifkan" : "Aktifkan"}</span>
-                  </button>
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={isRowBusy}
+                      onClick={() => setResetTarget(user)}
+                      className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-control-border bg-card px-4 text-sm font-semibold text-foreground transition hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-60"
+                    >
+                      <KeyRound
+                        className="h-4 w-4 shrink-0"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                      <span>Reset Sandi</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isRowBusy}
+                      onClick={() =>
+                        handleUpdateUser(user, { isActive: !user.isActive })
+                      }
+                      className={`inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-4 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-60 ${
+                        user.isActive
+                          ? "border-rose-200 bg-rose-50 text-rose-700"
+                          : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                      }`}
+                    >
+                      {isRowBusy ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : user.isActive ? (
+                        <UserX className="h-4 w-4" />
+                      ) : (
+                        <UserCheck className="h-4 w-4" />
+                      )}
+                      <span>{user.isActive ? "Nonaktifkan" : "Aktifkan"}</span>
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
           );
         })}
       </div>
+
+      <ResetCashierPasswordDialog
+        target={resetTarget}
+        onOpenChange={(open) => {
+          if (!open) {
+            setResetTarget(null);
+          }
+        }}
+      />
     </div>
   );
 }

@@ -20,6 +20,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Download,
   Eye,
   Info,
   Loader2,
@@ -28,6 +29,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { toast } from "sonner";
 import {
   formatReceiptDateTime,
   type ApiErrorPayload,
@@ -70,6 +72,7 @@ import {
   type AuditActionBadgeVariant,
 } from "@/lib/constants/audit-labels";
 import { TIMEZONE_SHORT_LABELS } from "@/lib/constants/business";
+import type { AuditLogsExportPayload } from "@/lib/pdf/export-pdf";
 
 /**
  * Opsi dropdown pelaku aktivitas yang dikirim dari server.
@@ -378,6 +381,7 @@ export function AuditLogsView({
   );
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
 
   // `abortControllerRef` membatalkan request sebelumnya dan `requestSeqRef` memastikan
   // hanya respons dari permintaan terbaru yang boleh memperbarui state (mencegah race condition).
@@ -560,6 +564,64 @@ export function AuditLogsView({
     void fetchAuditLogs(appliedFilters, nextPage);
   }
 
+  /**
+   * Mengambil data ekspor log audit sesuai `appliedFilters` lalu memuat generator
+   * PDF secara dinamis agar tidak memperbesar bundle awal halaman.
+   */
+  async function handleExportPdf() {
+    if (isExportingPdf) {
+      return;
+    }
+
+    setIsExportingPdf(true);
+    try {
+      const query = new URLSearchParams();
+      if (appliedFilters.action !== ALL_FILTER_VALUE) {
+        query.set("action", appliedFilters.action);
+      }
+      if (appliedFilters.entityType !== ALL_FILTER_VALUE) {
+        query.set("entityType", appliedFilters.entityType);
+      }
+      if (appliedFilters.actorId !== ALL_FILTER_VALUE) {
+        query.set("actorId", appliedFilters.actorId);
+      }
+      if (appliedFilters.dateFrom) {
+        query.set("dateFrom", appliedFilters.dateFrom);
+      }
+      if (appliedFilters.dateTo) {
+        query.set("dateTo", appliedFilters.dateTo);
+      }
+
+      const selectedActor =
+        appliedFilters.actorId !== ALL_FILTER_VALUE
+          ? availableActors.find((actor) => actor.id === appliedFilters.actorId)
+          : undefined;
+      const actorLabel = selectedActor
+        ? formatActorOptionLabel(selectedActor)
+        : null;
+
+      const queryString = query.toString();
+      const url = queryString
+        ? `/api/audit-logs/export?${queryString}`
+        : "/api/audit-logs/export";
+
+      const { exportAuditLogsPdf, fetchExportJson } = await import(
+        "@/lib/pdf/export-pdf"
+      );
+      const data = await fetchExportJson<AuditLogsExportPayload>(url);
+      const filename = exportAuditLogsPdf({ ...data, actorLabel });
+      toast.success(`Berhasil mengunduh ${filename}`);
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Gagal mengekspor PDF log aktivitas.",
+      );
+    } finally {
+      setIsExportingPdf(false);
+    }
+  }
+
   const { page, total, totalPages } = data.pagination;
   const canGoPrev = page > 1 && !isLoading;
   const canGoNext = totalPages > 0 && page < totalPages && !isLoading;
@@ -569,14 +631,38 @@ export function AuditLogsView({
 
   return (
     <div className="min-w-0 space-y-6">
-      <div className="min-w-0">
-        <h1 className="text-2xl font-bold tracking-tight text-foreground">
-          Log Audit
-        </h1>
-        <p className="mt-1 text-sm text-ink-secondary">
-          Jejak aktivitas sensitif usaha (zona {TIMEZONE_SHORT_LABELS[timezone]}
-          ).
-        </p>
+      <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">
+            Log Audit
+          </h1>
+          <p className="mt-1 text-sm text-ink-secondary">
+            Jejak aktivitas sensitif usaha (zona{" "}
+            {TIMEZONE_SHORT_LABELS[timezone]}).
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={isExportingPdf}
+          onClick={() => void handleExportPdf()}
+          className="min-h-11 gap-1.5 self-start border-control-border text-foreground hover:bg-secondary sm:self-auto"
+        >
+          {isExportingPdf ? (
+            <Loader2
+              className="size-4 animate-spin"
+              strokeWidth={ICON_STROKE_WIDTH}
+              aria-hidden="true"
+            />
+          ) : (
+            <Download
+              className="size-4"
+              strokeWidth={ICON_STROKE_WIDTH}
+              aria-hidden="true"
+            />
+          )}
+          <span>{isExportingPdf ? "Menyiapkan PDF..." : "Ekspor PDF"}</span>
+        </Button>
       </div>
 
       {/* Read-only notice */}

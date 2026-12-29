@@ -27,6 +27,7 @@ import {
   Check,
   Clock,
   CreditCard,
+  Download,
   Info,
   Loader2,
   MinusCircle,
@@ -40,6 +41,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import {
   formatQuantityDisplay,
   formatReceiptDateTime,
@@ -81,6 +83,7 @@ import type {
 import { TIMEZONE_SHORT_LABELS } from "@/lib/constants/business";
 import { businessDateString } from "@/lib/datetime";
 import { formatRupiah } from "@/lib/money";
+import type { ReportsExportPayload } from "@/lib/pdf/export-pdf";
 
 /**
  * Opsi outlet untuk dropdown filter cabang pada halaman Laporan Penjualan.
@@ -495,6 +498,7 @@ export function ReportsView({
   const [activePreset, setActivePreset] = useState<PresetKey | null>("today");
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
 
   // Kombinasi `AbortController` dan penghitung urut `requestSeqRef` mencegah race condition:
   // respons filter lama yang datang terlambat tidak akan menimpa data filter terbaru.
@@ -616,6 +620,55 @@ export function ReportsView({
     });
   }
 
+  /**
+   * Mengambil data ekspor laporan sesuai filter laporan aktif dan tab terbuka,
+   * lalu memuat generator PDF secara dinamis agar tidak membebani bundle awal.
+   */
+  async function handleExportPdf() {
+    if (isExportingPdf) {
+      return;
+    }
+
+    setIsExportingPdf(true);
+    try {
+      const query = new URLSearchParams({
+        dateFrom: report.range.dateFrom,
+        dateTo: report.range.dateTo,
+        reportType: activeTab,
+      });
+
+      if (report.outletId) {
+        query.set("outletId", report.outletId);
+      }
+
+      const activeOutletName = report.outletId
+        ? (outlets.find((outlet) => outlet.id === report.outletId)?.name ??
+          null)
+        : "Semua outlet";
+
+      const { exportReportPdf, fetchExportJson } = await import(
+        "@/lib/pdf/export-pdf"
+      );
+      const data = await fetchExportJson<ReportsExportPayload>(
+        `/api/reports/export?${query.toString()}`,
+      );
+      const filename = exportReportPdf({
+        ...data,
+        reportType: activeTab,
+        outletName: activeOutletName,
+      });
+      toast.success(`Berhasil mengunduh ${filename}`);
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Gagal mengekspor PDF laporan penjualan.",
+      );
+    } finally {
+      setIsExportingPdf(false);
+    }
+  }
+
   // Nilai turunan dihitung ulang saat render untuk porsi pembayaran dan skala grafik tren.
   const totalPaymentAmount = report.byPaymentMethod.reduce(
     (sum, row) => sum + row.totalAmount,
@@ -641,7 +694,7 @@ export function ReportsView({
 
   return (
     <div className="min-w-0 space-y-6">
-      <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+      <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight text-foreground">
             Laporan Penjualan
@@ -651,13 +704,37 @@ export function ReportsView({
             (zona {timezoneLabel}).
           </p>
         </div>
-        <Badge
-          variant="outline"
-          className="h-7 w-fit border-primary-border bg-primary-soft px-3 text-xs font-semibold text-primary tabular-nums"
-        >
-          {formatDateOnlyId(report.range.dateFrom)} -{" "}
-          {formatDateOnlyId(report.range.dateTo)}
-        </Badge>
+        <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+          <Badge
+            variant="outline"
+            className="h-7 w-fit border-primary-border bg-primary-soft px-3 text-xs font-semibold text-primary tabular-nums"
+          >
+            {formatDateOnlyId(report.range.dateFrom)} -{" "}
+            {formatDateOnlyId(report.range.dateTo)}
+          </Badge>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={isExportingPdf}
+            onClick={() => void handleExportPdf()}
+            className="min-h-11 gap-1.5 border-control-border text-foreground hover:bg-secondary"
+          >
+            {isExportingPdf ? (
+              <Loader2
+                className="size-4 animate-spin"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+            ) : (
+              <Download
+                className="size-4"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+            )}
+            <span>{isExportingPdf ? "Menyiapkan PDF..." : "Ekspor PDF"}</span>
+          </Button>
+        </div>
       </div>
 
       {/* Baris Filter Tanggal dan Outlet */}

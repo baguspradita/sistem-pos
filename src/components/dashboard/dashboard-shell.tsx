@@ -21,6 +21,7 @@ import {
   Boxes,
   ChevronDown,
   Home,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -35,6 +36,7 @@ import {
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
+import { ChangePasswordDialog } from "@/components/auth/change-password-dialog";
 import { clearAllPosCartStorage } from "@/components/pos/pos-types";
 import { BrandLogoLockup } from "@/components/ui/brand-logo-mark";
 import {
@@ -178,6 +180,7 @@ export function DashboardShell({ session, children }: DashboardShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const userInitials = getUserInitials(session.name);
 
@@ -275,8 +278,9 @@ export function DashboardShell({ session, children }: DashboardShellProps) {
   }
 
   return (
-    // `Sheet` membungkus seluruh layout agar tombol trigger di header dan drawer mobile berbagi state yang sama.
-    <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+    <>
+      {/* `Sheet` membungkus seluruh layout agar tombol trigger di header dan drawer mobile berbagi state yang sama. */}
+      <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
       <div className="min-h-screen bg-background lg:flex lg:h-dvh lg:overflow-hidden">
         {/* Desktop Sidebar: tampil tetap di kiri hanya pada layar lebar (`lg:` ke atas). */}
         <aside className="hidden lg:flex lg:h-full lg:w-64 lg:shrink-0 lg:flex-col lg:border-r lg:border-border lg:bg-sidebar">
@@ -366,22 +370,31 @@ export function DashboardShell({ session, children }: DashboardShellProps) {
                 <DropdownMenuSeparator className="my-1" />
                 {/* Tautan Pengaturan Usaha hanya muncul untuk peran dengan izin `settings:manage` (RBAC). */}
                 {canAccess(session.role, "settings:manage") ? (
-                  <>
-                    <DropdownMenuItem
-                      asChild
-                      className="cursor-pointer rounded-lg font-medium"
-                    >
-                      <Link href="/dashboard/settings">
-                        <Settings
-                          aria-hidden="true"
-                          className="size-4 shrink-0 text-muted-foreground"
-                        />
-                        <span>Pengaturan Usaha</span>
-                      </Link>
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator className="my-1" />
-                  </>
+                  <DropdownMenuItem
+                    asChild
+                    className="cursor-pointer rounded-lg font-medium"
+                  >
+                    <Link href="/dashboard/settings">
+                      <Settings
+                        aria-hidden="true"
+                        className="size-4 shrink-0 text-muted-foreground"
+                      />
+                      <span>Pengaturan Usaha</span>
+                    </Link>
+                  </DropdownMenuItem>
                 ) : null}
+                <DropdownMenuItem
+                  onSelect={() => setChangePasswordOpen(true)}
+                  className="min-h-11 cursor-pointer gap-2.5 rounded-lg px-3 text-sm font-medium text-foreground focus:bg-secondary"
+                >
+                  <KeyRound
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                    className="size-4 shrink-0 text-ink-secondary"
+                  />
+                  <span>Ganti Kata Sandi</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator className="my-1" />
                 <DropdownMenuItem
                   variant="destructive"
                   disabled={isLoggingOut}
@@ -462,6 +475,11 @@ export function DashboardShell({ session, children }: DashboardShellProps) {
           ) : null}
         </div>
       </div>
-    </Sheet>
+      </Sheet>
+      <ChangePasswordDialog
+        open={changePasswordOpen}
+        onOpenChange={setChangePasswordOpen}
+      />
+    </>
   );
 }

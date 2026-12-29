@@ -33,3 +33,5 @@ export const MAX_ITEM_IMAGE_MB = MAX_ITEM_IMAGE_BYTES / (1024 * 1024);
 /** Pola regex URL internal foto produk berbasis UUID (opsional query `?v=<timestamp>`). */
 export const INTERNAL_ITEM_IMAGE_URL_PATTERN =
   /^\/api\/items\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/image(\?v=\d+)?$/i;
+/** Batas maksimum baris data pada setiap ekspor PDF agar query dan memori tetap aman. */
+export const MAX_EXPORT_ROWS = 5_000;

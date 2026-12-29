@@ -158,7 +158,8 @@ const DEFAULT_LEDGER_LIMIT = 50;
  * Mengambil saldo stok barang aktif beserta 50 riwayat mutasi ledger terbaru untuk satu outlet.
  *
  * @param ctx Konteks tenant dan peran pengguna (`owner` atau `cashier`).
- * @param options Opsi filter `outletId` dan kata kunci `search` (nama, SKU, atau barcode).
+ * @param options Opsi filter `outletId`, kata kunci `search` (nama, SKU, atau barcode),
+ *   dan `includeLedger` (default `true`; set `false` bila pemanggil hanya butuh saldo stok).
  * @returns Ringkasan saldo stok item dan daftar mutasi ledger terbaru.
  * @throws {ForbiddenError} Jika peran tidak memiliki `items:view` maupun `stock:manage`.
  * @throws {ValidationError} Jika pengguna multi-outlet belum memilih outlet.
@@ -166,27 +167,30 @@ const DEFAULT_LEDGER_LIMIT = 50;
  */
 export async function listStockOverview(
   ctx: TenantContext,
-  options: { outletId?: string; search?: string } = {},
+  options: { outletId?: string; search?: string; includeLedger?: boolean } = {},
 ): Promise<StockOverviewDto> {
   if (!canAccess(ctx.role, "items:view") && !canAccess(ctx.role, "stock:manage")) {
     throw new ForbiddenError("Anda tidak memiliki izin melihat data stok.");
   }
 
   const outletId = await resolveOutlet(ctx, options.outletId);
+  const shouldIncludeLedger = options.includeLedger !== false;
 
-  // Ambil daftar saldo stok dan histori ledger secara paralel agar waktu muat lebih singkat.
+  // Ambil daftar saldo stok dan (bila diminta) histori ledger secara paralel agar waktu muat lebih singkat.
   const [itemRows, ledgerRows] = await Promise.all([
     listStockLevelItemsForOutlet(db, {
       tenantId: ctx.tenantId,
       outletId,
       search: options.search,
     }),
-    listRecentStockLedgerForOutlet(
-      db,
-      ctx.tenantId,
-      outletId,
-      DEFAULT_LEDGER_LIMIT,
-    ),
+    shouldIncludeLedger
+      ? listRecentStockLedgerForOutlet(
+          db,
+          ctx.tenantId,
+          outletId,
+          DEFAULT_LEDGER_LIMIT,
+        )
+      : Promise.resolve([]),
   ]);
 
   return {

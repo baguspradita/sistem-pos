@@ -8,11 +8,12 @@
  * - Pencatatan `jti` di tabel `user_sessions` memungkinkan sesi langsung dicabut
  *   (logout, blokir akun, atau rotasi sesi) tanpa harus menunggu masa aktif JWT habis.
  */
-import { and, eq, gt, isNull } from "drizzle-orm";
+import { and, eq, gt, isNull, ne } from "drizzle-orm";
 import { jwtVerify, SignJWT } from "jose";
 import { cookies } from "next/headers";
+import { cache } from "react";
 import { v7 as uuidv7 } from "uuid";
-import { db } from "@/db";
+import { db, type Database } from "@/db";
 import {
   tenants,
   USER_ROLES,
@@ -52,6 +53,7 @@ export interface VerifiedSessionPayload extends SessionPayload {
 
 /** Data sesi lengkap hasil penggabungan token valid dengan data terbaru pengguna dan tenant di DB. */
 export interface AuthenticatedSession {
+  sessionId: string;
   userId: string;
   tenantId: string;
   role: UserRole;
@@ -274,71 +276,114 @@ export async function revokeCurrentSession(): Promise<void> {
 }
 
 /**
+ * Mencabut seluruh sesi aktif milik pengguna tertentu di dalam satu tenant.
+ * Dapat dipanggil memakai koneksi `db` utama maupun objek transaksi `tx` agar
+ * perubahan kata sandi dan pencabutan sesi berjalan dalam satu transaksi atomik.
+ *
+ * @param executor Koneksi database atau objek transaksi yang mendukung operasi `update`.
+ * @param tenantId ID usaha (tenant) pemilik akun.
+ * @param userId ID pengguna yang sesi aktifnya akan dicabut.
+ * @param options Opsi tambahan; `exceptSessionId` mempertahankan satu sesi agar tetap aktif.
+ * @returns Jumlah baris sesi aktif yang berhasil dicabut.
+ */
+export async function revokeUserSessions(
+  executor: Pick<Database, "update">,
+  tenantId: string,
+  userId: string,
+  options?: { exceptSessionId?: string },
+): Promise<number> {
+  const conditions = [
+    eq(userSessions.tenantId, tenantId),
+    eq(userSessions.userId, userId),
+    isNull(userSessions.revokedAt),
+  ];
+
+  // Kecualikan sesi yang sedang dipakai saat pengguna mengganti kata sandi sendiri.
+  if (options?.exceptSessionId) {
+    conditions.push(ne(userSessions.id, options.exceptSessionId));
+  }
+
+  const [resultHeader] = await executor
+    .update(userSessions)
+    .set({ revokedAt: new Date() })
+    .where(and(...conditions));
+
+  return Number(
+    (resultHeader as { affectedRows?: number } | undefined)?.affectedRows ?? 0,
+  );
+}
+
+/**
  * Mengambil dan memvalidasi sesi pengguna dari cookie request saat ini.
  * Selain memverifikasi JWT, fungsi juga mengecek ke DB agar perubahan peran, nama,
  * status aktif akun, maupun pencabutan sesi langsung berlaku tanpa menunggu logout.
+ * Dibungkus `React.cache()` agar beberapa pemanggilan dalam satu request Server Component
+ * (mis. layout dan page) cukup menjalankan satu query database.
  *
  * @returns Objek `AuthenticatedSession` bila sesi sah dan akun aktif, atau `null`.
  */
-export async function getSession(): Promise<AuthenticatedSession | null> {
-  const cookieStore = await cookies();
-  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-  if (!token) {
-    return null;
-  }
+export const getSession = cache(
+  async (): Promise<AuthenticatedSession | null> => {
+    const cookieStore = await cookies();
+    const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+    if (!token) {
+      return null;
+    }
 
-  const verified = await verifySessionToken(token);
-  if (!verified) {
-    return null;
-  }
+    const verified = await verifySessionToken(token);
+    if (!verified) {
+      return null;
+    }
 
-  const now = new Date();
+    const now = new Date();
 
-  // Pastikan baris sesi di DB belum dicabut dan belum kedaluwarsa, sekaligus ambil data user dan tenant aktif.
-  const rows = await db
-    .select({
-      userId: users.id,
-      tenantId: users.tenantId,
-      role: users.role,
-      name: users.name,
-      email: users.email,
-      isActive: users.isActive,
-      tenantName: tenants.name,
-      timezone: tenants.timezone,
-    })
-    .from(userSessions)
-    .innerJoin(
-      users,
-      and(
-        eq(userSessions.userId, users.id),
-        eq(userSessions.tenantId, users.tenantId),
-      ),
-    )
-    .innerJoin(tenants, eq(users.tenantId, tenants.id))
-    .where(
-      and(
-        eq(userSessions.id, verified.jti),
-        eq(userSessions.userId, verified.userId),
-        eq(userSessions.tenantId, verified.tenantId),
-        isNull(userSessions.revokedAt),
-        gt(userSessions.expiresAt, now),
-      ),
-    )
-    .limit(1);
+    // Pastikan baris sesi di DB belum dicabut dan belum kedaluwarsa, sekaligus ambil data user dan tenant aktif.
+    const rows = await db
+      .select({
+        userId: users.id,
+        tenantId: users.tenantId,
+        role: users.role,
+        name: users.name,
+        email: users.email,
+        isActive: users.isActive,
+        tenantName: tenants.name,
+        timezone: tenants.timezone,
+      })
+      .from(userSessions)
+      .innerJoin(
+        users,
+        and(
+          eq(userSessions.userId, users.id),
+          eq(userSessions.tenantId, users.tenantId),
+        ),
+      )
+      .innerJoin(tenants, eq(users.tenantId, tenants.id))
+      .where(
+        and(
+          eq(userSessions.id, verified.jti),
+          eq(userSessions.userId, verified.userId),
+          eq(userSessions.tenantId, verified.tenantId),
+          isNull(userSessions.revokedAt),
+          gt(userSessions.expiresAt, now),
+        ),
+      )
+      .limit(1);
 
-  const row = rows[0];
-  // Tolak akses jika baris sesi tidak ditemukan atau akun pengguna sudah dinonaktifkan.
-  if (!row || !row.isActive) {
-    return null;
-  }
+    const row = rows[0];
+    // Tolak akses jika baris sesi tidak ditemukan atau akun pengguna sudah dinonaktifkan.
+    if (!row || !row.isActive) {
+      return null;
+    }
 
-  return {
-    userId: row.userId,
-    tenantId: row.tenantId,
-    role: row.role,
-    name: row.name,
-    email: row.email,
-    tenantName: row.tenantName,
-    timezone: row.timezone,
-  };
-}
+    return {
+      sessionId: verified.jti,
+      userId: row.userId,
+      tenantId: row.tenantId,
+      role: row.role,
+      name: row.name,
+      email: row.email,
+      tenantName: row.tenantName,
+      timezone: row.timezone,
+    };
+  },
+);

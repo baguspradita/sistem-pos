@@ -21,7 +21,7 @@
  * 4. Audit trail non-blokir: login gagal, diblokir, dan berhasil dicatat lewat
  *    `recordAuthAuditLogSafe()` sehingga gangguan pencatatan audit tidak memutus login.
  */
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import type { RowDataPacket } from "mysql2/promise";
 import { v7 as uuidv7 } from "uuid";
@@ -44,18 +44,25 @@ import {
   ConflictError,
   ForbiddenError,
   RateLimitError,
+  ValidationError,
 } from "@/lib/auth/errors";
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
 import {
   consumeLoginAttemptSlot,
   resetLoginRateLimit,
 } from "@/lib/auth/rate-limit";
+import { revokeUserSessions } from "@/lib/auth/session";
 import { isSingleTenantMode } from "@/lib/config/app-mode";
 import { isMysqlDuplicateEntryError } from "@/lib/db/errors";
-import type { LoginInput, RegisterInput } from "@/lib/validators/auth";
+import type {
+  ChangePasswordInput,
+  LoginInput,
+  RegisterInput,
+} from "@/lib/validators/auth";
 import { hasAnyTenant } from "@/repositories/outlet.repository";
 import type { DbExecutor } from "@/repositories/types";
 import { recordAuditLog, type AuditLogInput } from "./audit.service";
+import type { TenantContext } from "./tenant-context";
 
 /** Nama dasar MySQL advisory lock untuk registrasi mode 1 toko. */
 const SINGLE_TENANT_REGISTER_LOCK = "pos_single_tenant_register";
@@ -64,6 +71,8 @@ const SINGLE_TENANT_REGISTER_LOCK_SQL =
   "CONCAT(COALESCE(DATABASE(), 'default'), ':', ?)";
 /** Batas waktu tunggu perolehan advisory lock (detik) sebelum mengembalikan HTTP 409. */
 const SINGLE_TENANT_LOCK_TIMEOUT_SECONDS = 5;
+/** Fallback durasi tunggu rate limit (15 menit) bila header sisa waktu tidak tersedia. */
+const DEFAULT_RATE_LIMIT_RETRY_SECONDS = 900;
 /** Pesan error ketika registrasi ditutup pada instalasi mode 1 toko. */
 const REGISTRATION_CLOSED_MESSAGE =
   "Pendaftaran usaha baru ditutup karena sistem berjalan pada mode 1 toko.";
@@ -580,4 +589,125 @@ export async function authenticateUser(
       timezone: account.timezone,
     },
   };
+}
+
+/**
+ * Mengganti kata sandi milik pengguna yang sedang login setelah memverifikasi
+ * kata sandi saat ini, mencabut seluruh sesi perangkat lain secara atomik, dan
+ * mencatat jejak audit `user_password_changed` tanpa menyimpan kredensial.
+ *
+ * Strategi keamanan dan concurrency:
+ * 1. Rate limit menggunakan kunci terpisah (`change_password:<userId>`) agar
+ *    percobaan gagal di form ganti kata sandi tidak bertabrakan dengan bucket login.
+ * 2. Hash bcrypt kata sandi baru dihitung DI LUAR transaksi database supaya
+ *    row lock `FOR UPDATE` tidak tertahan oleh operasi CPU yang lambat.
+ * 3. Sesi saat ini (`currentSessionId`) dipertahankan sementara sesi lain dicabut.
+ *
+ * @param ctx Konteks tenant dan identitas pengguna yang sedang login.
+ * @param currentSessionId ID sesi (`jti`) aktif yang tidak boleh ikut dicabut.
+ * @param input Payload kata sandi lama, baru, dan konfirmasi yang lolos validasi Zod.
+ * @param clientIp Alamat IP klien terverifikasi untuk rate limiter dan log audit.
+ * @returns Jumlah sesi perangkat lain yang berhasil dicabut.
+ * @throws {RateLimitError} Bila kuota percobaan ganti kata sandi sedang terkunci (HTTP 429).
+ * @throws {AuthError} Bila akun pengguna tidak ditemukan atau sudah dinonaktifkan (HTTP 401).
+ * @throws {ValidationError} Bila kata sandi saat ini tidak sesuai (HTTP 400).
+ */
+export async function changeOwnPassword(
+  ctx: TenantContext,
+  currentSessionId: string,
+  input: ChangePasswordInput,
+  clientIp: string,
+): Promise<{ revokedOtherSessions: number }> {
+  // Gunakan namespace khusus agar penghitung percobaan gagal tidak bentrok dengan login.
+  const rateLimitKey = `change_password:${ctx.userId}`;
+  const slot = await consumeLoginAttemptSlot(rateLimitKey, clientIp);
+  if (!slot.allowed) {
+    throw new RateLimitError(
+      slot.retryAfterSeconds ?? DEFAULT_RATE_LIMIT_RETRY_SECONDS,
+      "Terlalu banyak percobaan ganti kata sandi gagal. Silakan coba lagi nanti.",
+    );
+  }
+
+  const userRows = await db
+    .select({
+      id: users.id,
+      tenantId: users.tenantId,
+      name: users.name,
+      role: users.role,
+      isActive: users.isActive,
+      passwordHash: users.passwordHash,
+    })
+    .from(users)
+    .where(and(eq(users.id, ctx.userId), eq(users.tenantId, ctx.tenantId)))
+    .limit(1);
+
+  const user = userRows[0];
+  if (!user || !user.isActive) {
+    throw new AuthError("Sesi tidak valid. Silakan masuk kembali.");
+  }
+
+  const passwordMatches = await verifyPassword(
+    input.currentPassword,
+    user.passwordHash,
+  );
+  if (!passwordMatches) {
+    // Biarkan hitungan rate limit tetap tercatat agar tebakan kata sandi dibatasi.
+    throw new ValidationError("Kata sandi saat ini tidak sesuai.", {
+      currentPassword: ["Kata sandi saat ini tidak sesuai."],
+    });
+  }
+
+  await resetLoginRateLimit(rateLimitKey, clientIp);
+
+  // Hitung hash bcrypt di luar transaksi agar kunci baris database tidak tertahan lama.
+  const nextHash = await hashPassword(input.newPassword);
+
+  const revokedOtherSessions = await db.transaction(async (tx) => {
+    // Kunci baris pengguna serta cek ulang status aktif untuk mencegah race condition.
+    const lockedRows = await tx
+      .select({
+        id: users.id,
+        name: users.name,
+        role: users.role,
+        isActive: users.isActive,
+      })
+      .from(users)
+      .where(and(eq(users.id, ctx.userId), eq(users.tenantId, ctx.tenantId)))
+      .for("update")
+      .limit(1);
+
+    const lockedUser = lockedRows[0];
+    if (!lockedUser || !lockedUser.isActive) {
+      throw new AuthError("Sesi tidak valid. Silakan masuk kembali.");
+    }
+
+    await tx
+      .update(users)
+      .set({ passwordHash: nextHash })
+      .where(and(eq(users.id, ctx.userId), eq(users.tenantId, ctx.tenantId)));
+
+    const revokedCount = await revokeUserSessions(
+      tx,
+      ctx.tenantId,
+      ctx.userId,
+      { exceptSessionId: currentSessionId },
+    );
+
+    // Password maupun hash tidak pernah ditulis ke snapshot audit log.
+    await recordAuditLog(tx, {
+      tenantId: ctx.tenantId,
+      actorId: ctx.userId,
+      actorNameSnapshot: lockedUser.name,
+      actorRole: lockedUser.role,
+      ipAddress: clientIp,
+      action: "user_password_changed",
+      entityType: "user",
+      entityId: ctx.userId,
+      afterValue: { revokedOtherSessions: revokedCount },
+    });
+
+    return revokedCount;
+  });
+
+  return { revokedOtherSessions };
 }

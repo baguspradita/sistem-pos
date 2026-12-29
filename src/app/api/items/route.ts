@@ -15,7 +15,6 @@
  *   agar format respons JSON dan kode status HTTP selalu konsisten.
  */
 import { NextResponse, type NextRequest } from "next/server";
-import { z } from "zod";
 import { ValidationError } from "@/lib/auth/errors";
 import { requireAuth, requireRole } from "@/lib/auth/rbac";
 import {
@@ -23,28 +22,29 @@ import {
   handleApiError,
   parseBooleanQueryParam,
   parseJsonBody,
+  parseOptionalUuidQueryParam,
 } from "@/lib/http/api-response";
 import { createItemSchema } from "@/lib/validators/catalog";
 import { createItem, listItems } from "@/services/catalog.service";
 import { toTenantContext } from "@/services/tenant-context";
 
-/** Skema Zod untuk memastikan query parameter `categoryId` berformat UUID valid. */
-const categoryIdQuerySchema = z.uuid("ID kategori tidak valid");
+/** Batas panjang maksimum kata kunci pencarian item setelah di-trim. */
+const MAX_SEARCH_LENGTH = 120;
 
 /**
  * Mengambil daftar ringkasan item katalog milik tenant yang sedang login.
  *
  * Query parameter (semua opsional):
  * - `search`: kata kunci pencarian pada nama item, SKU, atau barcode
- *   (wildcard `LIKE` di-escape di lapisan service).
+ *   (maks 120 karakter setelah trim; wildcard `LIKE` di-escape di lapisan service).
  * - `categoryId`: UUID kategori untuk menyaring item; string kosong diabaikan.
  * - `includeInactive`: `"true" | "false"` (default `false`, hanya item aktif).
  * - `favoriteOnly`: `"true" | "false"` (default `false`, bila `true` hanya favorit).
  *
  * Kode status dan bentuk respons:
  * - `200 OK`: `{ items: ItemSummaryDto[] }` (diurutkan favorit dulu lalu nama ASC).
- * - `400 Bad Request`: `categoryId` bukan UUID valid atau flag boolean tidak valid
- *   (`{ error, code: "VALIDATION_ERROR" }`).
+ * - `400 Bad Request`: `search` lebih dari 120 karakter, `categoryId` bukan UUID valid,
+ *   atau flag boolean tidak valid (`{ error, code: "VALIDATION_ERROR" }`).
  * - `401 Unauthorized`: pengguna belum login atau sesi tidak valid
  *   (`{ error, code: "UNAUTHORIZED" }`).
  * - `403 Forbidden`: role pengguna tidak memiliki izin `items:view`
@@ -61,20 +61,21 @@ export async function GET(request: NextRequest) {
     // 2. Bangun konteks tenant (tenantId, userId, role) untuk isolasi multi-tenant.
     const ctx = toTenantContext(session);
 
-    // 3. Ambil dan normalisasi query parameter filter dari URL.
+    // 3. Ambil, trim, dan batasi panjang query parameter pencarian dari URL.
     const searchParams = request.nextUrl.searchParams;
-    const rawSearch = searchParams.get("search") ?? undefined;
-    const rawCategoryId = searchParams.get("categoryId");
-
-    // 4. Validasi UUID kategori hanya jika parameternya dikirim dan tidak kosong.
-    let categoryId: string | undefined;
-    if (rawCategoryId !== null && rawCategoryId.trim() !== "") {
-      const parsedCategory = categoryIdQuerySchema.safeParse(rawCategoryId);
-      if (!parsedCategory.success) {
-        throw new ValidationError("ID kategori tidak valid.");
-      }
-      categoryId = parsedCategory.data;
+    const rawSearch = searchParams.get("search")?.trim();
+    if (rawSearch && rawSearch.length > MAX_SEARCH_LENGTH) {
+      throw new ValidationError(
+        `Kata kunci pencarian maksimal ${MAX_SEARCH_LENGTH} karakter.`,
+      );
     }
+    const search = rawSearch && rawSearch.length > 0 ? rawSearch : undefined;
+
+    // 4. Trim dan validasi UUID kategori hanya jika parameternya dikirim dan tidak kosong.
+    const categoryId = parseOptionalUuidQueryParam(
+      searchParams.get("categoryId"),
+      "ID kategori tidak valid.",
+    );
 
     // 5. Parsing ketat untuk flag boolean agar nilai invalid menghasilkan HTTP 400.
     const includeInactive = parseBooleanQueryParam(
@@ -88,7 +89,7 @@ export async function GET(request: NextRequest) {
 
     // 6. Delegasikan otorisasi izin `items:view` dan query katalog (beserta total stok) ke service.
     const items = await listItems(ctx, {
-      search: rawSearch,
+      search,
       categoryId,
       includeInactive,
       favoriteOnly,

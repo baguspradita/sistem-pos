@@ -26,7 +26,7 @@ import {
   XCircle,
 } from "lucide-react";
 import Link from "next/link";
-import { useState, type KeyboardEvent, type RefObject } from "react";
+import { useMemo, useState, type KeyboardEvent, type RefObject } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -223,28 +223,33 @@ export function PosCatalogGrid({
         : (categories.find((category) => category.id === selectedCategoryId)
             ?.name ?? null);
 
-  const filteredItems = items.filter((item) => {
-    if (selectedCategoryId === FAVORITES_TAB) {
-      if (!item.isFavorite) {
-        return false;
-      }
-    } else if (
-      selectedCategoryId !== ALL_CATEGORIES_TAB &&
-      item.categoryId !== selectedCategoryId
-    ) {
-      return false;
-    }
+  const filteredItems = useMemo(
+    () =>
+      items.filter((item) => {
+        if (selectedCategoryId === FAVORITES_TAB) {
+          if (!item.isFavorite) {
+            return false;
+          }
+        } else if (
+          selectedCategoryId !== ALL_CATEGORIES_TAB &&
+          item.categoryId !== selectedCategoryId
+        ) {
+          return false;
+        }
 
-    if (!normalizedSearch) {
-      return true;
-    }
+        if (!normalizedSearch) {
+          return true;
+        }
 
-    const matchesName = item.name.toLowerCase().includes(normalizedSearch);
-    const matchesSku = item.sku?.toLowerCase().includes(normalizedSearch) ?? false;
-    const matchesBarcode =
-      item.barcode?.toLowerCase().includes(normalizedSearch) ?? false;
-    return matchesName || matchesSku || matchesBarcode;
-  });
+        const matchesName = item.name.toLowerCase().includes(normalizedSearch);
+        const matchesSku =
+          item.sku?.toLowerCase().includes(normalizedSearch) ?? false;
+        const matchesBarcode =
+          item.barcode?.toLowerCase().includes(normalizedSearch) ?? false;
+        return matchesName || matchesSku || matchesBarcode;
+      }),
+    [items, selectedCategoryId, normalizedSearch],
+  );
 
   // Susun teks pengumuman untuk screen reader setiap kali hasil filter kategori/pencarian berubah.
   const isFiltered =
@@ -689,65 +694,67 @@ export function PosCatalogGrid({
         description="Ketik nama, SKU, atau barcode lalu tekan Enter untuk menambah ke keranjang."
       >
         <CommandInput placeholder="Cari nama, SKU, atau barcode..." />
-        <CommandList>
-          <CommandEmpty>Produk tidak ditemukan.</CommandEmpty>
-          <CommandGroup heading="Produk aktif">
-            {items.map((item) => {
-              const outOfStock = isItemOutOfStock(item, moduleStock);
-              const stockQtyText =
-                moduleStock && item.trackStock
-                  ? `Stok ${formatQuantityDisplay(
-                      millisToQuantityDecimal(item.outletStockMillis ?? 0),
-                      item.unitAllowDecimal,
-                    )} ${item.unitSymbol}`
-                  : item.unitSymbol;
-              // Sertakan `item.id` pada `value` agar cmdk tetap membedakan produk dengan nama/SKU mirip.
-              const filterValue = `${[item.name, item.sku, item.barcode]
-                .filter(Boolean)
-                .join(" ")} ${item.id}`;
+        {commandOpen ? (
+          <CommandList>
+            <CommandEmpty>Produk tidak ditemukan.</CommandEmpty>
+            <CommandGroup heading="Produk aktif">
+              {items.map((item) => {
+                const outOfStock = isItemOutOfStock(item, moduleStock);
+                const stockQtyText =
+                  moduleStock && item.trackStock
+                    ? `Stok ${formatQuantityDisplay(
+                        millisToQuantityDecimal(item.outletStockMillis ?? 0),
+                        item.unitAllowDecimal,
+                      )} ${item.unitSymbol}`
+                    : item.unitSymbol;
+                // Sertakan `item.id` pada `value` agar cmdk tetap membedakan produk dengan nama/SKU mirip.
+                const filterValue = `${[item.name, item.sku, item.barcode]
+                  .filter(Boolean)
+                  .join(" ")} ${item.id}`;
 
-              return (
-                <CommandItem
-                  key={item.id}
-                  value={filterValue}
-                  disabled={outOfStock}
-                  onSelect={() => {
-                    if (outOfStock) return;
-                    onAddItem(item);
-                    onCommandOpenChange(false);
-                  }}
-                  className="justify-between gap-3"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium text-foreground">
-                      {item.name}
-                    </p>
-                    <p className="truncate text-xs text-muted-foreground">
-                      {[item.sku || item.barcode, stockQtyText]
-                        .filter(Boolean)
-                        .join(" • ")}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    {outOfStock ? (
-                      <Badge variant="danger" className="h-5 px-2 font-semibold">
-                        <XCircle
-                          aria-hidden="true"
-                          className="size-3"
-                          strokeWidth={1.75}
-                        />
-                        <span>Habis</span>
-                      </Badge>
-                    ) : null}
-                    <span className="font-semibold tabular-nums text-foreground">
-                      {formatRupiah(item.price)}
-                    </span>
-                  </div>
-                </CommandItem>
-              );
-            })}
-          </CommandGroup>
-        </CommandList>
+                return (
+                  <CommandItem
+                    key={item.id}
+                    value={filterValue}
+                    disabled={outOfStock}
+                    onSelect={() => {
+                      if (outOfStock) return;
+                      onAddItem(item);
+                      onCommandOpenChange(false);
+                    }}
+                    className="justify-between gap-3"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-medium text-foreground">
+                        {item.name}
+                      </p>
+                      <p className="truncate text-xs text-muted-foreground">
+                        {[item.sku || item.barcode, stockQtyText]
+                          .filter(Boolean)
+                          .join(" • ")}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {outOfStock ? (
+                        <Badge variant="danger" className="h-5 px-2 font-semibold">
+                          <XCircle
+                            aria-hidden="true"
+                            className="size-3"
+                            strokeWidth={1.75}
+                          />
+                          <span>Habis</span>
+                        </Badge>
+                      ) : null}
+                      <span className="font-semibold tabular-nums text-foreground">
+                        {formatRupiah(item.price)}
+                      </span>
+                    </div>
+                  </CommandItem>
+                );
+              })}
+            </CommandGroup>
+          </CommandList>
+        ) : null}
       </CommandDialog>
     </section>
   );

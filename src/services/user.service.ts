@@ -31,8 +31,13 @@ import {
   ValidationError,
 } from "@/lib/auth/errors";
 import { hashPassword } from "@/lib/auth/password";
+import { revokeUserSessions } from "@/lib/auth/session";
 import { isMysqlDuplicateEntryError } from "@/lib/db/errors";
-import type { CreateUserInput, UpdateUserInput } from "@/lib/validators/auth";
+import type {
+  CreateUserInput,
+  ResetUserPasswordInput,
+  UpdateUserInput,
+} from "@/lib/validators/auth";
 import { recordAuditLog, type DbExecutor } from "./audit.service";
 import { assertSameTenant, type TenantContext } from "./tenant-context";
 
@@ -455,4 +460,92 @@ export async function updateUser(
   }
 
   return updated;
+}
+
+/**
+ * Mereset kata sandi akun kasir oleh pemilik usaha (`owner`) secara atomik,
+ * mencabut seluruh sesi aktif kasir tersebut, dan mencatat audit log
+ * `user_password_reset` tanpa menyertakan nilai kata sandi atau hash.
+ *
+ * Akun `owner` (termasuk akun sendiri) ditolak di sini dan diarahkan ke fitur
+ * Ganti Kata Sandi yang mewajibkan verifikasi kata sandi saat ini.
+ *
+ * @param ctx Konteks tenant dan pengguna pelaku aksi (wajib role `owner`).
+ * @param targetUserId ID pengguna kasir yang kata sandinya akan direset.
+ * @param input Kata sandi baru beserta konfirmasi yang sudah lolos validasi Zod.
+ * @returns Jumlah sesi kasir yang dicabut dan nama pengguna target.
+ * @throws {ForbiddenError} Bila pemanggil bukan `owner` atau target lintas tenant.
+ * @throws {NotFoundError} Bila akun target tidak ditemukan di dalam tenant.
+ * @throws {ValidationError} Bila target adalah akun `owner` atau akun sendiri.
+ */
+export async function resetCashierPassword(
+  ctx: TenantContext,
+  targetUserId: string,
+  input: ResetUserPasswordInput,
+): Promise<{ revokedSessions: number; targetName: string }> {
+  if (ctx.role !== "owner") {
+    throw new ForbiddenError();
+  }
+
+  // Hitung hash bcrypt di luar transaksi agar tidak menahan row lock FOR UPDATE.
+  const nextHash = await hashPassword(input.newPassword);
+
+  return db.transaction(async (tx) => {
+    const targetRows = await tx
+      .select({
+        id: users.id,
+        tenantId: users.tenantId,
+        name: users.name,
+        email: users.email,
+        role: users.role,
+      })
+      .from(users)
+      .where(and(eq(users.id, targetUserId), eq(users.tenantId, ctx.tenantId)))
+      .for("update")
+      .limit(1);
+
+    const target = targetRows[0];
+    if (!target) {
+      throw new NotFoundError("Pengguna tidak ditemukan.");
+    }
+
+    assertSameTenant(target.tenantId, ctx);
+
+    // Lindungi akun pemilik agar perubahan kata sandi owner selalu lewat verifikasi sandi lama.
+    if (target.id === ctx.userId || target.role === "owner") {
+      throw new ValidationError(
+        "Gunakan menu Ganti Kata Sandi untuk mengubah kata sandi akun pemilik.",
+      );
+    }
+
+    await tx
+      .update(users)
+      .set({ passwordHash: nextHash })
+      .where(and(eq(users.id, target.id), eq(users.tenantId, ctx.tenantId)));
+
+    const revokedSessions = await revokeUserSessions(
+      tx,
+      ctx.tenantId,
+      target.id,
+    );
+    const actorName = await resolveActorName(tx, ctx);
+
+    // Password maupun hash tidak pernah ditulis ke snapshot audit log.
+    await recordAuditLog(tx, {
+      tenantId: ctx.tenantId,
+      actorId: ctx.userId,
+      actorNameSnapshot: actorName,
+      actorRole: ctx.role,
+      action: "user_password_reset",
+      entityType: "user",
+      entityId: target.id,
+      afterValue: {
+        targetName: target.name,
+        targetEmail: target.email,
+        revokedSessions,
+      },
+    });
+
+    return { revokedSessions, targetName: target.name };
+  });
 }

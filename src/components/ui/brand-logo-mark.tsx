@@ -111,6 +111,7 @@ function BrandLogoMark({ size = "md", className }: BrandLogoMarkProps) {
         aria-hidden="true"
         width={ICON_PIXELS[size]}
         height={ICON_PIXELS[size]}
+        decoding="async"
         className={cn("object-contain select-none", ICON_SIZES[size])}
       />
     </span>
@@ -144,6 +145,7 @@ function BrandLogoLockup({
       alt={APP_NAME}
       width={LOCKUP_INTRINSIC_WIDTH}
       height={LOCKUP_INTRINSIC_HEIGHT}
+      decoding="async"
       className={cn(
         "w-auto shrink-0 object-contain select-none",
         LOCKUP_SIZES[size],

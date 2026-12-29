@@ -287,8 +287,11 @@ export const userOutlets = mysqlTable(
  * Aturan FK: `tenantId -> tenants.id` dan `userId -> users.id` memakai
  * `onDelete: "cascade"`. Sesi bersifat sementara sehingga aman ikut terhapus
  * secara otomatis ketika akun user atau tenant dihapus.
- * Indeks: `user_sessions_tenant_user_idx` mempercepat pencabutan seluruh sesi
- * milik satu pengguna (misalnya saat ganti password atau nonaktifkan akun).
+ * Indeks:
+ * - `user_sessions_tenant_user_idx`: mempercepat pencabutan seluruh sesi
+ *   milik satu pengguna (misalnya saat ganti password atau nonaktifkan akun).
+ * - `user_sessions_expires_at_idx` & `user_sessions_revoked_at_idx`:
+ *   mempercepat pembersihan sesi kedaluwarsa atau yang sudah dicabut.
  */
 export const userSessions = mysqlTable(
   "user_sessions",
@@ -304,7 +307,12 @@ export const userSessions = mysqlTable(
     revokedAt: datetime("revoked_at", { fsp: 3 }),
     createdAt: createdAtColumn(),
   },
-  (t) => [index("user_sessions_tenant_user_idx").on(t.tenantId, t.userId)],
+  (t) => [
+    index("user_sessions_tenant_user_idx").on(t.tenantId, t.userId),
+    // Indeks pembersihan sesi kedaluwarsa dan sesi yang sudah dicabut.
+    index("user_sessions_expires_at_idx").on(t.expiresAt),
+    index("user_sessions_revoked_at_idx").on(t.revokedAt),
+  ],
 );
 
 /**
@@ -319,6 +327,8 @@ export const userSessions = mysqlTable(
  * - `login_attempts_email_ip_unique`: memastikan satu penghitung per kombinasi
  *   email + IP untuk mencegah brute-force sekaligus mendukung upsert atomik.
  * - `login_attempts_email_idx`: mempercepat audit/reset percobaan per email.
+ * - `login_attempts_last_attempt_locked_idx`: mempercepat pembersihan catatan
+ *   percobaan login lama dan pengecekan masa penguncian.
  */
 export const loginAttempts = mysqlTable(
   "login_attempts",
@@ -335,6 +345,11 @@ export const loginAttempts = mysqlTable(
   (t) => [
     uniqueIndex("login_attempts_email_ip_unique").on(t.email, t.ipAddress),
     index("login_attempts_email_idx").on(t.email),
+    // Indeks pembersihan percobaan login lama dan pengecekan status kunci.
+    index("login_attempts_last_attempt_locked_idx").on(
+      t.lastAttemptAt,
+      t.lockedUntil,
+    ),
   ],
 );
 
@@ -632,8 +647,9 @@ export const saleCounters = mysqlTable(
  * - `sales_tenant_idempotency_unique`: jaminan idempotensi per tenant.
  * - `sales_tenant_outlet_receipt_unique`: mencegah duplikasi nomor struk di satu outlet.
  * - `sales_tenant_sold_at_idx`, `sales_tenant_outlet_sold_at_idx`,
- *   `sales_tenant_shift_idx`, `sales_tenant_status_idx`: mempercepat laporan
- *   rentang tanggal, filter outlet, rekap shift, dan penyaringan status void.
+ *   `sales_tenant_outlet_status_sold_idx`, `sales_tenant_shift_idx`,
+ *   `sales_tenant_shift_status_idx`, `sales_tenant_status_idx`: mempercepat
+ *   laporan rentang tanggal, filter outlet, rekap shift, dan penyaringan status.
  */
 export const sales = mysqlTable(
   "sales",
@@ -680,7 +696,16 @@ export const sales = mysqlTable(
       t.outletId,
       t.soldAt,
     ),
+    // Indeks komposit filter outlet, status, dan rentang tanggal penjualan.
+    index("sales_tenant_outlet_status_sold_idx").on(
+      t.tenantId,
+      t.outletId,
+      t.status,
+      t.soldAt,
+    ),
     index("sales_tenant_shift_idx").on(t.tenantId, t.shiftId),
+    // Indeks komposit rekap transaksi per shift berdasarkan status.
+    index("sales_tenant_shift_status_idx").on(t.tenantId, t.shiftId, t.status),
     index("sales_tenant_status_idx").on(t.tenantId, t.status),
     uniqueIndex("sales_tenant_outlet_receipt_unique").on(
       t.tenantId,
@@ -833,6 +858,8 @@ export const stockLevels = mysqlTable(
  *
  * Indeks:
  * - `stock_ledger_tenant_outlet_item_created_idx`: mempercepat kartu stok per item.
+ * - `stock_ledger_tenant_outlet_created_idx`: mempercepat riwayat mutasi stok
+ *   per outlet berdasarkan waktu tanpa filter item.
  * - `stock_ledger_tenant_reference_idx`: mempercepat pelacakan mutasi berdasarkan
  *   dokumen sumber (`referenceType` + `referenceId`, misalnya ID penjualan/void).
  */
@@ -873,6 +900,12 @@ export const stockLedger = mysqlTable(
       t.itemId,
       t.createdAt,
     ),
+    // Indeks riwayat mutasi stok per outlet urut waktu tanpa filter item.
+    index("stock_ledger_tenant_outlet_created_idx").on(
+      t.tenantId,
+      t.outletId,
+      t.createdAt,
+    ),
     index("stock_ledger_tenant_reference_idx").on(
       t.tenantId,
       t.referenceType,
@@ -895,6 +928,7 @@ export const stockLedger = mysqlTable(
  *   hilang jika akun pengguna dihapus (nama pelaku sudah di-snapshot).
  *
  * Indeks: `audit_logs_tenant_created_idx` (linimasa terbaru),
+ * `audit_logs_tenant_action_idx` (filter jenis aksi per tenant),
  * `audit_logs_tenant_entity_idx` (riwayat satu record tertentu), dan
  * `audit_logs_tenant_actor_idx` (filter aktivitas per pengguna).
  */
@@ -923,6 +957,8 @@ export const auditLogs = mysqlTable(
   },
   (t) => [
     index("audit_logs_tenant_created_idx").on(t.tenantId, t.createdAt),
+    // Indeks filter jejak audit berdasarkan jenis aksi per tenant.
+    index("audit_logs_tenant_action_idx").on(t.tenantId, t.action),
     index("audit_logs_tenant_entity_idx").on(
       t.tenantId,
       t.entityType,

@@ -134,7 +134,7 @@ export default async function PosPage({
       listCategories(ctx),
       listPaymentMethods(ctx, { includeInactive: false }),
       getCurrentShift(ctx, initialOutletId),
-      listStockOverview(ctx, { outletId: initialOutletId }),
+      listStockOverview(ctx, { outletId: initialOutletId, includeLedger: false }),
     ]);
 
   // Indeks stok per `itemId` memakai `Map` agar pencarian stok tiap item berjalan O(1).

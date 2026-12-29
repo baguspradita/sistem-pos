@@ -17,6 +17,7 @@ import {
   Boxes,
   ChevronDown,
   Home,
+  KeyRound,
   LogOut,
   Menu,
   Package,
@@ -32,6 +33,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { ChangePasswordDialog } from "@/components/auth/change-password-dialog";
 import { BrandLogoLockup } from "@/components/ui/brand-logo-mark";
 import { Button } from "@/components/ui/button";
 import {
@@ -232,6 +234,7 @@ export function PosTopBar({
 }: PosTopBarProps) {
   const router = useRouter();
   const [navOpen, setNavOpen] = useState(false);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const selectedOutlet = outlets.find((outlet) => outlet.id === selectedOutletId);
@@ -254,7 +257,8 @@ export function PosTopBar({
   }
 
   return (
-    <Sheet open={navOpen} onOpenChange={setNavOpen}>
+    <>
+      <Sheet open={navOpen} onOpenChange={setNavOpen}>
       <header className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3 sm:gap-4 sm:px-5 lg:px-6">
         <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
           <SheetTrigger asChild>
@@ -457,23 +461,32 @@ export function PosTopBar({
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator className="my-1" />
                 {canAccess(userRole, "settings:manage") ? (
-                  <>
-                    <DropdownMenuItem
-                      asChild
-                      className="cursor-pointer rounded-lg font-medium"
-                    >
-                      <Link href="/dashboard/settings">
-                        <Settings
-                          strokeWidth={1.75}
-                          aria-hidden="true"
-                          className="size-4 shrink-0 text-muted-foreground"
-                        />
-                        <span>Pengaturan Usaha</span>
-                      </Link>
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator className="my-1" />
-                  </>
+                  <DropdownMenuItem
+                    asChild
+                    className="cursor-pointer rounded-lg font-medium"
+                  >
+                    <Link href="/dashboard/settings">
+                      <Settings
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                        className="size-4 shrink-0 text-muted-foreground"
+                      />
+                      <span>Pengaturan Usaha</span>
+                    </Link>
+                  </DropdownMenuItem>
                 ) : null}
+                <DropdownMenuItem
+                  onSelect={() => setChangePasswordOpen(true)}
+                  className="min-h-11 cursor-pointer gap-2.5 rounded-lg px-3 text-sm font-medium text-foreground focus:bg-secondary"
+                >
+                  <KeyRound
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                    className="size-4 shrink-0 text-ink-secondary"
+                  />
+                  <span>Ganti Kata Sandi</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator className="my-1" />
                 <DropdownMenuItem
                   variant="destructive"
                   disabled={isLoggingOut}
@@ -564,6 +577,11 @@ export function PosTopBar({
           </nav>
         </div>
       </SheetContent>
-    </Sheet>
+      </Sheet>
+      <ChangePasswordDialog
+        open={changePasswordOpen}
+        onOpenChange={setChangePasswordOpen}
+      />
+    </>
   );
 }

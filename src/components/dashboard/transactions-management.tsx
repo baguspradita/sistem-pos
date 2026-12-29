@@ -26,6 +26,7 @@ import {
   AlertTriangle,
   Ban,
   CheckCircle2,
+  Download,
   Loader2,
   Printer,
   Receipt,
@@ -91,6 +92,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { formatRupiah } from "@/lib/money";
+import type { SalesExportPayload } from "@/lib/pdf/export-pdf";
 import { voidSaleSchema } from "@/lib/validators/sale";
 import {
   buildSalesQueryUrl,
@@ -376,6 +378,7 @@ export function TransactionsManagement({
   const [sales, setSales] = useState<SerializedSaleListItem[]>(initialSales);
   const [isLoading, setIsLoading] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
 
   // Menyimpan ID transaksi yang detail struknya sedang diambil dari server.
   const [loadingDetailId, setLoadingDetailId] = useState<string | null>(null);
@@ -510,6 +513,54 @@ export function TransactionsManagement({
   }
 
   /**
+   * Mengambil data ekspor transaksi sesuai filter aktif lalu memuat generator PDF
+   * secara dinamis agar `jspdf` tidak masuk ke bundle awal halaman.
+   */
+  async function handleExportPdf() {
+    if (isExportingPdf || noOutletsAssigned || !selectedOutletId) {
+      return;
+    }
+
+    const trimmedFrom = dateFrom.trim();
+    const trimmedTo = dateTo.trim();
+    if (trimmedFrom && trimmedTo && trimmedFrom > trimmedTo) {
+      toast.error("Tanggal mulai tidak boleh melebihi tanggal akhir.");
+      return;
+    }
+
+    setIsExportingPdf(true);
+    try {
+      const params = new URLSearchParams({ outletId: selectedOutletId });
+      if (statusFilter === "completed" || statusFilter === "voided") {
+        params.set("status", statusFilter);
+      }
+      if (trimmedFrom) {
+        params.set("dateFrom", trimmedFrom);
+      }
+      if (trimmedTo) {
+        params.set("dateTo", trimmedTo);
+      }
+
+      const { exportSalesPdf, fetchExportJson } = await import(
+        "@/lib/pdf/export-pdf"
+      );
+      const data = await fetchExportJson<SalesExportPayload>(
+        `/api/sales/export?${params.toString()}`,
+      );
+      const filename = exportSalesPdf(data);
+      toast.success(`Berhasil mengunduh ${filename}`);
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Gagal mengekspor PDF riwayat transaksi.",
+      );
+    } finally {
+      setIsExportingPdf(false);
+    }
+  }
+
+  /**
    * Mengambil detail lengkap satu transaksi dari `GET /api/sales/[id]` lalu membuka
    * dialog cetak ulang struk (`PosReceiptDialog`). Data detail diambil saat diklik
    * agar query daftar awal tidak perlu memuat seluruh item setiap transaksi.
@@ -586,16 +637,41 @@ export function TransactionsManagement({
             </p>
           </div>
 
-          <Button variant="outline" asChild className="min-h-11 self-start">
-            <Link href="/pos">
-              <Receipt
-                className="size-4"
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
-              <span>Buka Kasir</span>
-            </Link>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isExportingPdf || noOutletsAssigned}
+              onClick={() => void handleExportPdf()}
+              className="min-h-11 gap-1.5"
+            >
+              {isExportingPdf ? (
+                <Loader2
+                  className="size-4 animate-spin"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+              ) : (
+                <Download
+                  className="size-4"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+              )}
+              <span>{isExportingPdf ? "Menyiapkan PDF..." : "Ekspor PDF"}</span>
+            </Button>
+
+            <Button variant="outline" asChild className="min-h-11">
+              <Link href="/pos">
+                <Receipt
+                  className="size-4"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <span>Buka Kasir</span>
+              </Link>
+            </Button>
+          </div>
         </div>
 
         {noOutletsAssigned ? (

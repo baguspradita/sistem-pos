@@ -1331,6 +1331,19 @@ describe("M2 API Route Handlers", () => {
         ).status,
       ).toBe(400);
 
+      // Whitespace di sekitar UUID categoryId tetap di-trim bersih dan mengembalikan 200.
+      const trimmedCategorySkuRes = await getNextSkuRoute(
+        makeSameOriginRequest(
+          `http://localhost:3000/api/items/next-sku?categoryId=%20${encodeURIComponent(category.id)}%20`,
+          "GET",
+        ),
+      );
+      expect(trimmedCategorySkuRes.status).toBe(200);
+      expect(await trimmedCategorySkuRes.json()).toEqual({
+        sku: "MKN-003",
+        prefix: "MKN",
+      });
+
       expect(
         (
           await getNextSkuRoute(
@@ -1440,6 +1453,26 @@ describe("M2 API Route Handlers", () => {
           await getItemsRoute(
             makeSameOriginRequest(
               "http://localhost:3000/api/items?includeInactive=maybe",
+              "GET",
+            ),
+          )
+        ).status,
+      ).toBe(400);
+      expect(
+        (
+          await getItemsRoute(
+            makeSameOriginRequest(
+              `http://localhost:3000/api/items?search=${"a".repeat(120)}`,
+              "GET",
+            ),
+          )
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await getItemsRoute(
+            makeSameOriginRequest(
+              `http://localhost:3000/api/items?search=${"a".repeat(121)}`,
               "GET",
             ),
           )

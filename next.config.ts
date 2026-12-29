@@ -19,6 +19,13 @@ const SECURITY_HEADERS = [
   },
 ];
 
+const STATIC_ASSET_CACHE_HEADERS = [
+  {
+    key: "Cache-Control",
+    value: "public, max-age=86400, stale-while-revalidate=604800",
+  },
+];
+
 const nextConfig: NextConfig = {
   /* config options here */
   turbopack: {
@@ -43,6 +50,18 @@ const nextConfig: NextConfig = {
             value: "no-store",
           },
         ],
+      },
+      {
+        source: "/logo-bagita-pos.png",
+        headers: STATIC_ASSET_CACHE_HEADERS,
+      },
+      {
+        source: "/logo-bagita-pos-light.png",
+        headers: STATIC_ASSET_CACHE_HEADERS,
+      },
+      {
+        source: "/icon-bagita.png",
+        headers: STATIC_ASSET_CACHE_HEADERS,
       },
     ];
   },

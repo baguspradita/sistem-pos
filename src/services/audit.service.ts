@@ -35,6 +35,7 @@ import {
   ValidationError,
 } from "@/lib/auth/errors";
 import { canAccess } from "@/lib/auth/permissions";
+import { MAX_EXPORT_ROWS } from "@/lib/constants/limits";
 import { parseBusinessDateRangeToUtc } from "@/lib/datetime";
 import { findTenantBusinessSettings } from "@/repositories/tenant.repository";
 import type { TenantContext } from "./tenant-context";
@@ -324,45 +325,19 @@ export async function recordAuditLog(
 }
 
 /**
- * Mengambil log audit secara read-only khusus pengguna dengan izin `audit:view` (Pemilik usaha).
- * Tidak ada operasi ubah atau hapus demi integritas jejak audit (FR-AUD-01/02).
+ * Memvalidasi filter teks/UUID/tanggal dan menyusun klausa `WHERE` SQL untuk
+ * pembacaan maupun ekspor log audit agar kedua jalur memakai aturan identik.
  *
- * @param ctx Konteks tenant dan pengguna dari sesi aktif.
- * @param input Parameter filter (aksi, entitas, pelaku, rentang tanggal) dan paginasi.
- * @returns Baris log audit terurut terbaru, info paginasi, dan opsi filter (halaman 1).
- * @throws {ForbiddenError} Bila pengguna tidak memiliki izin `audit:view`.
- * @throws {ValidationError} Bila `page`, `limit`, panjang teks filter, atau format UUID `actorId` tidak valid.
- * @throws {NotFoundError} Bila pengaturan usaha tidak ditemukan saat mengonversi zona waktu filter tanggal.
+ * @param ctx Konteks tenant aktif (selalu menjadi filter pertama).
+ * @param input Filter opsional (`action`, `entityType`, `actorId`, `dateFrom`, `dateTo`).
+ * @returns Ekspresi `WHERE` Drizzle siap dipakai pada query `auditLogs`.
+ * @throws {ValidationError} Bila panjang teks filter atau UUID `actorId` tidak valid.
+ * @throws {NotFoundError} Bila pengaturan usaha tidak ditemukan saat mengonversi tanggal.
  */
-export async function listAuditLogs(
+async function buildAuditLogsWhereClause(
   ctx: TenantContext,
-  input: ListAuditLogsInput = {},
-): Promise<AuditLogListResult> {
-  // Validasi izin RBAC terlebih dahulu sebelum menjalankan query apa pun.
-  if (!canAccess(ctx.role, "audit:view")) {
-    throw new ForbiddenError(
-      "Log audit hanya dapat diakses oleh Pemilik usaha.",
-    );
-  }
-
-  const page = input.page ?? 1;
-  const limit = input.limit ?? DEFAULT_AUDIT_LOGS_LIMIT;
-
-  if (!Number.isSafeInteger(page) || page < 1 || page > MAX_AUDIT_LOGS_PAGE) {
-    throw new ValidationError(
-      `Parameter page harus bilangan bulat antara 1 dan ${MAX_AUDIT_LOGS_PAGE}.`,
-    );
-  }
-  if (
-    !Number.isSafeInteger(limit) ||
-    limit < 1 ||
-    limit > MAX_AUDIT_LOGS_LIMIT
-  ) {
-    throw new ValidationError(
-      `Parameter limit harus bilangan bulat antara 1 dan ${MAX_AUDIT_LOGS_LIMIT}.`,
-    );
-  }
-
+  input: Omit<ListAuditLogsInput, "page" | "limit">,
+): Promise<SQL<unknown> | undefined> {
   const action = input.action?.trim() || undefined;
   const entityType = input.entityType?.trim() || undefined;
   const rawActorId = input.actorId?.trim() || undefined;
@@ -435,7 +410,50 @@ export async function listAuditLogs(
     }
   }
 
-  const whereClause = and(...conditions);
+  return and(...conditions);
+}
+
+/**
+ * Mengambil log audit secara read-only khusus pengguna dengan izin `audit:view` (Pemilik usaha).
+ * Tidak ada operasi ubah atau hapus demi integritas jejak audit (FR-AUD-01/02).
+ *
+ * @param ctx Konteks tenant dan pengguna dari sesi aktif.
+ * @param input Parameter filter (aksi, entitas, pelaku, rentang tanggal) dan paginasi.
+ * @returns Baris log audit terurut terbaru, info paginasi, dan opsi filter (halaman 1).
+ * @throws {ForbiddenError} Bila pengguna tidak memiliki izin `audit:view`.
+ * @throws {ValidationError} Bila `page`, `limit`, panjang teks filter, atau format UUID `actorId` tidak valid.
+ * @throws {NotFoundError} Bila pengaturan usaha tidak ditemukan saat mengonversi zona waktu filter tanggal.
+ */
+export async function listAuditLogs(
+  ctx: TenantContext,
+  input: ListAuditLogsInput = {},
+): Promise<AuditLogListResult> {
+  // Validasi izin RBAC terlebih dahulu sebelum menjalankan query apa pun.
+  if (!canAccess(ctx.role, "audit:view")) {
+    throw new ForbiddenError(
+      "Log audit hanya dapat diakses oleh Pemilik usaha.",
+    );
+  }
+
+  const page = input.page ?? 1;
+  const limit = input.limit ?? DEFAULT_AUDIT_LOGS_LIMIT;
+
+  if (!Number.isSafeInteger(page) || page < 1 || page > MAX_AUDIT_LOGS_PAGE) {
+    throw new ValidationError(
+      `Parameter page harus bilangan bulat antara 1 dan ${MAX_AUDIT_LOGS_PAGE}.`,
+    );
+  }
+  if (
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > MAX_AUDIT_LOGS_LIMIT
+  ) {
+    throw new ValidationError(
+      `Parameter limit harus bilangan bulat antara 1 dan ${MAX_AUDIT_LOGS_LIMIT}.`,
+    );
+  }
+
+  const whereClause = await buildAuditLogsWhereClause(ctx, input);
   const offset = (page - 1) * limit;
 
   // Opsi dropdown filter cukup dimuat saat halaman 1 agar perpindahan halaman lebih hemat query.
@@ -534,4 +552,49 @@ export async function listAuditLogs(
       actors: Array.from(actorsById.values()),
     },
   };
+}
+
+/**
+ * Mengambil baris log audit untuk ekspor PDF hingga `MAX_EXPORT_ROWS` baris
+ * tanpa menjalankan query `COUNT(*)` maupun 3 query `SELECT DISTINCT` dropdown filter.
+ *
+ * @param ctx Konteks tenant dan pengguna dari sesi aktif (`owner`).
+ * @param input Filter opsional (`action`, `entityType`, `actorId`, `dateFrom`, `dateTo`).
+ * @returns Daftar baris log audit terurut terbaru hingga `MAX_EXPORT_ROWS` baris.
+ * @throws {ForbiddenError} Bila pengguna tidak memiliki izin `audit:view`.
+ * @throws {ValidationError} Bila panjang teks filter, UUID `actorId`, atau tanggal tidak valid.
+ * @throws {NotFoundError} Bila pengaturan usaha tidak ditemukan saat mengonversi tanggal.
+ */
+export async function listAuditLogsForExport(
+  ctx: TenantContext,
+  input: Omit<ListAuditLogsInput, "page" | "limit"> = {},
+): Promise<AuditLogDto[]> {
+  if (!canAccess(ctx.role, "audit:view")) {
+    throw new ForbiddenError(
+      "Log audit hanya dapat diakses oleh Pemilik usaha.",
+    );
+  }
+
+  const whereClause = await buildAuditLogsWhereClause(ctx, input);
+
+  return db
+    .select({
+      id: auditLogs.id,
+      tenantId: auditLogs.tenantId,
+      actorId: auditLogs.actorId,
+      actorNameSnapshot: auditLogs.actorNameSnapshot,
+      actorRole: auditLogs.actorRole,
+      ipAddress: auditLogs.ipAddress,
+      userAgent: auditLogs.userAgent,
+      action: auditLogs.action,
+      entityType: auditLogs.entityType,
+      entityId: auditLogs.entityId,
+      beforeValue: auditLogs.beforeValue,
+      afterValue: auditLogs.afterValue,
+      createdAt: auditLogs.createdAt,
+    })
+    .from(auditLogs)
+    .where(whereClause)
+    .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id))
+    .limit(MAX_EXPORT_ROWS);
 }

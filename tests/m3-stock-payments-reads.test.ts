@@ -51,6 +51,7 @@ import { listActivePaymentMethods } from "@/repositories/payment-method.reposito
 import { getStockLevel } from "@/repositories/stock.repository";
 import { registerOwnerAndTenant, type AuthResult } from "@/services/auth.service";
 import { createSale } from "@/services/checkout.service";
+import { listSales } from "@/services/sale.service";
 import {
   createPaymentMethod,
   listPaymentMethods,
@@ -479,6 +480,14 @@ describe("FR-STK-03 Stock-in & Penyesuaian Manual", () => {
       actorName: fixture.ownerAuth.user.name,
     });
 
+    const overviewWithoutLedger = await listStockOverview(fixture.ownerCtx, {
+      search: "Kopi",
+      includeLedger: false,
+    });
+    expect(overviewWithoutLedger.items).toHaveLength(1);
+    expect(overviewWithoutLedger.items[0].quantity).toBe("1.750");
+    expect(overviewWithoutLedger.ledger).toEqual([]);
+
     const auditRows = await db
       .select()
       .from(auditLogs)
@@ -719,10 +728,34 @@ describe("FR-STK-03 Stock-in & Penyesuaian Manual", () => {
     expect(getBody.items[0].quantity).toBe("10.000");
     expect(getBody.ledger).toHaveLength(1);
 
+    const noLedgerRes = await getStockRoute(
+      makeGetRequest("/api/stock?includeLedger=false", ownerToken),
+    );
+    expect(noLedgerRes.status).toBe(200);
+    const noLedgerBody = await noLedgerRes.json();
+    expect(noLedgerBody.items).toHaveLength(1);
+    expect(noLedgerBody.items[0].quantity).toBe("10.000");
+    expect(noLedgerBody.ledger).toEqual([]);
+
+    const invalidLedgerRes = await getStockRoute(
+      makeGetRequest("/api/stock?includeLedger=yes", ownerToken),
+    );
+    expect(invalidLedgerRes.status).toBe(400);
+
     const invalidQueryRes = await getStockRoute(
       makeGetRequest("/api/stock?outletId=bukan-uuid", ownerToken),
     );
     expect(invalidQueryRes.status).toBe(400);
+
+    const maxSearchRes = await getStockRoute(
+      makeGetRequest(`/api/stock?search=${"a".repeat(120)}`, ownerToken),
+    );
+    expect(maxSearchRes.status).toBe(200);
+
+    const tooLongSearchRes = await getStockRoute(
+      makeGetRequest(`/api/stock?search=${"a".repeat(121)}`, ownerToken),
+    );
+    expect(tooLongSearchRes.status).toBe(400);
   });
 });
 describe("FR-PAY-02 & FR-SET-05 Metode Pembayaran CRUD", () => {
@@ -1146,6 +1179,26 @@ describe("M4 Read APIs (shifts/current, sales list & detail)", () => {
         )
       ).status,
     ).toBe(400);
+
+    // Batas rentang tanggal 366 hari (inklusif) diizinkan, 367 hari dan tahun di luar MySQL ditolak.
+    await expect(
+      listSales(fixtureA.cashierCtx, {
+        dateFrom: "2024-01-01",
+        dateTo: "2024-12-31",
+      }),
+    ).resolves.toMatchObject({ outletId: fixtureA.outletId });
+    await expect(
+      listSales(fixtureA.cashierCtx, {
+        dateFrom: "2024-01-01",
+        dateTo: "2025-01-01",
+      }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      listSales(fixtureA.cashierCtx, { dateFrom: "1000-12-31" }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      listSales(fixtureA.cashierCtx, { dateFrom: "9999-01-01T00:00:00Z" }),
+    ).rejects.toBeInstanceOf(ValidationError);
 
     // GET /api/sales/[id] detail with tenant receipt config
     const detailRes = await getSaleDetailRoute(

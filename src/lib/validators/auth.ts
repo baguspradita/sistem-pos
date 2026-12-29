@@ -322,10 +322,57 @@ export const updateTenantSettingsSchema = z
     },
   );
 
+/**
+ * Skema validasi penggantian kata sandi sendiri oleh pengguna yang sedang login.
+ * Memastikan konfirmasi sama dengan kata sandi baru dan kata sandi baru berbeda
+ * dari kata sandi saat ini.
+ */
+export const changePasswordSchema = z
+  .object({
+    currentPassword: z
+      .string({ error: "Kata sandi saat ini wajib diisi" })
+      .min(1, "Kata sandi saat ini wajib diisi")
+      .refine(
+        (value) => utf8Encoder.encode(value).length <= MAX_PASSWORD_UTF8_BYTES,
+        "Kata sandi terlalu panjang (maksimal 72 byte UTF-8)",
+      ),
+    newPassword: passwordCreateSchema,
+    confirmPassword: z
+      .string({ error: "Konfirmasi kata sandi wajib diisi" })
+      .min(1, "Konfirmasi kata sandi wajib diisi"),
+  })
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    message: "Konfirmasi kata sandi tidak sama.",
+    path: ["confirmPassword"],
+  })
+  .refine((data) => data.newPassword !== data.currentPassword, {
+    message: "Kata sandi baru harus berbeda dari kata sandi saat ini.",
+    path: ["newPassword"],
+  });
+
+/**
+ * Skema validasi reset kata sandi akun kasir oleh pemilik usaha.
+ */
+export const resetUserPasswordSchema = z
+  .object({
+    newPassword: passwordCreateSchema,
+    confirmPassword: z
+      .string({ error: "Konfirmasi kata sandi wajib diisi" })
+      .min(1, "Konfirmasi kata sandi wajib diisi"),
+  })
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    message: "Konfirmasi kata sandi tidak sama.",
+    path: ["confirmPassword"],
+  });
+
 /** Tipe hasil validasi pendaftaran tenant baru. */
 export type RegisterInput = z.infer<typeof registerSchema>;
 /** Tipe hasil validasi input login. */
 export type LoginInput = z.infer<typeof loginSchema>;
+/** Tipe hasil validasi penggantian kata sandi sendiri. */
+export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
+/** Tipe hasil validasi reset kata sandi kasir oleh pemilik usaha. */
+export type ResetUserPasswordInput = z.infer<typeof resetUserPasswordSchema>;
 /** Tipe hasil validasi pembuatan akun staf kasir. */
 export type CreateUserInput = z.infer<typeof createUserSchema>;
 /** Tipe hasil validasi pembaruan data staf. */

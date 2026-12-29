@@ -49,6 +49,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   settings_updated: "Ubah Pengaturan Usaha",
   user_created: "Tambah Akun Staf",
   user_updated: "Ubah Akun Staf",
+  user_password_changed: "Ganti Kata Sandi",
+  user_password_reset: "Reset Kata Sandi Kasir",
 };
 
 /** Pemetaan nama entitas database ke label Bahasa Indonesia di tabel log audit. */
@@ -79,6 +81,8 @@ const AUDIT_ACTION_BADGE_VARIANTS: Record<string, AuditActionBadgeVariant> = {
   "stock.adjusted": "warning",
   "auth.logout": "info",
   "shift.closed": "info",
+  user_password_changed: "info",
+  user_password_reset: "warning",
 };
 
 /**

@@ -67,6 +67,7 @@ export async function GET() {
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "sandbox",
         "Cache-Control": "private, max-age=3600",
+        "Vary": "Cookie",
       },
     });
   } catch (error) {
