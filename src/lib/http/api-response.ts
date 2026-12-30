@@ -18,11 +18,11 @@ import {
   ValidationError,
 } from "@/lib/auth/errors";
 
-/**
- * Penanda IP saat tidak ada reverse proxy tepercaya (`TRUSTED_PROXY_COUNT=0`)
- * atau header IP tidak valid, sehingga klien tidak bisa memalsukan IP lewat header.
- */
-export const UNVERIFIED_DIRECT_IP = "unverified-direct";
+import { UNVERIFIED_DIRECT_IP } from "@/lib/constants/audit-labels";
+import type { RequestAuditMeta } from "@/services/tenant-context";
+
+// Re-export agar pemanggil server-side tetap dapat mengimpor konstanta ini dari `api-response`.
+export { UNVERIFIED_DIRECT_IP };
 
 /**
  * Membaca jumlah reverse proxy tepercaya dari env `TRUSTED_PROXY_COUNT`.
@@ -337,6 +337,22 @@ export function extractClientIp(request: NextRequest): string {
   }
 
   return UNVERIFIED_DIRECT_IP;
+}
+
+/**
+ * Mengekstrak metadata audit request (`ipAddress` terverifikasi dan `userAgent`)
+ * untuk diteruskan ke `toTenantContext(session, auditMeta)` pada route handler mutasi.
+ *
+ * @param request Objek permintaan Next.js.
+ * @returns Objek `RequestAuditMeta` berisi `ipAddress` dan `userAgent`.
+ */
+export function extractRequestAuditMeta(
+  request: NextRequest,
+): RequestAuditMeta {
+  return {
+    ipAddress: extractClientIp(request),
+    userAgent: request.headers.get("user-agent"),
+  };
 }
 
 /**

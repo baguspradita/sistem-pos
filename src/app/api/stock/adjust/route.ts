@@ -9,6 +9,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { requireRole } from "@/lib/auth/rbac";
 import {
   assertSameOriginRequest,
+  extractRequestAuditMeta,
   handleApiError,
   parseJsonBody,
 } from "@/lib/http/api-response";
@@ -50,7 +51,7 @@ export async function POST(request: NextRequest) {
     const session = await requireRole(["owner"]);
     // 3. Parsing dan validasi body JSON memakai Zod (`adjustStockSchema`).
     const input = await parseJsonBody(request, adjustStockSchema);
-    const ctx = toTenantContext(session);
+    const ctx = toTenantContext(session, extractRequestAuditMeta(request));
     // 4. Delegasikan lock `items -> stock_levels`, anti stok negatif, ledger, dan audit ke service.
     const adjustment = await adjustStock(ctx, input);
 

@@ -19,6 +19,7 @@ import { ValidationError } from "@/lib/auth/errors";
 import { requireAuth, requireRole } from "@/lib/auth/rbac";
 import {
   assertSameOriginRequest,
+  extractRequestAuditMeta,
   handleApiError,
   parseBooleanQueryParam,
   parseJsonBody,
@@ -142,8 +143,8 @@ export async function POST(request: NextRequest) {
     const session = await requireRole(["owner"]);
     // 3. Parsing dan validasi body JSON memakai Zod (`createItemSchema`); gagal -> 400 dengan `details`.
     const input = await parseJsonBody(request, createItemSchema);
-    // 4. Siapkan konteks tenant agar penyimpanan dan validasi relasi terisolasi per usaha.
-    const ctx = toTenantContext(session);
+    // 4. Siapkan konteks tenant beserta metadata audit request agar penyimpanan dan validasi relasi terisolasi per usaha.
+    const ctx = toTenantContext(session, extractRequestAuditMeta(request));
     // 5. Jalankan pembuatan item transaksional (auto-SKU, cek unik SKU/barcode, riwayat harga, audit).
     const item = await createItem(ctx, input);
     // 6. Kembalikan item hasil pembuatan lengkap dengan status 201 Created.

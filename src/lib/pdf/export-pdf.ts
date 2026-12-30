@@ -31,6 +31,7 @@ import type {
 } from "@/db/schema.mysql";
 import { ROLE_LABELS } from "@/lib/auth/permissions";
 import {
+  formatAuditIpLabel,
   getAuditActionLabel,
   getAuditEntityLabel,
 } from "@/lib/constants/audit-labels";
@@ -1763,7 +1764,7 @@ export async function exportAuditLogsPdf(
           getAuditActionLabel(log.action),
           getAuditEntityLabel(log.entityType),
           sanitizeCellText(log.entityId),
-          sanitizeCellText(log.ipAddress),
+          sanitizeCellText(formatAuditIpLabel(log.ipAddress)),
         ]);
 
   autoTable(doc, {

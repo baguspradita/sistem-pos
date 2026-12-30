@@ -700,6 +700,7 @@ export async function changeOwnPassword(
       actorNameSnapshot: lockedUser.name,
       actorRole: lockedUser.role,
       ipAddress: clientIp,
+      userAgent: ctx.auditMeta?.userAgent,
       action: "user_password_changed",
       entityType: "user",
       entityId: ctx.userId,

@@ -44,9 +44,11 @@ import {
   signSessionToken,
   verifySessionToken,
 } from "@/lib/auth/session";
+import { formatAuditIpLabel } from "@/lib/constants/audit-labels";
 import {
   assertSameOriginRequest,
   extractClientIp,
+  extractRequestAuditMeta,
   parseJsonBody,
   UNVERIFIED_DIRECT_IP,
 } from "@/lib/http/api-response";
@@ -1177,6 +1179,61 @@ describe("M1 Security hardening helpers (JWT claims, AUTH_SECRET, IP, Origin, Co
         },
       });
       expect(extractClientIp(invalidIpReq)).toBe(UNVERIFIED_DIRECT_IP);
+
+      process.env.TRUSTED_PROXY_COUNT = "0";
+      const untrustedMetaReq = new NextRequest(
+        "http://localhost:3000/api/auth/login",
+        {
+          headers: {
+            "x-forwarded-for": "1.2.3.4",
+            "x-real-ip": "5.6.7.8",
+            "user-agent": "BagitaMetaTest/1.0",
+          },
+        },
+      );
+      expect(extractRequestAuditMeta(untrustedMetaReq)).toEqual({
+        ipAddress: UNVERIFIED_DIRECT_IP,
+        userAgent: "BagitaMetaTest/1.0",
+      });
+
+      process.env.TRUSTED_PROXY_COUNT = "1";
+      const trustedMetaReq = new NextRequest(
+        "http://localhost:3000/api/auth/login",
+        {
+          headers: {
+            "x-forwarded-for": "1.2.3.4, 198.51.100.77",
+            "user-agent": "BagitaProxyTest/2.0",
+          },
+        },
+      );
+      expect(extractRequestAuditMeta(trustedMetaReq)).toEqual({
+        ipAddress: "198.51.100.77",
+        userAgent: "BagitaProxyTest/2.0",
+      });
+
+      const missingAgentReq = new NextRequest(
+        "http://localhost:3000/api/auth/login",
+        {
+          headers: {
+            "x-forwarded-for": "198.51.100.77",
+          },
+        },
+      );
+      expect(extractRequestAuditMeta(missingAgentReq)).toEqual({
+        ipAddress: "198.51.100.77",
+        userAgent: null,
+      });
+
+      expect(formatAuditIpLabel(null)).toBe("-");
+      expect(formatAuditIpLabel(undefined)).toBe("-");
+      expect(formatAuditIpLabel("")).toBe("-");
+      expect(formatAuditIpLabel("   ")).toBe("-");
+      expect(formatAuditIpLabel("unverified-direct")).toBe("Koneksi langsung");
+      expect(formatAuditIpLabel(" unverified-direct ")).toBe(
+        "Koneksi langsung",
+      );
+      expect(formatAuditIpLabel("203.0.113.42")).toBe("203.0.113.42");
+      expect(formatAuditIpLabel("2001:db8::1")).toBe("2001:db8::1");
     } finally {
       if (originalProxyCount === undefined) {
         delete process.env.TRUSTED_PROXY_COUNT;

@@ -10,6 +10,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { requireAuth, requireRole } from "@/lib/auth/rbac";
 import {
   assertSameOriginRequest,
+  extractRequestAuditMeta,
   handleApiError,
   parseBooleanQueryParam,
   parseJsonBody,
@@ -88,7 +89,7 @@ export async function POST(request: NextRequest) {
     assertSameOriginRequest(request);
     const session = await requireRole(["owner"]);
     const input = await parseJsonBody(request, createPaymentMethodSchema);
-    const ctx = toTenantContext(session);
+    const ctx = toTenantContext(session, extractRequestAuditMeta(request));
     // Delegasikan pengecekan nama unik, insert transaksional, dan audit log ke service.
     const paymentMethod = await createPaymentMethod(ctx, input);
 

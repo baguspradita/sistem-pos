@@ -15,6 +15,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { requireAuth } from "@/lib/auth/rbac";
 import {
   assertSameOriginRequest,
+  extractRequestAuditMeta,
   handleApiError,
   parseJsonBody,
 } from "@/lib/http/api-response";
@@ -50,8 +51,8 @@ export async function POST(request: NextRequest) {
     const session = await requireAuth();
     // 3. Parsing dan validasi body JSON memakai Zod (`openShiftSchema`).
     const input = await parseJsonBody(request, openShiftSchema);
-    // 4. Bangun konteks tenant untuk isolasi data usaha.
-    const ctx = toTenantContext(session);
+    // 4. Bangun konteks tenant beserta metadata audit request untuk isolasi data usaha.
+    const ctx = toTenantContext(session, extractRequestAuditMeta(request));
     // 5. Delegasikan pembukaan shift atomik (lock outlet `FOR UPDATE`, audit log) ke service.
     const shift = await openShift(ctx, input);
 

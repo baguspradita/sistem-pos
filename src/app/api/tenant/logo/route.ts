@@ -10,6 +10,7 @@ import { requireAuth, requireRole } from "@/lib/auth/rbac";
 import { MAX_TENANT_LOGO_KB } from "@/lib/constants/limits";
 import {
   assertSameOriginRequest,
+  extractRequestAuditMeta,
   handleApiError,
 } from "@/lib/http/api-response";
 import { optimizeTenantLogoImage } from "@/lib/storage/image-optimizer";
@@ -147,7 +148,7 @@ export async function POST(request: NextRequest) {
     }
 
     await updateTenantSettings(
-      toTenantContext(session),
+      toTenantContext(session, extractRequestAuditMeta(request)),
       updateTenantSettingsSchema.parse({ logoUrl }),
     );
 
@@ -176,7 +177,7 @@ export async function DELETE(request: NextRequest) {
 
     await deleteTenantLogo(session.tenantId);
     await updateTenantSettings(
-      toTenantContext(session),
+      toTenantContext(session, extractRequestAuditMeta(request)),
       updateTenantSettingsSchema.parse({ logoUrl: null }),
     );
 

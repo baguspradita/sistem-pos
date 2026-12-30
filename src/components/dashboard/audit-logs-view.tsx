@@ -66,9 +66,11 @@ import type { TenantTimezone, UserRole } from "@/db/schema.mysql";
 import { ROLE_LABELS } from "@/lib/auth/permissions";
 import {
   computeAuditFieldChanges,
+  formatAuditIpLabel,
   getAuditActionBadgeVariant,
   getAuditActionLabel,
   getAuditEntityLabel,
+  UNVERIFIED_DIRECT_IP,
   type AuditActionBadgeVariant,
 } from "@/lib/constants/audit-labels";
 import { TIMEZONE_SHORT_LABELS } from "@/lib/constants/business";
@@ -166,6 +168,36 @@ const ALL_FILTER_VALUE = "__all__";
 const DEFAULT_LIMIT = 25;
 // Ketebalan garis standar untuk ikon Lucide agar tampilan konsisten.
 const ICON_STROKE_WIDTH = 1.75;
+// Tooltip penjelas untuk nilai IP saat server berjalan tanpa reverse proxy tepercaya.
+const UNVERIFIED_DIRECT_IP_TITLE =
+  "Koneksi langsung tanpa reverse proxy tepercaya (TRUSTED_PROXY_COUNT=0)";
+
+/**
+ * Menentukan kelas tipografi/warna serta tooltip alamat IP agar nilai koneksi
+ * langsung tanpa proxy tepercaya mudah dibedakan dari IP valid maupun nilai kosong.
+ *
+ * @param ipAddress - Nilai mentah `ipAddress` dari entri log audit.
+ * @param validColorClass - Kelas warna teks untuk alamat IP valid.
+ * @returns Properti `className` dan `title` opsional untuk elemen tampilan IP.
+ */
+function getAuditIpPresentation(
+  ipAddress: string | null,
+  validColorClass: string,
+): { className: string; title?: string } {
+  const trimmed = ipAddress?.trim() ?? "";
+  if (trimmed.length === 0) {
+    return { className: "font-mono tabular-nums text-muted-foreground" };
+  }
+  if (trimmed === UNVERIFIED_DIRECT_IP) {
+    return {
+      className: "text-ink-secondary",
+      title: UNVERIFIED_DIRECT_IP_TITLE,
+    };
+  }
+  return {
+    className: `font-mono tabular-nums ${validColorClass}`,
+  };
+}
 
 /**
  * Memformat objek JSON sebelum/sesudah menjadi teks berindentasi agar mudah dibaca di modal detail.
@@ -628,6 +660,9 @@ export function AuditLogsView({
   const selectedActorSubtitle = selectedLog
     ? getActorSubtitle(selectedLog)
     : null;
+  const selectedIpPresentation = selectedLog
+    ? getAuditIpPresentation(selectedLog.ipAddress, "text-foreground")
+    : null;
 
   return (
     <div className="min-w-0 space-y-6">
@@ -889,6 +924,10 @@ export function AuditLogsView({
                   <TableBody>
                     {data.items.map((log) => {
                       const actorSubtitle = getActorSubtitle(log);
+                      const ipPresentation = getAuditIpPresentation(
+                        log.ipAddress,
+                        "text-ink-secondary",
+                      );
                       return (
                         <TableRow key={log.id}>
                           <TableCell className="text-xs text-ink-secondary tabular-nums whitespace-nowrap">
@@ -914,13 +953,10 @@ export function AuditLogsView({
                           </TableCell>
                           <TableCell>
                             <span
-                              className={`font-mono text-xs tabular-nums ${
-                                log.ipAddress
-                                  ? "text-ink-secondary"
-                                  : "text-muted-foreground"
-                              }`}
+                              title={ipPresentation.title}
+                              className={`text-xs ${ipPresentation.className}`}
                             >
-                              {log.ipAddress ?? "-"}
+                              {formatAuditIpLabel(log.ipAddress)}
                             </span>
                           </TableCell>
                           <TableCell className="text-right">
@@ -950,6 +986,10 @@ export function AuditLogsView({
               <div className="min-w-0 space-y-3 md:hidden">
                 {data.items.map((log) => {
                   const actorSubtitle = getActorSubtitle(log);
+                  const ipPresentation = getAuditIpPresentation(
+                    log.ipAddress,
+                    "text-ink-secondary",
+                  );
                   return (
                     <article
                       key={log.id}
@@ -991,13 +1031,10 @@ export function AuditLogsView({
                             IP Address
                           </dt>
                           <dd
-                            className={`mt-0.5 break-all font-mono text-xs tabular-nums ${
-                              log.ipAddress
-                                ? "text-ink-secondary"
-                                : "text-muted-foreground"
-                            }`}
+                            title={ipPresentation.title}
+                            className={`mt-0.5 break-words text-xs ${ipPresentation.className}`}
                           >
-                            {log.ipAddress ?? "-"}
+                            {formatAuditIpLabel(log.ipAddress)}
                           </dd>
                         </div>
                       </dl>
@@ -1135,8 +1172,11 @@ export function AuditLogsView({
                   <p className="text-xs font-semibold uppercase tracking-wide text-ink-secondary">
                     IP Address
                   </p>
-                  <p className="mt-0.5 break-all font-mono text-xs text-foreground tabular-nums">
-                    {selectedLog.ipAddress ?? "-"}
+                  <p
+                    title={selectedIpPresentation?.title}
+                    className={`mt-0.5 break-words text-xs ${selectedIpPresentation?.className ?? "text-muted-foreground"}`}
+                  >
+                    {formatAuditIpLabel(selectedLog.ipAddress)}
                   </p>
                 </div>
 

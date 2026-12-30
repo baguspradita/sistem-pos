@@ -21,6 +21,7 @@ import { ValidationError } from "@/lib/auth/errors";
 import { requireAuth, requireRole } from "@/lib/auth/rbac";
 import {
   assertSameOriginRequest,
+  extractRequestAuditMeta,
   handleApiError,
   parseJsonBody,
 } from "@/lib/http/api-response";
@@ -130,8 +131,8 @@ export async function PATCH(
     const itemId = parseItemId(id);
     // 4. Parsing dan validasi body JSON parsial dengan Zod (`updateItemSchema`).
     const input = await parseJsonBody(request, updateItemSchema);
-    // 5. Bangun konteks tenant agar pembaruan dan pengecekan FK terisolasi per usaha.
-    const ctx = toTenantContext(session);
+    // 5. Bangun konteks tenant beserta metadata audit request agar pembaruan dan pengecekan FK terisolasi per usaha.
+    const ctx = toTenantContext(session, extractRequestAuditMeta(request));
     // 6. Delegasikan update transaksional (auto-SKU opsional, riwayat harga, audit log) ke service.
     const item = await updateItem(ctx, itemId, input);
 

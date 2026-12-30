@@ -13,6 +13,7 @@ import { requireAuth, requireRole } from "@/lib/auth/rbac";
 import { MAX_TENANT_QRIS_MB } from "@/lib/constants/limits";
 import {
   assertSameOriginRequest,
+  extractRequestAuditMeta,
   handleApiError,
 } from "@/lib/http/api-response";
 import { decodeQrisFromImageBuffer } from "@/lib/qris/decode-image";
@@ -179,7 +180,7 @@ export async function POST(request: NextRequest) {
     let settings;
     try {
       settings = await updateTenantSettings(
-        toTenantContext(session),
+        toTenantContext(session, extractRequestAuditMeta(request)),
         updateTenantSettingsSchema.parse({ qrisImageUrl, qrisPayload }),
       );
     } catch (error) {
@@ -232,7 +233,7 @@ export async function DELETE(request: NextRequest) {
 
     await deleteTenantQris(session.tenantId);
     await updateTenantSettings(
-      toTenantContext(session),
+      toTenantContext(session, extractRequestAuditMeta(request)),
       updateTenantSettingsSchema.parse({
         qrisImageUrl: null,
         qrisPayload: null,

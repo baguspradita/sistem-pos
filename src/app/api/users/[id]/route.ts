@@ -12,6 +12,7 @@ import { ValidationError } from "@/lib/auth/errors";
 import { requireRole } from "@/lib/auth/rbac";
 import {
   assertSameOriginRequest,
+  extractRequestAuditMeta,
   handleApiError,
   parseJsonBody,
 } from "@/lib/http/api-response";
@@ -64,7 +65,7 @@ export async function PATCH(
 
     // 4. Validasi body JSON parsial memakai Zod (`updateUserSchema`).
     const input = await parseJsonBody(request, updateUserSchema);
-    const ctx = toTenantContext(session);
+    const ctx = toTenantContext(session, extractRequestAuditMeta(request));
     // 5. Delegasikan lock FOR UPDATE, proteksi akun owner, dan audit log ke service.
     const user = await updateUser(ctx, parsedId.data, input);
 

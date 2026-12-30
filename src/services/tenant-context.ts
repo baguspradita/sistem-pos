@@ -10,6 +10,16 @@ import type { UserRole } from "@/db/schema.mysql";
 import { ForbiddenError } from "@/lib/auth/errors";
 
 /**
+ * Metadata HTTP opsional dari request untuk memperkaya jejak audit mutasi.
+ */
+export interface RequestAuditMeta {
+  /** Alamat IP klien yang sudah diverifikasi terhadap reverse proxy tepercaya. */
+  ipAddress?: string | null;
+  /** Header User-Agent perangkat/browser klien. */
+  userAgent?: string | null;
+}
+
+/**
  * Identitas minimum pengguna dan usaha yang dipakai oleh seluruh service domain.
  */
 export interface TenantContext {
@@ -19,6 +29,8 @@ export interface TenantContext {
   userId: string;
   /** Peran pengguna (`owner` atau `cashier`) untuk pengecekan RBAC. */
   role: UserRole;
+  /** Metadata request opsional untuk pencatatan IP dan User-Agent pada `audit_logs`. */
+  auditMeta?: RequestAuditMeta;
 }
 
 /**
@@ -26,18 +38,26 @@ export interface TenantContext {
  * agar service domain tidak bergantung pada detail token/cookie sesi.
  *
  * @param session Data inti dari sesi autentikasi server.
+ * @param auditMeta Metadata IP dan User-Agent opsional untuk pencatatan audit log.
  * @returns Objek `TenantContext` yang siap diteruskan ke service.
  */
-export function toTenantContext(session: {
-  tenantId: string;
-  userId: string;
-  role: UserRole;
-}): TenantContext {
-  return {
+export function toTenantContext(
+  session: {
+    tenantId: string;
+    userId: string;
+    role: UserRole;
+  },
+  auditMeta?: RequestAuditMeta,
+): TenantContext {
+  const ctx: TenantContext = {
     tenantId: session.tenantId,
     userId: session.userId,
     role: session.role,
   };
+  if (auditMeta !== undefined) {
+    ctx.auditMeta = auditMeta;
+  }
+  return ctx;
 }
 
 /**

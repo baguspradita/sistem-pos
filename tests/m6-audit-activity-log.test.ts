@@ -5,9 +5,11 @@ import { db, pool } from "@/db";
 import {
   analyticsEvents,
   auditLogs,
+  items,
   loginAttempts,
   outlets,
   paymentMethods,
+  priceHistory,
   tenants,
   units,
   userOutlets,
@@ -24,6 +26,7 @@ import {
 } from "@/lib/constants/audit-labels";
 import {
   listAuditLogs,
+  listAuditLogsForExport,
   recordAuditLog,
   redactSensitiveAuditFields,
 } from "@/services/audit.service";
@@ -32,6 +35,7 @@ import {
   registerOwnerAndTenant,
   type AuthResult,
 } from "@/services/auth.service";
+import { createItem } from "@/services/catalog.service";
 import type { TenantContext } from "@/services/tenant-context";
 import { createUser, updateUser } from "@/services/user.service";
 
@@ -99,6 +103,10 @@ afterAll(async () => {
     const tenantIdList = Array.from(trackedTenantIds);
     if (tenantIdList.length > 0) {
       await db.delete(auditLogs).where(inArray(auditLogs.tenantId, tenantIdList));
+      await db
+        .delete(priceHistory)
+        .where(inArray(priceHistory.tenantId, tenantIdList));
+      await db.delete(items).where(inArray(items.tenantId, tenantIdList));
       await db
         .delete(analyticsEvents)
         .where(inArray(analyticsEvents.tenantId, tenantIdList));
@@ -557,5 +565,297 @@ describe("M6.4 activity and audit log MySQL integration tests", () => {
       ipAddress: null,
       userAgent: null,
     });
+  });
+
+  it("persists actorRole on new domain writes, falls back to users.role for historical nulls, preserves snapshots, and enforces cross-tenant join isolation", async () => {
+    const ownerAuthA = await registerOwnerAndTenant({
+      businessName: "Usaha Fallback A",
+      businessType: "retail",
+      timezone: "Asia/Jakarta",
+      ownerName: "Owner Fallback A",
+      email: makeTestEmail("fallback-owner-a"),
+      password: "Password123!",
+    });
+    trackedTenantIds.add(ownerAuthA.tenant.id);
+    const ownerCtxA = toTenantContext(ownerAuthA);
+
+    const ownerAuthB = await registerOwnerAndTenant({
+      businessName: "Usaha Fallback B",
+      businessType: "retail",
+      timezone: "Asia/Jakarta",
+      ownerName: "Owner Fallback B",
+      email: makeTestEmail("fallback-owner-b"),
+      password: "Password123!",
+    });
+    trackedTenantIds.add(ownerAuthB.tenant.id);
+    const ownerCtxB = toTenantContext(ownerAuthB);
+
+    const [outletA] = await db
+      .select({ id: outlets.id })
+      .from(outlets)
+      .where(eq(outlets.tenantId, ownerAuthA.tenant.id))
+      .limit(1);
+    const [outletB] = await db
+      .select({ id: outlets.id })
+      .from(outlets)
+      .where(eq(outlets.tenantId, ownerAuthB.tenant.id))
+      .limit(1);
+    const [unitA] = await db
+      .select({ id: units.id })
+      .from(units)
+      .where(eq(units.tenantId, ownerAuthA.tenant.id))
+      .limit(1);
+    if (!outletA || !outletB || !unitA) {
+      throw new Error("Fixture fallback audit tidak lengkap.");
+    }
+
+    const cashierA = await createUser(ownerCtxA, {
+      name: "Kasir Fallback A",
+      email: makeTestEmail("fallback-cashier-a"),
+      password: "CashierPassword123!",
+      role: "cashier",
+      outletIds: [outletA.id],
+    });
+    const cashierB = await createUser(ownerCtxB, {
+      name: "Kasir Tenant B",
+      email: makeTestEmail("fallback-cashier-b"),
+      password: "CashierPassword123!",
+      role: "cashier",
+      outletIds: [outletB.id],
+    });
+
+    // Verify user_created stored actorRole from ctx.role
+    const [userCreatedRow] = await db
+      .select({ actorRole: auditLogs.actorRole })
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.tenantId, ownerAuthA.tenant.id),
+          eq(auditLogs.action, "user_created"),
+          eq(auditLogs.entityId, cashierA.id),
+        ),
+      )
+      .limit(1);
+    expect(userCreatedRow?.actorRole).toBe("owner");
+
+    // Verify item_created stored actorRole from ctx.role
+    const createdItem = await createItem(ownerCtxA, {
+      type: "barang",
+      name: "Kopi Test Actor Role",
+      unitId: unitA.id,
+      price: 18000,
+      trackStock: false,
+    });
+
+    const [itemCreatedRow] = await db
+      .select({ actorRole: auditLogs.actorRole })
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.tenantId, ownerAuthA.tenant.id),
+          eq(auditLogs.action, "item_created"),
+          eq(auditLogs.entityId, createdItem.id),
+        ),
+      )
+      .limit(1);
+    expect(itemCreatedRow?.actorRole).toBe("owner");
+
+    // Verify user_updated stored actorRole from ctx.role
+    await updateUser(ownerCtxA, cashierA.id, { name: "Kasir Fallback A2" });
+    const [userUpdatedRow] = await db
+      .select({ actorRole: auditLogs.actorRole })
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.tenantId, ownerAuthA.tenant.id),
+          eq(auditLogs.action, "user_updated"),
+          eq(auditLogs.entityId, cashierA.id),
+        ),
+      )
+      .limit(1);
+    expect(userUpdatedRow?.actorRole).toBe("owner");
+
+    // Historical row with actor_role = NULL and valid same-tenant actorId -> resolves users.role
+    const historicalNullRoleId = await recordAuditLog(db, {
+      tenantId: ownerAuthA.tenant.id,
+      actorId: cashierA.id,
+      actorNameSnapshot: "Kasir Historis A",
+      actorRole: null,
+      action: "sale.created",
+      entityType: "sale",
+      entityId: uuidv7(),
+    });
+
+    // Historical row with explicit snapshot actorRole != current users.role -> snapshot wins
+    const snapshotPreservedId = await recordAuditLog(db, {
+      tenantId: ownerAuthA.tenant.id,
+      actorId: ownerAuthA.user.id,
+      actorNameSnapshot: "Eks Kasir Naik Jabatan",
+      actorRole: "cashier",
+      action: "shift.opened",
+      entityType: "shift",
+      entityId: uuidv7(),
+    });
+
+    // System row with actorId = NULL and actorRole = NULL -> stays null (renders "Sistem")
+    const systemRowId = await recordAuditLog(db, {
+      tenantId: ownerAuthA.tenant.id,
+      actorId: null,
+      actorNameSnapshot: "Sistem Otomatis",
+      actorRole: null,
+      action: "settings_updated",
+      entityType: "tenant",
+      entityId: ownerAuthA.tenant.id,
+    });
+
+    // Cross-tenant row inside Tenant A referencing Tenant B's user with actorRole = NULL
+    const crossTenantNullRoleId = await recordAuditLog(db, {
+      tenantId: ownerAuthA.tenant.id,
+      actorId: cashierB.id,
+      actorNameSnapshot: "Referensi Lintas Tenant",
+      actorRole: null,
+      action: "sale.voided",
+      entityType: "sale",
+      entityId: uuidv7(),
+    });
+
+    const listResult = await listAuditLogs(ownerCtxA, { page: 1, limit: 50 });
+    const listById = new Map(listResult.items.map((row) => [row.id, row]));
+
+    expect(listById.get(historicalNullRoleId)?.actorRole).toBe("cashier");
+    expect(listById.get(snapshotPreservedId)?.actorRole).toBe("cashier");
+    expect(listById.get(systemRowId)?.actorRole).toBeNull();
+    expect(listById.get(crossTenantNullRoleId)?.actorRole).toBeNull();
+
+    const actorsById = new Map(
+      listResult.filters.actors.map((actor) => [actor.id, actor]),
+    );
+    expect(actorsById.get(cashierA.id)?.role).toBe("cashier");
+    expect(actorsById.get(cashierB.id)?.role).toBeNull();
+
+    const exportRows = await listAuditLogsForExport(ownerCtxA);
+    const exportById = new Map(exportRows.map((row) => [row.id, row]));
+
+    expect(exportById.get(historicalNullRoleId)?.actorRole).toBe("cashier");
+    expect(exportById.get(snapshotPreservedId)?.actorRole).toBe("cashier");
+    expect(exportById.get(systemRowId)?.actorRole).toBeNull();
+    expect(exportById.get(crossTenantNullRoleId)?.actorRole).toBeNull();
+  });
+
+  it("strips ASCII control characters in audit metadata and propagates ctx.auditMeta across domain mutations", async () => {
+    const ownerAuth = await registerOwnerAndTenant({
+      businessName: "Usaha Meta Audit",
+      businessType: "retail",
+      timezone: "Asia/Jakarta",
+      ownerName: "Owner Meta Audit",
+      email: makeTestEmail("meta-owner"),
+      password: "Password123!",
+    });
+    trackedTenantIds.add(ownerAuth.tenant.id);
+
+    const [outlet] = await db
+      .select({ id: outlets.id })
+      .from(outlets)
+      .where(eq(outlets.tenantId, ownerAuth.tenant.id))
+      .limit(1);
+    const [unit] = await db
+      .select({ id: units.id })
+      .from(units)
+      .where(eq(units.tenantId, ownerAuth.tenant.id))
+      .limit(1);
+    if (!outlet || !unit) {
+      throw new Error("Fixture metadata audit tidak lengkap.");
+    }
+
+    // Verifikasi langsung recordAuditLog membersihkan \r, \n, dan \x00 pada ipAddress dan userAgent.
+    const sanitizedDirectId = await recordAuditLog(db, {
+      tenantId: ownerAuth.tenant.id,
+      actorId: ownerAuth.user.id,
+      actorNameSnapshot: "Owner Meta Audit",
+      actorRole: "owner",
+      ipAddress: "203.0.113.42\r\nX-Injected: 1\x00tail",
+      userAgent: "BagitaDirect/1.0\r\nInjected\x00Agent",
+      action: "settings_updated",
+      entityType: "tenant",
+      entityId: ownerAuth.tenant.id,
+    });
+
+    const [sanitizedDirectRow] = await db
+      .select({
+        ipAddress: auditLogs.ipAddress,
+        userAgent: auditLogs.userAgent,
+      })
+      .from(auditLogs)
+      .where(eq(auditLogs.id, sanitizedDirectId))
+      .limit(1);
+
+    expect(sanitizedDirectRow?.ipAddress).toBe("203.0.113.42 X-Injected: 1 tail");
+    expect(sanitizedDirectRow?.userAgent).toBe("BagitaDirect/1.0 Injected Agent");
+    for (const value of [
+      sanitizedDirectRow?.ipAddress ?? "",
+      sanitizedDirectRow?.userAgent ?? "",
+    ]) {
+      expect(value).not.toContain("\r");
+      expect(value).not.toContain("\n");
+      expect(value).not.toContain("\x00");
+    }
+
+    const ownerCtxWithMeta: TenantContext = {
+      ...toTenantContext(ownerAuth),
+      auditMeta: {
+        ipAddress: "203.0.113.42",
+        userAgent: "BagitaTestBrowser/1.0\r\nInjected",
+      },
+    };
+
+    const cashier = await createUser(ownerCtxWithMeta, {
+      name: "Kasir Meta Audit",
+      email: makeTestEmail("meta-cashier"),
+      password: "CashierPassword123!",
+      role: "cashier",
+      outletIds: [outlet.id],
+    });
+
+    const createdItem = await createItem(ownerCtxWithMeta, {
+      type: "barang",
+      name: "Kopi Meta Audit",
+      unitId: unit.id,
+      price: 20000,
+      trackStock: false,
+    });
+
+    await updateUser(ownerCtxWithMeta, cashier.id, {
+      name: "Kasir Meta Audit 2",
+    });
+
+    const expectedMutations = [
+      { action: "user_created", entityId: cashier.id },
+      { action: "item_created", entityId: createdItem.id },
+      { action: "user_updated", entityId: cashier.id },
+    ] as const;
+
+    for (const mutation of expectedMutations) {
+      const [row] = await db
+        .select({
+          ipAddress: auditLogs.ipAddress,
+          userAgent: auditLogs.userAgent,
+        })
+        .from(auditLogs)
+        .where(
+          and(
+            eq(auditLogs.tenantId, ownerAuth.tenant.id),
+            eq(auditLogs.action, mutation.action),
+            eq(auditLogs.entityId, mutation.entityId),
+          ),
+        )
+        .limit(1);
+
+      expect(row).toEqual({
+        ipAddress: "203.0.113.42",
+        userAgent: "BagitaTestBrowser/1.0 Injected",
+      });
+      expect(row?.userAgent).not.toContain("\r");
+      expect(row?.userAgent).not.toContain("\n");
+    }
   });
 });

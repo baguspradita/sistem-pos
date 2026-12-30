@@ -22,6 +22,35 @@ export interface AuditFieldChange {
   after: string;
 }
 
+/**
+ * Penanda IP saat tidak ada reverse proxy tepercaya (`TRUSTED_PROXY_COUNT=0`)
+ * atau header IP tidak valid, sehingga klien tidak bisa memalsukan IP lewat header.
+ */
+export const UNVERIFIED_DIRECT_IP = "unverified-direct";
+
+/** Label ramah pengguna untuk nilai `UNVERIFIED_DIRECT_IP` pada UI dan ekspor audit. */
+export const UNVERIFIED_DIRECT_IP_LABEL = "Koneksi langsung";
+
+/**
+ * Memformat alamat IP audit menjadi teks siap tampil di UI maupun ekspor.
+ *
+ * @param ipAddress Nilai mentah `ip_address` dari tabel `audit_logs`.
+ * @returns `"-"` bila kosong, `UNVERIFIED_DIRECT_IP_LABEL` untuk koneksi langsung
+ * tanpa proxy tepercaya, atau string IP yang sudah di-trim.
+ */
+export function formatAuditIpLabel(
+  ipAddress: string | null | undefined,
+): string {
+  const trimmed = ipAddress?.trim() ?? "";
+  if (trimmed.length === 0) {
+    return "-";
+  }
+  if (trimmed === UNVERIFIED_DIRECT_IP) {
+    return UNVERIFIED_DIRECT_IP_LABEL;
+  }
+  return trimmed;
+}
+
 /** Pemetaan kode aksi audit ke label Bahasa Indonesia yang ramah pengguna. */
 export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "auth.registered": "Registrasi Usaha",

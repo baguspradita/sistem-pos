@@ -17,6 +17,7 @@ import { ValidationError } from "@/lib/auth/errors";
 import { requireRole } from "@/lib/auth/rbac";
 import {
   assertSameOriginRequest,
+  extractRequestAuditMeta,
   handleApiError,
   parseJsonBody,
 } from "@/lib/http/api-response";
@@ -72,8 +73,8 @@ export async function PATCH(
 
     // 5. Parsing dan validasi body JSON parsial memakai `updateUnitSchema`.
     const input = await parseJsonBody(request, updateUnitSchema);
-    // 6. Siapkan konteks tenant untuk isolasi pembaruan per usaha.
-    const ctx = toTenantContext(session);
+    // 6. Siapkan konteks tenant beserta metadata audit request untuk isolasi pembaruan per usaha.
+    const ctx = toTenantContext(session, extractRequestAuditMeta(request));
     // 7. Delegasikan update terkunci (`FOR UPDATE`), cek duplikat nama, dan audit log ke service.
     const unit = await updateUnit(ctx, parsedId.data, input);
 

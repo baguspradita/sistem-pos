@@ -22,6 +22,7 @@ import { NotFoundError, ValidationError } from "@/lib/auth/errors";
 import { requireAuth, requireRole } from "@/lib/auth/rbac";
 import {
   assertSameOriginRequest,
+  extractRequestAuditMeta,
   handleApiError,
   parseUuidParam,
 } from "@/lib/http/api-response";
@@ -148,7 +149,7 @@ export async function POST(
     const { id } = await context.params;
     const itemId = parseUuidParam(id, "ID item tidak valid.");
     // 4. Pastikan item ada, milik tenant aktif, dan masih aktif sebelum memproses file.
-    const ctx = toTenantContext(session);
+    const ctx = toTenantContext(session, extractRequestAuditMeta(request));
     const existing = await assertItemExistsForTenant(ctx, itemId, {
       requireActive: true,
     });
@@ -278,7 +279,7 @@ export async function DELETE(
     const { id } = await context.params;
     const itemId = parseUuidParam(id, "ID item tidak valid.");
     // 4. Pastikan item ada, milik tenant aktif, dan masih berstatus aktif.
-    const ctx = toTenantContext(session);
+    const ctx = toTenantContext(session, extractRequestAuditMeta(request));
     const existing = await assertItemExistsForTenant(ctx, itemId, {
       requireActive: true,
     });

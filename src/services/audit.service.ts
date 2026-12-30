@@ -23,12 +23,13 @@ import {
   gte,
   isNotNull,
   lt,
+  sql,
   type SQL,
 } from "drizzle-orm";
 import { v7 as uuidv7 } from "uuid";
 import { z } from "zod";
 import { db, type Database } from "@/db";
-import { auditLogs } from "@/db/schema.mysql";
+import { auditLogs, users } from "@/db/schema.mysql";
 import {
   ForbiddenError,
   NotFoundError,
@@ -65,10 +66,46 @@ const SENSITIVE_AUDIT_KEY_PATTERN =
 const REDACTED_VALUE = "[REDACTED]";
 /** Skema validasi UUID untuk parameter filter `actorId`. */
 const actorIdFilterSchema = z.uuid("Parameter actorId tidak valid.");
+// Gunakan snapshot immutable `audit_logs.actor_role` sebagai prioritas utama, lalu fallback
+// ke peran user saat ini khusus baris historis lama yang kolom `actor_role`-nya bernilai NULL.
+const resolvedActorRoleExpr = sql<
+  string | null
+>`COALESCE(${auditLogs.actorRole}, ${users.role})`;
+// Join selalu diikat dengan tenantId agar peran tidak pernah bocor lintas tenant.
+const auditActorJoinCondition = and(
+  eq(users.id, auditLogs.actorId),
+  eq(users.tenantId, auditLogs.tenantId),
+);
 
 /**
- * Merapikan metadata teks opsional (hapus spasi tepi, ubah kosong menjadi `null`,
- * lalu potong sesuai batas panjang kolom database).
+ * Mengganti karakter kontrol ASCII (0x00..0x1F dan 0x7F) dengan satu spasi
+ * agar metadata header tidak menyisipkan newline atau byte kontrol ke log audit.
+ * Memakai pemeriksaan `charCodeAt` agar bebas peringatan lint `no-control-regex`.
+ *
+ * @param value Teks mentah yang mungkin berisi karakter kontrol.
+ * @returns Teks baru dengan rangkaian karakter kontrol diringkas menjadi satu spasi.
+ */
+function stripAsciiControlChars(value: string): string {
+  let result = "";
+  let inControlRun = false;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) {
+      if (!inControlRun) {
+        result += " ";
+        inControlRun = true;
+      }
+      continue;
+    }
+    result += value[index];
+    inControlRun = false;
+  }
+  return result;
+}
+
+/**
+ * Merapikan metadata teks opsional (ganti karakter kontrol ASCII dengan spasi,
+ * hapus spasi tepi, ubah kosong menjadi `null`, lalu potong sesuai batas kolom DB).
  *
  * @param value Teks mentah yang mungkin kosong, `null`, atau `undefined`.
  * @param maxLength Panjang maksimum karakter sesuai kolom tabel `audit_logs`.
@@ -81,11 +118,11 @@ function normalizeOptionalAuditText(
   if (value === null || value === undefined) {
     return null;
   }
-  const trimmed = value.trim();
-  if (trimmed.length === 0) {
+  const sanitized = stripAsciiControlChars(value).trim();
+  if (sanitized.length === 0) {
     return null;
   }
-  return trimmed.slice(0, maxLength);
+  return sanitized.slice(0, maxLength);
 }
 
 /**
@@ -467,7 +504,7 @@ export async function listAuditLogs(
           tenantId: auditLogs.tenantId,
           actorId: auditLogs.actorId,
           actorNameSnapshot: auditLogs.actorNameSnapshot,
-          actorRole: auditLogs.actorRole,
+          actorRole: resolvedActorRoleExpr,
           ipAddress: auditLogs.ipAddress,
           userAgent: auditLogs.userAgent,
           action: auditLogs.action,
@@ -478,6 +515,7 @@ export async function listAuditLogs(
           createdAt: auditLogs.createdAt,
         })
         .from(auditLogs)
+        .leftJoin(users, auditActorJoinCondition)
         .where(whereClause)
         .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id))
         .limit(limit)
@@ -502,9 +540,10 @@ export async function listAuditLogs(
             .selectDistinct({
               id: auditLogs.actorId,
               name: auditLogs.actorNameSnapshot,
-              role: auditLogs.actorRole,
+              role: resolvedActorRoleExpr,
             })
             .from(auditLogs)
+            .leftJoin(users, auditActorJoinCondition)
             .where(
               and(
                 eq(auditLogs.tenantId, ctx.tenantId),
@@ -514,7 +553,7 @@ export async function listAuditLogs(
             .orderBy(
               asc(auditLogs.actorNameSnapshot),
               asc(auditLogs.actorId),
-              asc(auditLogs.actorRole),
+              asc(resolvedActorRoleExpr),
             )
         : Promise.resolve([]),
     ]);
@@ -583,7 +622,7 @@ export async function listAuditLogsForExport(
       tenantId: auditLogs.tenantId,
       actorId: auditLogs.actorId,
       actorNameSnapshot: auditLogs.actorNameSnapshot,
-      actorRole: auditLogs.actorRole,
+      actorRole: resolvedActorRoleExpr,
       ipAddress: auditLogs.ipAddress,
       userAgent: auditLogs.userAgent,
       action: auditLogs.action,
@@ -594,6 +633,7 @@ export async function listAuditLogsForExport(
       createdAt: auditLogs.createdAt,
     })
     .from(auditLogs)
+    .leftJoin(users, auditActorJoinCondition)
     .where(whereClause)
     .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id))
     .limit(MAX_EXPORT_ROWS);

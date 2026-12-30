@@ -8,6 +8,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { requireAuth, requireRole } from "@/lib/auth/rbac";
 import {
   assertSameOriginRequest,
+  extractRequestAuditMeta,
   handleApiError,
   parseJsonBody,
 } from "@/lib/http/api-response";
@@ -62,7 +63,7 @@ export async function PATCH(request: NextRequest) {
     assertSameOriginRequest(request);
     const session = await requireRole(["owner"]);
     const input = await parseJsonBody(request, updateTenantSettingsSchema);
-    const ctx = toTenantContext(session);
+    const ctx = toTenantContext(session, extractRequestAuditMeta(request));
     const settings = await updateTenantSettings(ctx, input);
     return NextResponse.json({ settings }, { status: 200 });
   } catch (error) {

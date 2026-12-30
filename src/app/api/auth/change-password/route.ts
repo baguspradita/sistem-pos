@@ -47,7 +47,10 @@ export async function POST(request: NextRequest) {
     // 4. Ambil IP terverifikasi untuk rate limiter dan pencatatan audit.
     const clientIp = extractClientIp(request);
     const result = await changeOwnPassword(
-      toTenantContext(session),
+      toTenantContext(session, {
+        ipAddress: clientIp,
+        userAgent: request.headers.get("user-agent"),
+      }),
       session.sessionId,
       input,
       clientIp,

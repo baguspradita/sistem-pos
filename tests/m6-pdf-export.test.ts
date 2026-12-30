@@ -535,6 +535,7 @@ describe("GET /api/audit-logs/export", () => {
         id: string;
         tenantId: string;
         action: string;
+        actorRole: string | null;
       }>;
     };
 
@@ -555,7 +556,11 @@ describe("GET /api/audit-logs/export", () => {
       true,
     );
     expect(body.logs.some((row) => tenantBLogIds.has(row.id))).toBe(false);
-    expect(body.logs.some((row) => row.action === "sale.created")).toBe(true);
+    const saleCreatedLog = body.logs.find(
+      (row) => row.action === "sale.created",
+    );
+    expect(saleCreatedLog).toBeDefined();
+    expect(saleCreatedLog?.actorRole).toBe("owner");
   });
 
   it("rejects invalid actorId UUID, oversized action filter, and date range > 366 days with 400", async () => {

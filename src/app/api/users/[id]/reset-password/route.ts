@@ -9,6 +9,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { requireRole } from "@/lib/auth/rbac";
 import {
   assertSameOriginRequest,
+  extractRequestAuditMeta,
   handleApiError,
   parseJsonBody,
   parseUuidParam,
@@ -54,7 +55,7 @@ export async function POST(
     const input = await parseJsonBody(request, resetUserPasswordSchema);
     // 5. Delegasikan hashing di luar transaksi, lock FOR UPDATE, pencabutan sesi, dan audit.
     const result = await resetCashierPassword(
-      toTenantContext(session),
+      toTenantContext(session, extractRequestAuditMeta(request)),
       userId,
       input,
     );

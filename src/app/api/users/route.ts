@@ -10,6 +10,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { requireRole } from "@/lib/auth/rbac";
 import {
   assertSameOriginRequest,
+  extractRequestAuditMeta,
   handleApiError,
   parseJsonBody,
 } from "@/lib/http/api-response";
@@ -75,7 +76,7 @@ export async function POST(request: NextRequest) {
     // Tolak permintaan lintas origin lebih awal sebelum menyentuh sesi maupun DB.
     assertSameOriginRequest(request);
     const session = await requireRole(["owner"]);
-    const ctx = toTenantContext(session);
+    const ctx = toTenantContext(session, extractRequestAuditMeta(request));
     const input = await parseJsonBody(request, createUserSchema);
     // Delegasikan cek email unik, validasi outlet, hashing password, insert, dan audit ke service.
     const user = await createUser(ctx, input);

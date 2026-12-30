@@ -20,6 +20,7 @@ import { ValidationError } from "@/lib/auth/errors";
 import { requireAuth } from "@/lib/auth/rbac";
 import {
   assertSameOriginRequest,
+  extractRequestAuditMeta,
   handleApiError,
   parseJsonBody,
   parseOptionalUuidQueryParam,
@@ -172,8 +173,8 @@ export async function POST(request: NextRequest) {
     const session = await requireAuth();
     // 3. Parsing dan validasi ketat payload checkout memakai Zod (`createSaleSchema`).
     const input = await parseJsonBody(request, createSaleSchema);
-    // 4. Bangun konteks tenant untuk isolasi transaksi per usaha.
-    const ctx = toTenantContext(session);
+    // 4. Bangun konteks tenant beserta metadata audit request untuk isolasi transaksi per usaha.
+    const ctx = toTenantContext(session, extractRequestAuditMeta(request));
     // 5. Delegasikan checkout atomik (idempotency, lock shift/item/stok, nomor struk, audit) ke service.
     const sale = await createSale(ctx, input);
 

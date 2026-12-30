@@ -13,6 +13,7 @@ import { ValidationError } from "@/lib/auth/errors";
 import { requireRole } from "@/lib/auth/rbac";
 import {
   assertSameOriginRequest,
+  extractRequestAuditMeta,
   handleApiError,
   parseJsonBody,
 } from "@/lib/http/api-response";
@@ -77,7 +78,7 @@ export async function POST(
     const saleId = parseSaleId(id);
     // 4. Validasi alasan pembatalan memakai Zod (`voidSaleSchema`).
     const input = await parseJsonBody(request, voidSaleSchema);
-    const ctx = toTenantContext(session);
+    const ctx = toTenantContext(session, extractRequestAuditMeta(request));
     // 5. Delegasikan penguncian transaksi, guard anti double-void, dan return stok ke service.
     const sale = await voidSale(ctx, saleId, input);
 

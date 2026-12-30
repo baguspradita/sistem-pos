@@ -11,6 +11,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { requireRole } from "@/lib/auth/rbac";
 import {
   assertSameOriginRequest,
+  extractRequestAuditMeta,
   handleApiError,
   parseJsonBody,
   parseUuidParam,
@@ -63,7 +64,7 @@ export async function PATCH(
 
     // 4. Parsing dan validasi body JSON parsial dengan Zod.
     const input = await parseJsonBody(request, updatePaymentMethodSchema);
-    const ctx = toTenantContext(session);
+    const ctx = toTenantContext(session, extractRequestAuditMeta(request));
     // 5. Service mengunci seluruh metode tenant (FOR UPDATE) agar metode aktif terakhir terjaga.
     const paymentMethod = await updatePaymentMethod(ctx, paymentMethodId, input);
 

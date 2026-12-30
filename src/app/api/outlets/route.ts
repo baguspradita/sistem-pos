@@ -10,6 +10,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { requireAuth, requireRole } from "@/lib/auth/rbac";
 import {
   assertSameOriginRequest,
+  extractRequestAuditMeta,
   handleApiError,
   parseJsonBody,
 } from "@/lib/http/api-response";
@@ -77,7 +78,7 @@ export async function POST(request: NextRequest) {
     // Tolak mutasi lintas origin lebih dulu sebelum menyentuh sesi maupun database.
     assertSameOriginRequest(request);
     const session = await requireRole(["owner"]);
-    const ctx = toTenantContext(session);
+    const ctx = toTenantContext(session, extractRequestAuditMeta(request));
     const input = await parseJsonBody(request, createOutletSchema);
     // Pembuatan outlet di service mengunci baris tenant (FOR UPDATE) agar kuota bebas race condition.
     const result = await createOutlet(ctx, input);

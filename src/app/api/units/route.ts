@@ -16,6 +16,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { requireAuth, requireRole } from "@/lib/auth/rbac";
 import {
   assertSameOriginRequest,
+  extractRequestAuditMeta,
   handleApiError,
   parseJsonBody,
 } from "@/lib/http/api-response";
@@ -84,8 +85,8 @@ export async function POST(request: NextRequest) {
     const session = await requireRole(["owner"]);
     // 3. Parsing dan validasi body JSON memakai Zod (`createUnitSchema`).
     const input = await parseJsonBody(request, createUnitSchema);
-    // 4. Siapkan konteks tenant untuk isolasi data per usaha.
-    const ctx = toTenantContext(session);
+    // 4. Siapkan konteks tenant beserta metadata audit request untuk isolasi data per usaha.
+    const ctx = toTenantContext(session, extractRequestAuditMeta(request));
     // 5. Delegasikan cek duplikat nama, insert satuan, dan pencatatan audit log ke service.
     const unit = await createUnit(ctx, input);
     // 6. Kembalikan satuan baru dengan status 201 Created.

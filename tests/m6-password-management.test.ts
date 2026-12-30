@@ -85,6 +85,7 @@ const TEST_ORIGIN = "http://localhost:3000";
 const CROSS_ORIGIN = "https://evil.example";
 const TEST_HOST = "localhost:3000";
 const TEST_CLIENT_IP = "203.0.113.42";
+const TEST_USER_AGENT = "BagitaPasswordTest/1.0";
 const SESSION_TTL_MS = 3600 * 1000;
 const MAX_PASSWORD_UTF8_BYTES = 72;
 const DEFAULT_OWNER_PASSWORD = "OwnerPassword123!";
@@ -597,7 +598,13 @@ describe("Password management services & MySQL integration", () => {
     }
 
     const result = await changeOwnPassword(
-      ctx,
+      {
+        ...ctx,
+        auditMeta: {
+          ipAddress: TEST_CLIENT_IP,
+          userAgent: TEST_USER_AGENT,
+        },
+      },
       currentSession.jti,
       {
         currentPassword: password,
@@ -635,6 +642,8 @@ describe("Password management services & MySQL integration", () => {
         entityType: auditLogs.entityType,
         entityId: auditLogs.entityId,
         actorId: auditLogs.actorId,
+        ipAddress: auditLogs.ipAddress,
+        userAgent: auditLogs.userAgent,
         beforeValue: auditLogs.beforeValue,
         afterValue: auditLogs.afterValue,
       })
@@ -654,6 +663,8 @@ describe("Password management services & MySQL integration", () => {
       entityType: "user",
       entityId: ctx.userId,
       actorId: ctx.userId,
+      ipAddress: TEST_CLIENT_IP,
+      userAgent: TEST_USER_AGENT,
       beforeValue: null,
       afterValue: { revokedOtherSessions: 2 },
     });
@@ -727,10 +738,20 @@ describe("Password management services & MySQL integration", () => {
       cashier.staff.id,
     );
 
-    const result = await resetCashierPassword(owner.ctx, cashier.staff.id, {
-      newPassword: NEW_PASSWORD,
-      confirmPassword: NEW_PASSWORD,
-    });
+    const result = await resetCashierPassword(
+      {
+        ...owner.ctx,
+        auditMeta: {
+          ipAddress: TEST_CLIENT_IP,
+          userAgent: TEST_USER_AGENT,
+        },
+      },
+      cashier.staff.id,
+      {
+        newPassword: NEW_PASSWORD,
+        confirmPassword: NEW_PASSWORD,
+      },
+    );
 
     expect(result).toEqual({
       revokedSessions: 2,
@@ -762,6 +783,8 @@ describe("Password management services & MySQL integration", () => {
         entityType: auditLogs.entityType,
         entityId: auditLogs.entityId,
         actorId: auditLogs.actorId,
+        ipAddress: auditLogs.ipAddress,
+        userAgent: auditLogs.userAgent,
         beforeValue: auditLogs.beforeValue,
         afterValue: auditLogs.afterValue,
       })
@@ -781,6 +804,8 @@ describe("Password management services & MySQL integration", () => {
       entityType: "user",
       entityId: cashier.staff.id,
       actorId: owner.ctx.userId,
+      ipAddress: TEST_CLIENT_IP,
+      userAgent: TEST_USER_AGENT,
       beforeValue: null,
       afterValue: {
         targetName: cashier.staff.name,
