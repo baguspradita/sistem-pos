@@ -40,7 +40,7 @@ import {
   XCircle,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   formatQuantityDisplay,
@@ -81,9 +81,20 @@ import type {
   TenantTimezone,
 } from "@/db/schema.mysql";
 import { TIMEZONE_SHORT_LABELS } from "@/lib/constants/business";
-import { businessDateString } from "@/lib/datetime";
+import {
+  businessDateString,
+  DATE_ONLY_PATTERN,
+  MAX_BUSINESS_DATE_RANGE_DAYS,
+} from "@/lib/datetime";
 import { formatRupiah } from "@/lib/money";
 import type { ReportsExportPayload } from "@/lib/pdf/export-pdf";
+import {
+  aggregateSalesTrend,
+  getTrendGranularityMeta,
+  resolveDefaultTrendGranularity,
+  shouldShowXAxisTick,
+  type TrendGranularity,
+} from "@/lib/report-trend";
 
 /**
  * Opsi outlet untuk dropdown filter cabang pada halaman Laporan Penjualan.
@@ -205,6 +216,11 @@ type PresetKey = "today" | "yesterday" | "last7" | "last30";
 // Nilai sentinel dropdown ketika pengguna memilih agregasi seluruh outlet.
 const ALL_OUTLETS_VALUE = "__all__";
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+// Offset maksimal `dateTo` dari `dateFrom` karena rentang dihitung inklusif (366 hari => +365).
+const MAX_DATE_RANGE_OFFSET_DAYS = MAX_BUSINESS_DATE_RANGE_DAYS - 1;
+// Selaras dengan batas tahun di `src/lib/datetime.ts` agar aman untuk tipe DATETIME MySQL.
+const MIN_DATE_YEAR = 1001;
+const MAX_DATE_YEAR = 9998;
 
 const PAYMENT_TYPE_LABELS: Record<PaymentMethodType, string> = {
   cash: "Tunai",
@@ -223,11 +239,11 @@ const DATE_ONLY_DISPLAY_FORMATTER = new Intl.DateTimeFormat("id-ID", {
   year: "numeric",
 });
 
-const SHORT_DATE_DISPLAY_FORMATTER = new Intl.DateTimeFormat("id-ID", {
-  timeZone: "UTC",
-  day: "numeric",
-  month: "short",
-});
+const MAX_BAR_VALUES_VISIBLE = 7;
+const SCROLLABLE_CHART_THRESHOLD = 18;
+const COMPACT_BAR_THRESHOLD = 31;
+const MONTHLY_OPTION_THRESHOLD = 120;
+const MAX_CHART_X_TICKS = 12;
 
 const MILLION = 1_000_000;
 const BILLION = 1_000_000_000;
@@ -276,24 +292,6 @@ function formatCompactRupiah(amount: number): string {
 }
 
 /**
- * Memformat string tanggal `YYYY-MM-DD` menjadi label pendek sumbu X grafik (mis. `12 Jan`).
- * Diparse sebagai tanggal UTC agar tidak bergeser oleh timezone lokal browser.
- *
- * @param dateStr String tanggal kalender `YYYY-MM-DD`.
- * @returns Label tanggal pendek berbahasa Indonesia.
- */
-function formatShortDateId(dateStr: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
-  if (!match) {
-    return dateStr;
-  }
-  const utcDate = new Date(
-    Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])),
-  );
-  return SHORT_DATE_DISPLAY_FORMATTER.format(utcDate);
-}
-
-/**
  * Memformat nominal ke format Rupiah dengan pembulatan pengaman jika bukan safe integer.
  *
  * @param amount Nominal uang dalam Rupiah.
@@ -333,6 +331,110 @@ function formatDateOnlyId(dateStr: string): string {
     Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])),
   );
   return DATE_ONLY_DISPLAY_FORMATTER.format(utcDate);
+}
+
+/**
+ * Memvalidasi string tanggal `YYYY-MM-DD` secara ketat dan mengembalikan
+ * timestamp tengah malam UTC, atau `null` bila format/tahun/kalender tidak valid.
+ *
+ * @param value String tanggal yang akan divalidasi.
+ * @returns Timestamp milidetik tengah malam UTC, atau `null` jika tidak valid.
+ */
+function parseIsoDateUtcMs(value: string): number | null {
+  const match = DATE_ONLY_PATTERN.exec(value);
+  if (!match) {
+    return null;
+  }
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (year < MIN_DATE_YEAR || year > MAX_DATE_YEAR) {
+    return null;
+  }
+
+  // Bulan di Date.UTC berbasis 0 (Januari = 0, Desember = 11).
+  const utcMidnightMs = Date.UTC(year, month - 1, day);
+  const probe = new Date(utcMidnightMs);
+
+  // Deteksi tanggal fiktif yang digeser otomatis oleh JS (mis. 2026-02-31 -> 2026-03-03).
+  if (
+    probe.getUTCFullYear() !== year ||
+    probe.getUTCMonth() !== month - 1 ||
+    probe.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  return utcMidnightMs;
+}
+
+/**
+ * Menghitung jumlah hari inklusif antara dua tanggal `YYYY-MM-DD` dengan
+ * aritmatika UTC agar bebas pergeseran zona waktu lokal browser.
+ *
+ * @param from Tanggal awal berformat `YYYY-MM-DD`.
+ * @param to Tanggal akhir berformat `YYYY-MM-DD`.
+ * @returns Jumlah hari inklusif (bisa <= 0 jika `from > to`), atau `null` bila tidak valid.
+ */
+function getInclusiveDateSpanDays(from: string, to: string): number | null {
+  const fromMs = parseIsoDateUtcMs(from);
+  const toMs = parseIsoDateUtcMs(to);
+  if (fromMs === null || toMs === null) {
+    return null;
+  }
+
+  // Ditambah 1 karena tanggal awal dan akhir sama-sama masuk rentang laporan.
+  return Math.round((toMs - fromMs) / MS_PER_DAY) + 1;
+}
+
+/**
+ * Menggeser tanggal bisnis `YYYY-MM-DD` sebanyak `deltaDays` hari secara aman.
+ * Mengembalikan `undefined` bila input atau hasil berada di luar tahun `1001..9998`.
+ *
+ * @param value Tanggal awal berformat `YYYY-MM-DD`.
+ * @param deltaDays Jumlah hari pergeseran (negatif untuk mundur ke tanggal sebelumnya).
+ * @returns Tanggal hasil `YYYY-MM-DD`, atau `undefined` jika tidak valid.
+ */
+function shiftBusinessDateSafe(
+  value: string,
+  deltaDays: number,
+): string | undefined {
+  if (parseIsoDateUtcMs(value) === null || !Number.isSafeInteger(deltaDays)) {
+    return undefined;
+  }
+
+  const shifted = shiftBusinessDate(value, deltaDays);
+  return parseIsoDateUtcMs(shifted) !== null ? shifted : undefined;
+}
+
+/**
+ * Memvalidasi pasangan rentang tanggal filter laporan dan mengembalikan pesan
+ * kesalahan berbahasa Indonesia, atau `null` bila rentang sudah valid.
+ *
+ * @param from Tanggal awal berformat `YYYY-MM-DD`.
+ * @param to Tanggal akhir berformat `YYYY-MM-DD`.
+ * @returns Pesan kesalahan validasi, atau `null` jika valid.
+ */
+function getDateRangeValidationError(from: string, to: string): string | null {
+  if (!from || !to) {
+    return "Tanggal awal dan tanggal akhir wajib diisi.";
+  }
+
+  const spanDays = getInclusiveDateSpanDays(from, to);
+  if (spanDays === null) {
+    return "Format tanggal tidak valid.";
+  }
+
+  if (spanDays <= 0) {
+    return "Tanggal awal tidak boleh lebih besar dari tanggal akhir.";
+  }
+
+  if (spanDays > MAX_BUSINESS_DATE_RANGE_DAYS) {
+    return `Rentang tanggal maksimal ${MAX_BUSINESS_DATE_RANGE_DAYS} hari.`;
+  }
+
+  return null;
 }
 
 /**
@@ -499,6 +601,9 @@ export function ReportsView({
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [trendGranularityOverride, setTrendGranularityOverride] =
+    useState<TrendGranularity | null>(null);
+  const [hideEmptyTrendRows, setHideEmptyTrendRows] = useState<boolean>(false);
 
   // Kombinasi `AbortController` dan penghitung urut `requestSeqRef` mencegah race condition:
   // respons filter lama yang datang terlambat tidak akan menimpa data filter terbaru.
@@ -522,13 +627,12 @@ export function ReportsView({
     nextOutletId: string;
     reportType: ReportTabKey;
   }) {
-    if (!params.nextDateFrom || !params.nextDateTo) {
-      setErrorMessage("Tanggal awal dan tanggal akhir wajib diisi.");
-      return;
-    }
-
-    if (params.nextDateFrom > params.nextDateTo) {
-      setErrorMessage("Tanggal awal tidak boleh lebih besar dari tanggal akhir.");
+    const validationError = getDateRangeValidationError(
+      params.nextDateFrom,
+      params.nextDateTo,
+    );
+    if (validationError) {
+      setErrorMessage(validationError);
       return;
     }
 
@@ -574,6 +678,8 @@ export function ReportsView({
         report: SerializedBusinessReportDto;
       };
       setReport(payload.report);
+      setTrendGranularityOverride(null);
+      setHideEmptyTrendRows(false);
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
         return;
@@ -605,6 +711,70 @@ export function ReportsView({
       nextOutletId: outletId,
       reportType: activeTab,
     });
+  }
+
+  /**
+   * Memperbarui tanggal awal dan menyesuaikan tanggal akhir otomatis agar rentang
+   * tetap valid (tidak terbalik dan tidak melampaui batas maksimum 366 hari).
+   *
+   * @param nextDateFrom Nilai tanggal awal baru dari input (`YYYY-MM-DD`).
+   */
+  function handleDateFromChange(nextDateFrom: string) {
+    setActivePreset(null);
+    setErrorMessage(null);
+    setDateFrom(nextDateFrom);
+
+    const spanDays = getInclusiveDateSpanDays(nextDateFrom, dateTo);
+    if (spanDays === null) {
+      return;
+    }
+
+    if (nextDateFrom > dateTo) {
+      setDateTo(nextDateFrom);
+      return;
+    }
+
+    if (spanDays > MAX_BUSINESS_DATE_RANGE_DAYS) {
+      const clampedDateTo = shiftBusinessDateSafe(
+        nextDateFrom,
+        MAX_DATE_RANGE_OFFSET_DAYS,
+      );
+      if (clampedDateTo) {
+        setDateTo(clampedDateTo);
+      }
+    }
+  }
+
+  /**
+   * Memperbarui tanggal akhir dan menyesuaikan tanggal awal otomatis agar rentang
+   * tetap valid (tidak terbalik dan tidak melampaui batas maksimum 366 hari).
+   *
+   * @param nextDateTo Nilai tanggal akhir baru dari input (`YYYY-MM-DD`).
+   */
+  function handleDateToChange(nextDateTo: string) {
+    setActivePreset(null);
+    setErrorMessage(null);
+    setDateTo(nextDateTo);
+
+    const spanDays = getInclusiveDateSpanDays(dateFrom, nextDateTo);
+    if (spanDays === null) {
+      return;
+    }
+
+    if (nextDateTo < dateFrom) {
+      setDateFrom(nextDateTo);
+      return;
+    }
+
+    if (spanDays > MAX_BUSINESS_DATE_RANGE_DAYS) {
+      const clampedDateFrom = shiftBusinessDateSafe(
+        nextDateTo,
+        -MAX_DATE_RANGE_OFFSET_DAYS,
+      );
+      if (clampedDateFrom) {
+        setDateFrom(clampedDateFrom);
+      }
+    }
   }
 
   /**
@@ -652,7 +822,7 @@ export function ReportsView({
       const data = await fetchExportJson<ReportsExportPayload>(
         `/api/reports/export?${query.toString()}`,
       );
-      const filename = exportReportPdf({
+      const filename = await exportReportPdf({
         ...data,
         reportType: activeTab,
         outletName: activeOutletName,
@@ -674,23 +844,61 @@ export function ReportsView({
     (sum, row) => sum + row.totalAmount,
     0,
   );
-  const maxDailyRevenue = report.dailyTrend.reduce(
-    (max, row) => Math.max(max, row.revenue),
-    0,
+  const defaultGranularity = resolveDefaultTrendGranularity(
+    report.dailyTrend.length,
   );
-  const midpointDailyRevenue = Math.round(maxDailyRevenue / 2);
-  const totalTrendRevenue = report.dailyTrend.reduce(
-    (sum, row) => sum + row.revenue,
-    0,
+  const activeGranularity = trendGranularityOverride ?? defaultGranularity;
+  const trend = useMemo(
+    () => aggregateSalesTrend(report.dailyTrend, activeGranularity),
+    [report.dailyTrend, activeGranularity],
   );
-  const totalTrendTransactions = report.dailyTrend.reduce(
-    (sum, row) => sum + row.transactionCount,
-    0,
+  const trendMeta = getTrendGranularityMeta(trend.granularity);
+  const isLongDailyMode =
+    trend.granularity === "daily" &&
+    report.dailyTrend.length > COMPACT_BAR_THRESHOLD;
+  const chartBuckets = useMemo(
+    () =>
+      isLongDailyMode
+        ? trend.buckets.filter(
+            (bucket) => bucket.revenue > 0 || bucket.transactionCount > 0,
+          )
+        : trend.buckets,
+    [isLongDailyMode, trend.buckets],
   );
-  // Label nominal pada semua batang hanya tampil untuk periode singkat (<= 7 hari) agar tidak bertumpuk.
-  const showAllBarValues = report.dailyTrend.length <= 7;
+  const showAllBarValues = chartBuckets.length <= MAX_BAR_VALUES_VISIBLE;
+  const useScrollableChart =
+    chartBuckets.length > SCROLLABLE_CHART_THRESHOLD;
+  const useCompactBars = chartBuckets.length > COMPACT_BAR_THRESHOLD;
+  const midpointTrendRevenue = Math.round(trend.maxRevenue / 2);
+  const hasEmptyTrendRows = useMemo(
+    () =>
+      trend.buckets.some(
+        (bucket) => bucket.revenue === 0 && bucket.transactionCount === 0,
+      ),
+    [trend.buckets],
+  );
+  const visibleTableBuckets = useMemo(
+    () =>
+      hideEmptyTrendRows
+        ? trend.buckets.filter(
+            (bucket) => bucket.revenue > 0 || bucket.transactionCount > 0,
+          )
+        : trend.buckets,
+    [hideEmptyTrendRows, trend.buckets],
+  );
+  const granularityOptions: TrendGranularity[] =
+    report.dailyTrend.length > MONTHLY_OPTION_THRESHOLD
+      ? ["monthly", "weekly", "daily"]
+      : ["weekly", "daily"];
+  const trendUnitLabel =
+    trendMeta.unitNoun.charAt(0).toUpperCase() + trendMeta.unitNoun.slice(1);
+  const detailColSpan = trend.granularity === "daily" ? 4 : 5;
   const showOutletColumn = outlets.length > 1;
   const timezoneLabel = TIMEZONE_SHORT_LABELS[report.timezone];
+  const dateRangeValidationError = getDateRangeValidationError(dateFrom, dateTo);
+  const dateFromMax = parseIsoDateUtcMs(dateTo) !== null ? dateTo : undefined;
+  const dateToMin = parseIsoDateUtcMs(dateFrom) !== null ? dateFrom : undefined;
+  const dateToMax = shiftBusinessDateSafe(dateFrom, MAX_DATE_RANGE_OFFSET_DAYS);
 
   return (
     <div className="min-w-0 space-y-6">
@@ -773,10 +981,10 @@ export function ReportsView({
                 id="report-date-from"
                 type="date"
                 value={dateFrom}
-                onChange={(event) => {
-                  setDateFrom(event.target.value);
-                  setActivePreset(null);
-                }}
+                max={dateFromMax}
+                onChange={(event) => handleDateFromChange(event.target.value)}
+                aria-invalid={Boolean(dateRangeValidationError)}
+                aria-describedby="report-date-range-hint"
                 className="min-h-11 border-control-border bg-card"
               />
             </div>
@@ -787,10 +995,11 @@ export function ReportsView({
                 id="report-date-to"
                 type="date"
                 value={dateTo}
-                onChange={(event) => {
-                  setDateTo(event.target.value);
-                  setActivePreset(null);
-                }}
+                min={dateToMin}
+                max={dateToMax}
+                onChange={(event) => handleDateToChange(event.target.value)}
+                aria-invalid={Boolean(dateRangeValidationError)}
+                aria-describedby="report-date-range-hint"
                 className="min-h-11 border-control-border bg-card"
               />
             </div>
@@ -826,7 +1035,7 @@ export function ReportsView({
               <Button
                 type="button"
                 onClick={handleApplyFilter}
-                disabled={isLoading}
+                disabled={isLoading || Boolean(dateRangeValidationError)}
                 className="min-h-11 w-full bg-primary text-primary-foreground hover:bg-primary-hover sm:w-auto"
               >
                 {isLoading ? (
@@ -838,6 +1047,18 @@ export function ReportsView({
               </Button>
             </div>
           </div>
+
+          <p
+            id="report-date-range-hint"
+            className={
+              dateRangeValidationError
+                ? "text-xs text-destructive"
+                : "text-xs text-muted-foreground"
+            }
+          >
+            {dateRangeValidationError ??
+              `Rentang tanggal maksimal ${MAX_BUSINESS_DATE_RANGE_DAYS} hari.`}
+          </p>
 
           {errorMessage ? (
             <Alert variant="destructive">
@@ -1020,17 +1241,74 @@ export function ReportsView({
           </Card>
 
           <Card className="min-w-0 border border-border shadow-sm">
-            <CardHeader>
-              <CardTitle className="text-base font-bold text-foreground">
-                Bagaimana tren penjualan harian pada periode ini?
-              </CardTitle>
-              <CardDescription>
-                Satuan Rupiah · Batang gelap menandai hari puncak (zona{" "}
-                {timezoneLabel}).
-              </CardDescription>
+            <CardHeader className="min-w-0">
+              <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div className="min-w-0 space-y-1.5">
+                  <CardTitle className="text-base font-bold text-foreground">
+                    {trendMeta.chartQuestion}
+                  </CardTitle>
+                  <CardDescription>
+                    Satuan Rupiah · Batang gelap menandai puncak (zona{" "}
+                    {timezoneLabel}).
+                  </CardDescription>
+                  {trend.peakBucket ? (
+                    <p className="text-xs text-ink-secondary tabular-nums">
+                      Puncak: {trend.peakBucket.fullLabel} (
+                      {formatMoneySafe(trend.peakBucket.revenue)})
+                      {trend.peakTieCount > 1
+                        ? ` · +${trend.peakTieCount - 1} ${trendMeta.unitNoun} seri`
+                        : ""}
+                    </p>
+                  ) : null}
+                  {isLongDailyMode && chartBuckets.length > 0 ? (
+                    <p className="text-xs text-ink-secondary tabular-nums">
+                      Menampilkan {chartBuckets.length} hari dengan transaksi
+                      dari {trend.totalDays} hari (hari kosong Rp 0
+                      disembunyikan).
+                    </p>
+                  ) : null}
+                </div>
+                {report.dailyTrend.length > COMPACT_BAR_THRESHOLD ? (
+                  <div
+                    role="group"
+                    aria-label="Skala waktu grafik"
+                    className="inline-flex shrink-0 flex-wrap items-center gap-1.5"
+                  >
+                    {granularityOptions.map((option) => {
+                      const isActive = trend.granularity === option;
+                      const optionMeta = getTrendGranularityMeta(option);
+                      return (
+                        <button
+                          key={option}
+                          type="button"
+                          aria-pressed={isActive}
+                          onClick={() => {
+                            setTrendGranularityOverride(option);
+                            if (
+                              option === "daily" &&
+                              report.dailyTrend.length > COMPACT_BAR_THRESHOLD
+                            ) {
+                              setHideEmptyTrendRows(true);
+                            } else {
+                              setHideEmptyTrendRows(false);
+                            }
+                          }}
+                          className={
+                            isActive
+                              ? "inline-flex min-h-11 items-center justify-center rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:min-h-9"
+                              : "inline-flex min-h-11 items-center justify-center rounded-md border border-border bg-card px-3 text-xs font-medium text-ink-secondary transition-colors outline-none hover:bg-secondary focus-visible:ring-3 focus-visible:ring-ring/50 sm:min-h-9"
+                          }
+                        >
+                          {optionMeta.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </div>
             </CardHeader>
             <CardContent className="min-w-0 space-y-4">
-              {report.dailyTrend.length === 0 ? (
+              {chartBuckets.length === 0 ? (
                 <div className="flex flex-col items-center justify-center gap-2.5 py-10 text-center">
                   <div
                     aria-hidden="true"
@@ -1039,7 +1317,9 @@ export function ReportsView({
                     <BarChart3 className="size-5" strokeWidth={1.75} />
                   </div>
                   <p className="text-sm text-ink-secondary">
-                    Belum ada data tren harian.
+                    {isLongDailyMode
+                      ? "Belum ada hari dengan transaksi pada periode ini."
+                      : `Belum ada data tren ${trendMeta.label.toLowerCase()}.`}
                   </p>
                 </div>
               ) : (
@@ -1047,20 +1327,26 @@ export function ReportsView({
                   <div
                     className="flex min-w-0 items-start gap-3"
                     role="region"
-                    aria-label="Grafik batang tren penjualan harian"
+                    aria-label={`Grafik batang tren penjualan ${trendMeta.label.toLowerCase()}`}
                   >
                     {/* Label sumbu Y kiri disejajarkan dengan tinggi area batang 192px (h-48) */}
                     <div
                       aria-hidden="true"
                       className="mt-7 flex h-48 shrink-0 flex-col justify-between text-right font-mono text-xs leading-none text-ink-secondary tabular-nums"
                     >
-                      <span>{formatCompactRupiah(maxDailyRevenue)}</span>
-                      <span>{formatCompactRupiah(midpointDailyRevenue)}</span>
+                      <span>{formatCompactRupiah(trend.maxRevenue)}</span>
+                      <span>{formatCompactRupiah(midpointTrendRevenue)}</span>
                       <span>Rp 0</span>
                     </div>
 
                     <div className="min-w-0 flex-1 overflow-x-auto pb-2">
-                      <div className="relative w-max min-w-full px-6 pt-7">
+                      <div
+                        className={
+                          useScrollableChart
+                            ? "relative w-max min-w-full px-6 pt-7"
+                            : "relative w-max min-w-full px-4 pt-7 sm:px-6"
+                        }
+                      >
                         {/* Garis bantu horizontal pada posisi 100%, 50%, dan 0% */}
                         <div
                           aria-hidden="true"
@@ -1071,31 +1357,66 @@ export function ReportsView({
                           <div className="border-b border-border" />
                         </div>
 
-                        <div className="relative flex items-end justify-between gap-3">
-                          {report.dailyTrend.map((point) => {
+                        <div
+                          className={
+                            useScrollableChart
+                              ? useCompactBars
+                                ? "relative flex items-end justify-between gap-1"
+                                : "relative flex items-end justify-between gap-2"
+                              : "relative flex items-end justify-between gap-2 sm:gap-3"
+                          }
+                        >
+                          {chartBuckets.map((bucket, index) => {
                             const isPeak =
-                              maxDailyRevenue > 0 &&
-                              point.revenue === maxDailyRevenue;
+                              trend.maxRevenue > 0 &&
+                              bucket.revenue === trend.maxRevenue;
+                            const isFirstPeak =
+                              trend.peakBucket?.key === bucket.key;
                             const hasRevenue =
-                              maxDailyRevenue > 0 && point.revenue > 0;
+                              trend.maxRevenue > 0 && bucket.revenue > 0;
                             // Beri tinggi minimum 2% untuk omzet > 0 agar batang kecil tetap terlihat.
                             const barHeightPct = hasRevenue
                               ? Math.max(
-                                  (point.revenue / maxDailyRevenue) * 100,
+                                  (bucket.revenue / trend.maxRevenue) * 100,
                                   2,
                                 )
                               : 0;
-                            const fullLabel = `${formatDateOnlyId(point.date)}: ${formatMoneySafe(point.revenue)} (${point.transactionCount} transaksi)`;
+                            const activeDaySuffix =
+                              trend.granularity === "daily"
+                                ? ""
+                                : `, ${bucket.activeDays} hari aktif`;
+                            const barAriaLabel = `${bucket.fullLabel}: ${formatMoneySafe(bucket.revenue)} (${bucket.transactionCount} transaksi${activeDaySuffix})`;
+                            const showTick = shouldShowXAxisTick(
+                              index,
+                              chartBuckets.length,
+                              useScrollableChart
+                                ? MAX_CHART_X_TICKS
+                                : chartBuckets.length,
+                            );
+                            const isLastTick =
+                              index === chartBuckets.length - 1;
+                            const tickPositionClass =
+                              index === 0
+                                ? "left-0"
+                                : isLastTick
+                                  ? "right-0"
+                                  : "left-1/2 -translate-x-1/2";
 
                             return (
                               <div
-                                key={point.date}
-                                className="flex min-w-[32px] flex-1 flex-col items-center"
+                                key={bucket.key}
+                                className={
+                                  useScrollableChart
+                                    ? useCompactBars
+                                      ? "flex min-w-[10px] flex-1 flex-col items-center"
+                                      : "flex min-w-[26px] flex-1 flex-col items-center"
+                                    : "flex min-w-[36px] flex-1 flex-col items-center"
+                                }
                               >
                                 <div
                                   role="img"
-                                  aria-label={fullLabel}
-                                  title={fullLabel}
+                                  aria-label={barAriaLabel}
+                                  title={barAriaLabel}
                                   className="relative flex h-48 w-full max-w-14 items-end justify-center"
                                 >
                                   {hasRevenue ? (
@@ -1107,19 +1428,23 @@ export function ReportsView({
                                       }
                                       style={{ height: `${barHeightPct}%` }}
                                     >
-                                      {isPeak ? (
+                                      {isFirstPeak ? (
                                         <span
                                           aria-hidden="true"
                                           className="absolute -top-6 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap font-mono text-xs font-bold text-primary tabular-nums"
                                         >
-                                          {formatCompactRupiah(point.revenue)}
+                                          {formatCompactRupiah(bucket.revenue)}
                                         </span>
                                       ) : showAllBarValues ? (
                                         <span
                                           aria-hidden="true"
-                                          className="absolute -top-6 left-1/2 hidden -translate-x-1/2 whitespace-nowrap font-mono text-xs font-medium text-ink-secondary tabular-nums sm:block"
+                                          className={
+                                            isPeak
+                                              ? "absolute -top-6 left-1/2 z-10 hidden -translate-x-1/2 whitespace-nowrap font-mono text-xs font-bold text-primary tabular-nums sm:block"
+                                              : "absolute -top-6 left-1/2 hidden -translate-x-1/2 whitespace-nowrap font-mono text-xs font-medium text-ink-secondary tabular-nums sm:block"
+                                          }
                                         >
-                                          {formatCompactRupiah(point.revenue)}
+                                          {formatCompactRupiah(bucket.revenue)}
                                         </span>
                                       ) : null}
                                     </div>
@@ -1127,9 +1452,21 @@ export function ReportsView({
                                     <div className="h-0.5 w-full max-w-12 rounded-full bg-border" />
                                   )}
                                 </div>
-                                <span className="mt-2 whitespace-nowrap text-center text-xs text-ink-secondary tabular-nums">
-                                  {formatShortDateId(point.date)}
-                                </span>
+                                {useScrollableChart ? (
+                                  <div className="relative mt-2 h-4 w-full">
+                                    {showTick ? (
+                                      <span
+                                        className={`absolute top-0 ${tickPositionClass} whitespace-nowrap text-xs text-ink-secondary tabular-nums`}
+                                      >
+                                        {bucket.label}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                ) : (
+                                  <span className="mt-2 whitespace-nowrap text-center text-xs text-ink-secondary tabular-nums">
+                                    {bucket.label}
+                                  </span>
+                                )}
                               </div>
                             );
                           })}
@@ -1145,41 +1482,67 @@ export function ReportsView({
                           aria-hidden="true"
                           className="inline-block size-2.5 rounded-xs bg-primary"
                         />
-                        <span>Hari puncak</span>
+                        <span>{trendUnitLabel} puncak</span>
                       </span>
                       <span className="inline-flex items-center gap-1.5">
                         <span
                           aria-hidden="true"
                           className="inline-block size-2.5 rounded-xs bg-chart-2"
                         />
-                        <span>Hari reguler</span>
+                        <span>{trendUnitLabel} reguler</span>
                       </span>
                     </div>
                     <p className="font-mono text-foreground tabular-nums">
                       Total periode:{" "}
                       <span className="font-bold">
-                        {formatMoneySafe(totalTrendRevenue)}
+                        {formatMoneySafe(trend.totalRevenue)}
                       </span>{" "}
-                      ({totalTrendTransactions} transaksi)
+                      ({trend.totalTransactions} transaksi)
                     </p>
                   </div>
 
-                  {/* Tabel rincian tren harian dapat dibuka/tutup dengan elemen HTML native `<details>` */}
+                  {/* Tabel rincian tren dapat dibuka/tutup dengan elemen HTML native `<details>` */}
                   <details className="rounded-lg border border-border bg-secondary/40">
-                    <summary className="flex min-h-11 items-center justify-between px-4 py-2 text-sm font-semibold text-foreground">
-                      <span>Lihat rincian tabel tren harian</span>
-                      <span className="text-xs font-normal text-ink-secondary tabular-nums">
-                        {report.dailyTrend.length} hari
+                    <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-2 px-4 py-2 text-sm font-semibold text-foreground">
+                      <span>
+                        Lihat tabel rincian {trendMeta.label.toLowerCase()} (
+                        {trend.buckets.length} {trendMeta.unitNoun},{" "}
+                        {trend.activeDaysTotal} hari aktif dari{" "}
+                        {trend.totalDays} hari)
                       </span>
                     </summary>
                     <div className="border-t border-border bg-card p-3">
+                      {hasEmptyTrendRows ? (
+                        <div className="mb-3 flex items-center justify-end">
+                          <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-md border border-border bg-card px-3 text-xs font-medium text-foreground transition-colors hover:bg-secondary sm:min-h-9">
+                            <input
+                              type="checkbox"
+                              checked={hideEmptyTrendRows}
+                              onChange={(event) =>
+                                setHideEmptyTrendRows(event.target.checked)
+                              }
+                              className="size-4 accent-primary"
+                            />
+                            <span>
+                              Sembunyikan {trendMeta.unitNoun} kosong
+                            </span>
+                          </label>
+                        </div>
+                      ) : null}
                       <Table>
                         <TableHeader>
                           <TableRow>
-                            <TableHead>Tanggal</TableHead>
+                            <TableHead>
+                              {trendMeta.periodColumnLabel}
+                            </TableHead>
                             <TableHead className="text-right">
                               Transaksi
                             </TableHead>
+                            {trend.granularity !== "daily" ? (
+                              <TableHead className="text-right">
+                                Hari Aktif
+                              </TableHead>
+                            ) : null}
                             <TableHead className="text-right">Omzet</TableHead>
                             <TableHead className="w-[220px]">
                               Proporsi
@@ -1187,48 +1550,66 @@ export function ReportsView({
                           </TableRow>
                         </TableHeader>
                         <TableBody>
-                          {report.dailyTrend.map((point) => {
-                            const barPct =
-                              maxDailyRevenue > 0
-                                ? Math.round(
-                                    (point.revenue / maxDailyRevenue) * 100,
-                                  )
-                                : 0;
-                            return (
-                              <TableRow key={point.date}>
-                                <TableCell className="font-medium text-foreground">
-                                  {formatDateOnlyId(point.date)}
-                                </TableCell>
-                                <TableCell className="text-right tabular-nums">
-                                  {point.transactionCount}
-                                </TableCell>
-                                <TableCell className="text-right font-semibold text-foreground tabular-nums">
-                                  {formatMoneySafe(point.revenue)}
-                                </TableCell>
-                                <TableCell>
-                                  <div className="flex items-center gap-2">
-                                    <div
-                                      aria-hidden="true"
-                                      className="h-2.5 flex-1 overflow-hidden rounded-full bg-secondary"
-                                    >
+                          {visibleTableBuckets.length === 0 ? (
+                            <ReportEmptyRow
+                              colSpan={detailColSpan}
+                              icon={
+                                <BarChart3
+                                  className="size-5"
+                                  strokeWidth={1.75}
+                                />
+                              }
+                              message={`Tidak ada ${trendMeta.unitNoun} dengan aktivitas pada periode ini.`}
+                            />
+                          ) : (
+                            visibleTableBuckets.map((bucket) => {
+                              const barPct =
+                                trend.maxRevenue > 0
+                                  ? Math.round(
+                                      (bucket.revenue / trend.maxRevenue) * 100,
+                                    )
+                                  : 0;
+                              return (
+                                <TableRow key={bucket.key}>
+                                  <TableCell className="font-medium text-foreground">
+                                    {bucket.fullLabel}
+                                  </TableCell>
+                                  <TableCell className="text-right tabular-nums">
+                                    {bucket.transactionCount}
+                                  </TableCell>
+                                  {trend.granularity !== "daily" ? (
+                                    <TableCell className="text-right text-ink-secondary tabular-nums">
+                                      {bucket.activeDays}/{bucket.totalDays}
+                                    </TableCell>
+                                  ) : null}
+                                  <TableCell className="text-right font-semibold text-foreground tabular-nums">
+                                    {formatMoneySafe(bucket.revenue)}
+                                  </TableCell>
+                                  <TableCell>
+                                    <div className="flex items-center gap-2">
                                       <div
-                                        className={
-                                          maxDailyRevenue > 0 &&
-                                          point.revenue === maxDailyRevenue
-                                            ? "h-full rounded-full bg-primary"
-                                            : "h-full rounded-full bg-chart-2"
-                                        }
-                                        style={{ width: `${barPct}%` }}
-                                      />
+                                        aria-hidden="true"
+                                        className="h-2.5 flex-1 overflow-hidden rounded-full bg-secondary"
+                                      >
+                                        <div
+                                          className={
+                                            trend.maxRevenue > 0 &&
+                                            bucket.revenue === trend.maxRevenue
+                                              ? "h-full rounded-full bg-primary"
+                                              : "h-full rounded-full bg-chart-2"
+                                          }
+                                          style={{ width: `${barPct}%` }}
+                                        />
+                                      </div>
+                                      <span className="w-11 text-right text-xs text-ink-secondary tabular-nums">
+                                        {barPct}%
+                                      </span>
                                     </div>
-                                    <span className="w-11 text-right text-xs text-ink-secondary tabular-nums">
-                                      {barPct}%
-                                    </span>
-                                  </div>
-                                </TableCell>
-                              </TableRow>
-                            );
-                          })}
+                                  </TableCell>
+                                </TableRow>
+                              );
+                            })
+                          )}
                         </TableBody>
                       </Table>
                     </div>

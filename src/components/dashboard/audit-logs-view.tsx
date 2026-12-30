@@ -609,7 +609,7 @@ export function AuditLogsView({
         "@/lib/pdf/export-pdf"
       );
       const data = await fetchExportJson<AuditLogsExportPayload>(url);
-      const filename = exportAuditLogsPdf({ ...data, actorLabel });
+      const filename = await exportAuditLogsPdf({ ...data, actorLabel });
       toast.success(`Berhasil mengunduh ${filename}`);
     } catch (error) {
       toast.error(

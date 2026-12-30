@@ -547,7 +547,7 @@ export function TransactionsManagement({
       const data = await fetchExportJson<SalesExportPayload>(
         `/api/sales/export?${params.toString()}`,
       );
-      const filename = exportSalesPdf(data);
+      const filename = await exportSalesPdf(data);
       toast.success(`Berhasil mengunduh ${filename}`);
     } catch (error) {
       toast.error(
