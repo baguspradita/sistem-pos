@@ -90,12 +90,6 @@ export const NAV_GROUPS: ReadonlyArray<NavGroup> = [
         permission: "reports:view",
         icon: "reports",
       },
-      {
-        href: "/dashboard/audit",
-        label: "Log Audit",
-        permission: "audit:view",
-        icon: "audit",
-      },
     ],
   },
   {
@@ -113,6 +107,12 @@ export const NAV_GROUPS: ReadonlyArray<NavGroup> = [
         label: "Pengaturan",
         permission: "settings:manage",
         icon: "settings",
+      },
+      {
+        href: "/dashboard/audit",
+        label: "Log Sistem",
+        permission: "audit:view",
+        icon: "audit",
       },
     ],
   },

@@ -669,7 +669,7 @@ export function AuditLogsView({
       <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            Log Audit
+            Log Sistem
           </h1>
           <p className="mt-1 text-sm text-ink-secondary">
             Jejak aktivitas sensitif usaha (zona{" "}
