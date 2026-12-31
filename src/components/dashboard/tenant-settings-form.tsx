@@ -42,6 +42,7 @@ import {
   type FormEvent,
 } from "react";
 import { toast } from "sonner";
+import { ThermalPrinterSettingsCard } from "@/components/dashboard/thermal-printer-settings-card";
 import { isSafeTenantLogoUrl } from "@/components/pos/pos-types";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -1320,6 +1321,12 @@ export function TenantSettingsForm({
                 </p>
               ) : null}
             </div>
+
+            <ThermalPrinterSettingsCard
+              receiptWidth={receiptWidth}
+              tenantName={name}
+              logoUrl={activePreviewLogo}
+            />
           </section>
         </div>
 
